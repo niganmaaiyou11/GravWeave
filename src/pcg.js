@@ -1,0 +1,501 @@
+"use strict";
+let logarithmic=true;
+function terrainMask(cfg,terrain,at){
+  const {x0,dx,nx,nz,dz,top}=cfg;
+  const surface=Array.from({length:nx+1},(_,i)=>at(x0+i*dx));
+  const low=surface.slice(1).map((z,i)=>Math.min(z,surface[i]));
+  for(const [x,z] of terrain){
+    const col=Math.floor((x-x0)/dx);
+    if(col>=0&&col<nx)low[col]=Math.min(low[col],z);
+  }
+  // Keep a metre of clearance above every active cell to avoid singular surfaces.
+  const air=low.map(z=>Math.min(nz,Math.max(0,Math.ceil((top-z+1)/dz))));
+  return {air,surface};
+}
+function makeDem(rows,name){
+  if(rows.length<4||rows.length>1e6||!rows.every(r=>r.length===3&&r.every(Number.isFinite)))throw Error("DEM 需 4–100 万个有效的东、北、高程三列节点");
+  const axis=k=>[...new Set(rows.map(r=>r[k]))].sort((a,b)=>a-b);
+  const east=axis(0),north=axis(1),nx=north.length,ny=east.length;
+  if(nx<2||ny<2||nx*ny!==rows.length)throw Error("DEM 必须为完整矩形网格");
+  const x0=north[0],y0=east[0],dx=(north.at(-1)-x0)/(nx-1),dy=(east.at(-1)-y0)/(ny-1);
+  const values=new Array(rows.length).fill(null);
+  for(const [e,n,z] of rows){
+    const x=(n-x0)/dx,y=(e-y0)/dy,i=Math.round(x),j=Math.round(y),id=j*nx+i;
+    if(Math.abs(x-i)>1e-6||Math.abs(y-j)>1e-6||values[id]!==null)throw Error("DEM 间距不均或坐标重复");
+    values[id]=z;
+  }
+  return {x0,y0,dx,dy,nx,ny,values,name};
+}
+function volumeMask(cfg,dem,stations){
+  const {nx,ny,nz,dx,dy,dz,top,x0,y0}=cfg;
+  const x=(n)=>(n-dem.x0)/dem.dx,y=(e)=>(e-dem.y0)/dem.dy;
+  if(x(x0)<-1e-7||y(y0)<-1e-7||x(x0+nx*dx)>dem.nx-1+1e-7||y(y0+ny*dy)>dem.ny-1+1e-7)
+    throw Error("DEM 必须完整覆盖反演网格，不能向外推算");
+  const at=(i,j)=>dem.values[j*dem.nx+i];
+  const height=(u,v)=>gridSample(Math.min(dem.nx-1,Math.max(0,u)),Math.min(dem.ny-1,Math.max(0,v)),dem.nx,dem.ny,at);
+  if(stations.some(s=>s.z<height(x(s.x),y(s.y))-1e-6))throw Error("存在低于 DEM 的观测点，请检查高程基准与坐标顺序");
+  // A bilinear patch has its extrema on the corners of its clipped rectangle.
+  const knots=(a,b)=>{
+    const list=[a];for(let i=Math.floor(a)+1;i<b;i++)list.push(i);list.push(b);return list;
+  };
+  const xs=Array.from({length:nx},(_,i)=>knots(x(x0+i*dx),x(x0+(i+1)*dx)));
+  const ys=Array.from({length:ny},(_,i)=>knots(y(y0+i*dy),y(y0+(i+1)*dy)));
+  const air=[];
+  for(const east of ys)for(const north of xs){
+    let low=Infinity;
+    for(const u of north)for(const v of east)low=Math.min(low,height(u,v));
+    air.push(Math.max(0,Math.min(nz,Math.ceil((top-low+1)/dz-1e-10))));
+  }
+  return {air,demName:dem.name};
+}
+function excluded(cfg,i){
+  const stride=cfg.nx*(cfg.ny||1);
+  return !!cfg.air&&Math.floor(i/stride)<cfg.air[i%stride];
+}
+function observationSigma(cfg,key,value){
+  return cfg.noise[key]+cfg.noise.pct/100*Math.abs(value);
+}
+// Coordinates use cell centres at integer indices. Missing air cells never contribute.
+function gridSample(x,y,width,height,at){
+  const nearest=at(Math.round(x),Math.round(y));
+  if(nearest==null)return null;
+  const i=Math.floor(x),j=Math.floor(y);
+  let sum=0,weight=0;
+  for(let row=j;row<=j+1;row++)for(let col=i;col<=i+1;col++){
+    if(row<0||col<0||row>=height||col>=width)continue;
+    const value=at(col,row);
+    if(value==null)continue;
+    const w=(1-Math.abs(x-col))*(1-Math.abs(y-row));
+    sum+=w*value;weight+=w;
+  }
+  return weight?sum/weight:nearest;
+}
+function sensitivityScale(values){
+  let min=1;
+  for(const v of values)if(v>0&&v<min)min=v;
+  const decades=Math.max(1,Math.min(8,Math.ceil(-Math.log10(min))));
+  return {decades,position:v=>v<=0?0:Math.max(0,Math.min(1,1+Math.log10(v)/decades))};
+}
+let showCoverage=false,showBounds=false,showDoi=false;
+const solverLabel=cfg=>cfg.mvi?(cfg.componentBounds?"MVI　L-BFGS-B　":"MVI　PCG　")+(cfg.backend==="cuda"?"CUDA":cfg.backend==="cpu"?"CPU 无矩阵":"CPU 稠密"):(cfg.backend==="cuda"?"CUDA　":cfg.backend==="cpu"?"CPU 无矩阵　":"")+(cfg.solver==="bounded"?"L-BFGS-B":"PCG");
+function boundCode(cfg,key,value){
+  const [low,high]=cfg.bounds[key],eps=(high-low)*1e-8;
+  return value<=low+eps?-1:value>=high-eps?1:0;
+}
+function readPcg(cfg,rows,blocks){
+  const size=cfg.nx*cfg.ny*cfg.nz,n=rows.length;
+  const values={},predictions={},coverage={},errors={},diagnostics={},doi={};
+  let length=1;
+  for(const k of cfg.channels){
+    const b=blocks[k];
+    check(b.every(Number.isFinite)&&b[0]>=1&&b[0]<=cfg.iterations+1,"反演结果无效，请检查输入");
+    const first=4+2*size+n;
+    const records=(offset,num)=>Array.from({length:num},(_,i)=>Array.from(b.subarray(offset+4*i,offset+4*i+4)));
+    const trace=records(first,b[0]);
+    const samples=cfg.choose!=="manual"?records(first+4*(cfg.iterations+1),7):[];
+    diagnostics[k]={alpha:b[1],converged:b[2]===1,targetReached:b[2]===3,stalled:b[2]===2,selected:b[3],trace,samples};
+    if(cfg.doi){
+      const index=first+4*(cfg.iterations+1)+28;
+      diagnostics[k].shifted={iterations:b[index],relative:b[index+1],rmse:b[index+2]};
+      doi[k]=Array.from(b.subarray(index+3));
+    }
+    values[k]=Array.from(b.subarray(4,4+size));
+    coverage[k]=Array.from(b.subarray(4+size,4+2*size));
+    predictions[k]=Array.from(b.subarray(4+2*size,first));
+    errors[k]=Math.sqrt(rows.reduce((sum,r,i)=>sum+(r[k]-predictions[k][i])**2,0)/n);
+    length=Math.max(length,trace.length);
+  }
+  const history=Array.from({length},(_,i)=>cfg.channels.reduce((sum,k)=>{
+    const t=diagnostics[k].trace;
+    return sum+t[Math.min(i,t.length-1)][0];
+  },0));
+  const result={cfg,values,predictions,errors,history,rows,diagnostics,coverage};
+  if(cfg.doi&&cfg.channels.every(k=>diagnostics[k].converged&&diagnostics[k].shifted.relative<=cfg.tolerance))result.doi=doi;
+  return result;
+}
+async function startPcg(cfg,rows,kernel,external=null){
+  const source=p,marker={terminate(){}};
+  imageProcess=marker;switchView("imaging");
+  const status=$("imageStatus");
+  status.textContent=solverLabel(cfg)+(cfg.choose==="gcv"?"　正在计算 GCV…":cfg.choose==="auto"?"　正在扫描 L 曲线…":"　正在求解…");
+  try{
+    const {channels,iterations,nx,ny,nz}=cfg;
+    const mask=Number(channels.includes("grav"))+2*Number(channels.includes("mag"));
+    const size=nx*ny*nz,previous=cfg.reference==="previous"||cfg.reference==="external";
+    const prior=external??source.imaging?.values;
+    const data=[rows.length,mask,iterations,cfg.smooth,cfg.depthWeight,cfg.wx,cfg.wy,cfg.wz,
+      cfg.tolerance,cfg.choose==="morozov"?3:cfg.choose==="gcv"?2:Number(cfg.choose==="auto"),cfg.kind==="M" ? .1 : .005,cfg.refG,cfg.refM,Number(previous)+(cfg.doi&&cfg.solver==="bounded"?1024:0)+(cfg.jointVector?512:cfg.componentBounds?256:0)+(cfg.probes===64?128:cfg.probes===32?64:0)+(cfg.pgi?32:0)+(cfg.air?2:0)+(cfg.noise?4:0)+(cfg.backend==="cuda"?16:cfg.backend==="cpu"?8:0),...kernel];
+    const corrected=rows.map(r=>({...r}));
+    for(const [i,k] of ["grav","mag"].entries())for(const r of corrected){
+      if(channels.includes(k))r[k]-=source.offset?.[i]||0;
+      data.push(channels.includes(k)?r[k]:0);
+    }
+    if(previous)for(const k of ["grav","mag"])for(let i=0;i<size;i++)
+      data.push(channels.includes(k)?prior[k][i]:0);
+    if(cfg.air)data.push(...cfg.air);
+    if(cfg.noise){
+      data.push(cfg.noise.target);
+      for(const key of ["grav","mag"])for(const r of corrected)
+        data.push(channels.includes(key)?observationSigma(cfg,key,r[key]):1);
+    }
+    if(cfg.solver==="bounded")data.push(...cfg.bounds.grav,...cfg.bounds.mag);
+    if(cfg.solver==="bounded"&&(cfg.focus||cfg.coupling||cfg.pins||cfg.pgi)){
+      data.push(cfg.coupling,cfg.focus?(cfg.epsilon??.01):0);
+      for(const pin of cfg.pins||[])data.push(...pin);
+      if(cfg.pgi)data.push(...cfg.pgi.classes.flat(),cfg.pgi.weight,cfg.pgi.classes.length);
+    }
+    if(cfg.doi)data.push(cfg.doi.grav,cfg.doi.mag);
+    if(cfg.mvi){
+      const {dx,dz}=cfg,field=source.field.slice();field[3]=0;
+      for(const [Ir,Dr] of [[0,90],[90,0]]){
+        const u=edgesFor({points:[[0,-dz],[dx,-dz],[dx,0],[0,0]],rho:1,M:0,Mr:1,Ir,Dr},field,"M");
+        data.push(u.magnet,0,0,...u.edges.flatMap(e=>Object.values(e)));
+      }
+      if(cfg.reference==="vector")for(const c of source.imaging.components)for(const v of c)data.push(v);
+      if(cfg.jointVector)data.push(...cfg.densityBounds,...cfg.componentBounds,cfg.coupling);
+      else if(cfg.componentBounds)data.push(...cfg.componentBounds);
+    }
+    const count=4+2*size+rows.length+4*(iterations+1)+28+(cfg.doi?size+3:cfg.mvi?3*size:0);
+    const blocks=await send("pcg",{data,count,onProgress(code){
+      if(marker===imageProcess)status.textContent=solverLabel(cfg)+"　GCV 试算 "+(Math.floor(code/1000)+1)+" / "+code%1000;
+    }});
+    try{
+      if(marker!==imageProcess||source!==p)return;
+      const result=readPcg(cfg,corrected,blocks);
+      if(cfg.mvi)result.components=[3,2,1].map(k=>Array.from(blocks.mag.subarray(count-k*size,count-(k-1)*size)));
+      if(cfg.reference==="vector")result.vectorPrior=source.imaging.components;
+      if(previous)result.prior=Object.fromEntries(channels.map(k=>[k,prior[k]]));
+      showCoverage=false;showBounds=false;showDoi=false;
+      if(!cfg.mvi)$("slice").value=0;
+      imageProcess=null;
+      change(q=>{q.imaging=result;},solverLabel(cfg)+" 成像完成");
+      redrawAux();
+      if(cfg.doi&&!result.doi)toast("参考模型试验未全部收敛，已保留主反演，未生成 DOI。请查看诊断。");
+      else if(Object.values(result.diagnostics).some(d=>d.samples.length&&d.selected<0))
+        toast(cfg.choose==="gcv"?"GCV 分数缺少区分度，已回退手动 α。":"部分场没有可靠的 L 曲线拐点，已用手动 α。请查看诊断。");
+    }finally{blocks.release();}
+  }catch(e){
+    if(marker!==imageProcess&&imageProcess!==null)return;
+    if(marker!==imageProcess&&e.message.includes("取消"))return;
+    imageProcess=null;status.textContent=solverLabel(cfg)+" 中止";toast(e.message);
+  }
+}
+function imageCsv(type){
+  const s=p.imaging;check(s,"请先完成成像");
+  const rows=[],keys=s.cfg.channels;
+  const metricUnit=k=>s.cfg.noise?"σ":units[k];
+  if(type==="fit"){
+    rows.push((s.cfg.ny>1?"北_m,东_m":"里程_m")+",高程_m,"+keys.flatMap(k=>["目标","预测","目标减预测"].map(v=>v+"_"+units[k])).join(","));
+    if(s.cfg.noise)rows[0]+=","+keys.flatMap(k=>[k+"_sigma_"+units[k],k+"_标准化残差"]).join(",");
+    s.rows.forEach((r,i)=>{
+      const row=s.cfg.ny>1?[r.x,r.y,r.z]:[r.x,r.z];
+      for(const k of keys)row.push(r[k],s.predictions[k][i],r[k]-s.predictions[k][i]);
+      if(s.cfg.noise)for(const k of keys){
+        const sigma=observationSigma(s.cfg,k,r[k]);
+        row.push(sigma,(r[k]-s.predictions[k][i])/sigma);
+      }
+      rows.push(row.join(","));
+    });
+  }else if(type==="gcv"){
+    rows.push("场,单位,系数,数据RMSE,有效自由度,GCV得分,是否采用,迹方法");
+    for(const k of keys){
+      const d=s.diagnostics[k];
+      d.samples.forEach(([a,r,df,score])=>rows.push([k,metricUnit(k),a,r,df,score,Number(a===d.alpha),s.cfg.randomTrace?"Hutchinson-"+(s.cfg.probes||16):"exact"].join(",")));
+    }
+  }else if(type==="morozov"){
+    rows.push("场,系数,目标χ²/N,实际χ²/N,正则范数,是否收敛,是否采用");
+    for(const k of keys){
+      const d=s.diagnostics[k];
+      d.samples.forEach(([a,r,m,ok],i)=>rows.push([k,a,s.cfg.noise.target,r*r,m,Number(ok===1),Number(i===d.selected)].join(",")));
+    }
+  }else if(type==="curve"){
+    rows.push("场,单位,系数,数据RMSE,模型正则范数,是否收敛,是否采用");
+    for(const k of keys){
+      const d=s.diagnostics[k];
+      d.samples.forEach(([a,r,m,ok])=>rows.push([k,metricUnit(k),a,r,m,Number(ok===1),Number(a===d.alpha)].join(",")));
+    }
+  }else if(s.diagnostics){
+    rows.push("场,单位,迭代,目标函数,数据RMSE,模型正则范数,"+(s.cfg.bounds?"相对投影梯度":"相对正规方程残差")+",系数");
+    for(const k of keys){
+      const d=s.diagnostics[k];
+      d.trace.forEach((v,i)=>rows.push([k,metricUnit(k),i,...v,d.alpha].join(",")));
+    }
+  }else{
+    rows.push("迭代,总目标函数");
+    s.history.forEach((v,i)=>rows.push([i,v].join(",")));
+  }
+  return exportText(({fit:"成像逐点拟合",morozov:"偏差准则候选",curve:"L曲线候选",gcv:"GCV候选",trace:"成像迭代记录"})[type],"\uFEFF"+rows.join("\r\n"));
+}
+function diagnosticPlot(parent,title,points,xTitle,yTitle,marked=-1){
+  const holder=document.createElement("div");
+  holder.className="diagnosticPlot";parent.append(holder);
+  const repaint=()=>{
+    const w=holder.clientWidth,h=holder.clientHeight;
+    if(!w||!h)return;
+    const ctx=new libs.Context(w,h);ctx.dark=document.body.classList.contains("night");
+    paintDiagnostic(ctx,w,h,title,points,xTitle,yTitle,marked);
+    const svg=ctx.getSvg();
+    svg.setAttribute("viewBox","0 0 "+w+" "+h);
+    svg.setAttribute("aria-label",title);svg.setAttribute("role","img");
+    holder.replaceChildren(svg);
+  };
+  const observer=new ResizeObserver(repaint);
+  observer.observe(holder);
+  $("dialog").addEventListener("close",()=>observer.disconnect(),{once:true});
+  repaint();
+}
+function paintDiagnostic(ctx,w,h,title,points,xTitle,yTitle,marked){
+  ctx.fillStyle=ctx.dark?"#14171c":"white";ctx.fillRect(0,0,w,h);
+  const [x0,x1]=limits(points.map(v=>v[0])),[y0,y1]=limits(points.map(v=>v[1]));
+  const X=x=>x1===x0?w/2:65+(w-90)*(x-x0)/(x1-x0);
+  const Y=y=>y1===y0?h/2:h-46-(h-94)*(y-y0)/(y1-y0);
+  caption(ctx,title,12,15,"#192f43",13,"left",true);
+  caption(ctx,yTitle,12,33,"#455e73",11);
+  for(const v of y0===y1?[y0]:ticks(y0,y1,4)){
+    line(ctx,63,Y(v),w-22,Y(v),"#e3e8f0");
+    caption(ctx,+v.toPrecision(4),58,Y(v),"#405264",11,"right");
+  }
+  for(const v of x0===x1?[x0]:ticks(x0,x1,4))
+    caption(ctx,+v.toPrecision(4),X(v),h-30,"#405264",11,"center");
+  caption(ctx,xTitle,w/2,h-12,"#405264",11,"center");
+  path(ctx,points,X,Y);ctx.lineWidth=1.6;ctx.strokeStyle=ctx.dark?"#80d2ff":"#1d568b";ctx.stroke();
+  if(points.length<30)points.forEach(([x,y,ok],i)=>{
+    ctx.beginPath();ctx.arc(X(x),Y(y),i===marked?5:3,0,Math.PI*2);
+    ctx.fillStyle=i===marked?"#e47023":ok===0?"#939da8":ctx.strokeStyle;ctx.fill();
+  });
+}
+function imageDiagnostics(){
+  const s=p.imaging;check(s,"请先完成网格成像");
+  const {cfg,diagnostics}=s;
+  dialog("成像诊断　"+(cfg.ny>1?"三维体元":"二维剖面"),'<div id="diagnosticBody"></div>',null,null,true);
+  const body=$("diagnosticBody");
+  function note(value){
+    const el=document.createElement("p");el.textContent=value;body.append(el);
+  }
+  if(cfg.pgi)note("PGI　"+cfg.pgi.classes.length+" 类，权重 "+cfg.pgi.weight+"。体元 CSV 的类别编号按输入行序从 1 开始。");
+  if(s.stale)note("测线输入已改变，以下为上次成像的历史结果。");
+  note([cfg.nx,cfg.ny,cfg.nz].join(" × ")+"　"+s.rows.length+" 个测点　"+
+    (s.dl?"DL　"+s.dl.name+"　第 "+s.dl.epoch+" 轮":diagnostics?solverLabel(cfg)+(cfg.coupling?"　交叉梯度 "+cfg.coupling:"　无交叉梯度")+(cfg.focus?"　平滑 TV ε="+(cfg.epsilon??.01):"　二次平滑")+"　固定体元 "+(cfg.pins?.length||0):"梯度法　"+(cfg.focus?"聚焦":"二次平滑")));
+  const log=v=>Math.log10(Math.max(v,1e-30));
+  if(diagnostics){
+    note("参考模型　"+(cfg.reference==="vector"?"上次 MVI 三分量":cfg.reference==="external"?"导入体元　"+cfg.priorFiles.join("、"):cfg.reference==="previous"?"同网格上次结果":cfg.channels.map(k=>k==="grav"?cfg.refG+" kg/m³":cfg.refM+(cfg.kind==="M"?" A/m":" SI")).join("，"))+
+      "　平滑权重 "+[cfg.wx,...(cfg.ny>1?[cfg.wy]:[]),cfg.wz].join(" / ")+"　相对阈值 "+cfg.tolerance);
+    for(const key of cfg.channels){
+      const d=diagnostics[key],t=d.trace;
+      if(cfg.noise){
+        const ratio=t.at(-1)[1]**2;
+        note(seriesNames[key]+"　底噪 "+cfg.noise[key]+" "+units[key]+" + "+cfg.noise.pct+"%　χ²/N = "+ratio.toPrecision(4)+
+          (cfg.noise.target?"　目标 "+cfg.noise.target:"　目标早停关闭")+"　初始标准化 RMSE "+t[0][1].toPrecision(4));
+      }
+      note(seriesNames[key]+"　α = "+Number(d.alpha.toPrecision(5))+"　"+(d.targetReached?"达到 χ² 目标，提前停止":d.converged?"已收敛":d.stalled?"步长停滞，未收敛":"达到上限，未收敛")+"　"+(t.length-1)+" 轮　RMSE "+
+        (cfg.noise?"":t[0][1].toPrecision(4)+" → ")+s.errors[key].toPrecision(4)+" "+units[key]+(cfg.bounds?"　相对投影梯度 ":"　相对残差 ")+t.at(-1)[3].toExponential(2));
+      if(cfg.bounds){
+        const count=[0,0,0],unit=key==="grav"?"kg/m³":cfg.kind==="M"?"A/m":"SI";
+        s.values[key].forEach((value,i)=>{if(!excluded(cfg,i))count[boundCode(cfg,key,value)+1]++;});
+        note("范围 "+cfg.bounds[key].join(" 至 ")+" "+unit+"　下限 "+count[0]+"　范围内 "+count[1]+"　上限 "+count[2]+"　触界比例 "+((count[0]+count[2])*100/(count[0]+count[1]+count[2])).toFixed(1)+"%");
+      }
+      const pair=document.createElement("div");pair.className="diagnosticPair";body.append(pair);
+      diagnosticPlot(pair,"目标函数收敛",t.map((v,i)=>[i,log(v[0])]),"迭代次数","log₁₀ 目标函数");
+      if(!s.stale&&cfg.reference!=="previous"&&cfg.reference!=="external"&&cfg.reference!=="vector"&&d.samples.length&&
+          ([0,d.samples.length-1].includes(d.selected)||cfg.choose==="auto"&&d.selected<0)){
+        const edges=d.selected<0?[0,d.samples.length-1]:[d.selected];
+        for(const i of edges){
+          const center=d.samples[i][0],btn=document.createElement("button");
+          btn.textContent=seriesNames[key]+"　以 α="+Number(center.toPrecision(5))+" 为中心重扫全部所选场";
+          btn.onclick=()=>{
+            if(p.imaging!==s||s.stale||imageProcess)return;
+            $("dialog").close();
+            startImage({...cfg,smooth:center},imagingInput(cfg.ny>1),cfg.nx*cfg.ny*cfg.nz*s.rows.length).catch(reportFailure);
+          };
+          body.append(btn);
+        }
+      }
+      if(cfg.choose==="gcv"){
+        diagnosticPlot(pair,"广义交叉验证",d.samples.map(r=>[log(r[0]),log(r[3])]),"log₁₀ α","log₁₀ GCV",d.selected);
+        if(d.selected<0)note("候选分数接近常数，使用手动 α。");
+        else{
+          const [,rmse,df,score]=d.samples[d.selected];
+          note((cfg.randomTrace?"随机迹估计（"+(cfg.probes||16)+" 个探针）　":"精确迹　")+"GCV 最小得分 "+score.toPrecision(5)+"　有效自由度 "+fmt(df,2)+"　数据 RMSE "+rmse.toPrecision(4)+" "+(cfg.noise?"σ":units[key])+
+            ([0,6].includes(d.selected)?"。最小值在扫描边缘，建议移动 α 中心复核。":""));
+        }
+      }else if(cfg.choose==="morozov"){
+        const target=cfg.noise.target,actual=d.samples[d.selected][1]**2;
+        diagnosticPlot(pair,"偏差准则",d.samples.map(r=>[log(r[0]),r[1]**2]),"log₁₀ α","χ²/N",d.selected);
+        note("目标 χ²/N "+target+"，选中值 "+actual.toPrecision(5)+
+          (target<d.samples[0][1]**2||target>d.samples.at(-1)[1]**2?"。目标在扫描范围外，请检查误差或移动 α 中心。":"。"));
+      }else if(d.samples.length){
+        diagnosticPlot(pair,"L 曲线",d.samples.map(r=>[log(r[1]),log(r[2]),Number(r[3]===1)]),cfg.noise?"log₁₀ 标准化 RMSE":"log₁₀ 数据 RMSE","log₁₀ 正则范数",d.selected);
+        note(d.selected<0?"未找到可靠拐点，使用手动 α。灰点为未收敛候选。":"橙点是选中的离散拐点，灰点为未收敛候选。");
+      }else diagnosticPlot(pair,"拟合误差",t.map((v,i)=>[i,log(v[1])]),"迭代次数",cfg.noise?"log₁₀ 标准化 RMSE":"log₁₀ RMSE");
+    }
+    if(cfg.doi){
+      for(const k of cfg.channels){
+        const d=diagnostics[k].shifted;
+        note(seriesNames[k]+"　参考值增加 "+cfg.doi[k]+(k==="grav"?" kg/m³":cfg.kind==="M"?" A/m":" SI")+
+           "　扰动方程 "+d.iterations+" 轮　相对残差 "+d.relative.toExponential(2)+"　RMSE "+d.rmse.toPrecision(4)+" "+(cfg.noise?"σ":units[k])+
+          (s.doi?"　DOI 范围 "+limits(s.doi[k]).map(v=>v.toPrecision(4)).join(" 至 "):""));
+      }
+      note(s.doi?"试算阈值 "+cfg.doi.threshold+"。DOI 是改变参考模型后物性变化的相对幅度。高值表示较强的参考模型依赖，不能作为确定的探深或置信区间。":"两次反演未全部收敛，不展示 DOI，请增加迭代次数或检查正则化。");
+    }
+    note((cfg.noise?"已按观测 σ 对核矩阵各行加权。":"")+"灵敏度为核矩阵列范数除以全网格最大列范数，取值 0–1。它反映相对响应强度，不能直接用于判定分辨率或有效探深。");
+  }else if(s.dl){
+    for(const k of cfg.channels)note(seriesNames[k]+" RMSE "+s.errors[k].toPrecision(5)+" "+units[k]);
+    note("本地方案 "+s.dl.slot+(s.uncertainty?"　含随机失活标准差":""));
+  }else diagnosticPlot(body,"总目标函数",s.history.map((v,i)=>[i,log(v)]),"迭代次数","log₁₀ 目标函数");
+  const actions=$("actions");
+  actions.prepend(mkButton("拟合 CSV",()=>imageCsv("fit")));
+  if(!s.dl||s.history.length>1)actions.prepend(mkButton("迭代 CSV",()=>imageCsv("trace")));
+  if(s.doi)actions.prepend(mkButton("DOI 分界 CSV",exportDoi));
+  if(diagnostics&&cfg.choose==="gcv")actions.prepend(mkButton("GCV CSV",()=>imageCsv("gcv")));
+  if(diagnostics&&cfg.choose==="morozov")actions.prepend(mkButton("偏差准则 CSV",()=>imageCsv("morozov")));
+  if(diagnostics&&cfg.choose==="auto")actions.prepend(mkButton("L 曲线 CSV",()=>imageCsv("curve")));
+}
+
+// 仅在相邻体元中心之间插值。顶层已经超阈值或整列都低于阈值时不外推。
+function doiCrossing(values,index,stride,nz,dz,threshold,first=0){
+  if(first>=nz)return {depth:null,status:"无有效单元"};
+  if(values[index+first*stride]>=threshold)return {depth:null,status:"顶层已达阈值"};
+  for(let j=first+1;j<nz;j++){
+    const a=values[index+(j-1)*stride],b=values[index+j*stride];
+    if(b>=threshold)return {depth:dz*(j-.5+(threshold-a)/(b-a)),status:"首次达到"};
+  }
+  return {depth:null,status:"网格内未达到"};
+}
+function drawDoiBoundary(ctx,s,key,left,top,w,h){
+  const {nx,nz,dz,doi}=s.cfg;
+  let count=0;
+  ctx.save();ctx.beginPath();
+  for(let i=0;i<nx;i++){
+    const {depth}=doiCrossing(s.doi[key],i,nx,nz,dz,doi.threshold,s.cfg.air?.[i]);
+    if(depth==null)continue;
+    count++;
+    const y=top+h*depth/(dz*nz);
+    ctx.moveTo(left+i*w/nx,y);ctx.lineTo(left+(i+1)*w/nx,y);
+  }
+  ctx.setLineDash([5,3]);ctx.lineWidth=3.5;ctx.strokeStyle="#fff";ctx.stroke();
+  ctx.lineWidth=1.6;ctx.strokeStyle="#13283e";ctx.stroke();ctx.restore();
+  if(w>340)caption(ctx,"试算阈值 "+doi.threshold+"　可插值 "+count+"/"+nx+" 列",left+w+85,top-21,"#345166",12,"right");
+}
+function doiSettings(){
+  check(p.imaging?.doi,"请先完成 DOI 计算");
+  check(!imageProcess,"请等成像结束后再修改阈值");
+  fieldsDialog("DOI 试算分界",[["首次达到阈值",p.imaging.cfg.doi.threshold]],([threshold])=>{
+    check(threshold>0,"阈值必须大于 0");
+    change(q=>{
+      const {cfg}=q.imaging;
+      q.imaging={...q.imaging,cfg:{...cfg,doi:{...cfg.doi,threshold}}};
+    },"已更新 DOI 试算阈值");
+  });
+  const note=document.createElement("p");
+  note.textContent="从网格顶面向下查找首次达到阈值的位置，仅在相邻单元中心间插值。修改阈值不会重新反演。";
+  $("dialogBody").append(note);
+}
+function exportDoi(){
+  const s=p.imaging;check(s?.doi,"没有可用的 DOI 指数");
+  const {nx,ny,nz,dx,dy,dz,x0,y0,top,doi,channels}=s.cfg;
+  const lines=["场,"+(ny>1?"北坐标_m,东坐标_m":"测线里程_m")+",阈值,距网格顶面_m,分界高程_m,状态"];
+  for(const key of channels)for(let i=0;i<nx*ny;i++){
+    const {depth,status}=doiCrossing(s.doi[key],i,nx*ny,nz,dz,doi.threshold,s.cfg.air?.[i]);
+    const row=[key,x0+(i%nx+.5)*dx];
+    if(ny>1)row.push(y0+(Math.floor(i/nx)+.5)*dy);
+    lines.push([...row,doi.threshold,depth,depth==null?null:top-depth,status].join(","));
+  }
+  return exportText("DOI试算分界","\uFEFF"+lines.join("\r\n"));
+}
+if(typeof module!=="undefined")module.exports={fitPgi,boreholePins,parsePgi,pgiClass,parsePins,doiCrossing,sensitivityScale,terrainMask,excluded,observationSigma,gridSample,makeDem,volumeMask};
+
+function parsePins(text,cfg){
+  const {nx,ny,nz,x0,y0,top,dx,dy,dz}=cfg;
+  const seen=new Set();
+  const rows=text.trim().split(/\r?\n/);
+  if(rows.length>20000)throw Error("硬约束最多 2 万行");
+  return rows.map((line,i)=>{
+    const cols=line.trim().split(/[,;\s]+/);
+    const k=["G","M"].indexOf(cols[0].toUpperCase()),key=["grav","mag"][k];
+    const [x,y,z,value]=cols.slice(1).map(Number);
+    const fail=reason=>{throw Error("约束第 "+(i+1)+" 行　"+reason);};
+    if(cols.length!==5||!cfg.channels.includes(key)||![x,y,z,value].every(Number.isFinite))fail("需 G/M 与四个数值，场须已启用");
+    const ix=Math.floor((x-x0)/dx),iy=ny===1?0:Math.floor((y-y0)/dy),iz=Math.floor((top-z)/dz);
+    if(ix<0||ix>=nx||iy<0||iy>=ny||iz<0||iz>=nz||ny===1&&y!==0)fail("坐标越界，二维东坐标须为零");
+    const idx=ix+nx*(iy+ny*iz);
+    if(excluded(cfg,idx))fail("命中空气单元");
+    if(value<cfg.bounds[key][0]||value>cfg.bounds[key][1])fail("物性值超出边界");
+    const id=k+":"+idx;
+    if(seen.has(id))fail("同场同一体元只允许一条约束");
+    seen.add(id);return [k,idx,value];
+  });
+}
+
+function parsePgi(text,weight){
+  const classes=text.trim().split(/\r?\n/).map(s=>s.trim().split(/[,;\s]+/).map(Number));
+  if(classes.length<2||classes.length>32||!Number.isFinite(weight)||weight<=0)throw Error("PGI 需 2–32 类，且引导权重为正");
+  for(const [i,r] of classes.entries()){
+    if(r.length!==6||!r.every(Number.isFinite)||r[0]<=0||r[3]<=0||r[4]<=0||Math.abs(r[5])>=1)
+      throw Error("PGI 第 "+(i+1)+" 行须有六列，权重与标准差为正，相关系数绝对值小于 1");
+  }
+  return {classes,weight};
+}
+function pgiClass(pgi,g,b){
+  const scores=pgi.classes.map(([w,u,v,s,t,r])=>{
+    const x=(g-u)/s,y=(b-v)/t,d=1-r*r;
+    return Math.log(w/(s*t*Math.sqrt(d)))-.5*((x-r*y)**2/d+y*y);
+  });
+  const peak=Math.max(...scores);
+  return [scores.indexOf(peak)+1,1/scores.reduce((a,v)=>a+Math.exp(v-peak),0)];
+}
+
+function boreholePins(holes,channels){
+  const samples=holes.filter(r=>r.length===6);
+  if(!samples.length)throw Error("请先导入附带密度差、磁性两列的直孔样本");
+  return samples.flatMap(([e,n,collar,depth,rho,mag])=>channels.map(k=>
+    [k==="grav"?"G":"M",n,e,collar-depth,k==="grav"?rho:mag].join(","))).join("\n");
+}
+
+// EM in standardised units; farthest-point seeds make repeated runs deterministic.
+function fitPgi(samples,k){
+  const n=samples.length;
+  if(!Number.isInteger(k)||k<2||k>32||n<3*k||n>10000||
+     !samples.every(a=>a.length===2&&a.every(Number.isFinite)))
+    throw Error("每行两列数值，2–32 类，每类至少准备 3 个样本，最多 1 万行");
+  const mean=[0,1].map(j=>samples.reduce((s,r)=>s+r[j],0)/n);
+  const sd=mean.map((m,j)=>Math.sqrt(samples.reduce((s,r)=>s+(r[j]-m)**2,0)/n));
+  if(!sd.every(v=>v>0&&Number.isFinite(v)))throw Error("两个物性通道均须有变化");
+  const data=samples.map(r=>r.map((v,j)=>(v-mean[j])/sd[j]));
+  const near=new Float64Array(n).fill(Infinity);
+  let models=[];
+  for(let i=0;i<k;i++){
+    const index=near.indexOf(Math.max(...near));
+    if(near[index]<1e-10)throw Error("不同样本数少于类别数");
+    const [a,b]=data[index];
+    models.push([1/k,a,b,1,1,0]);
+    data.forEach(([x,y],j)=>near[j]=Math.min(near[j],(x-a)**2+(y-b)**2));
+  }
+  let last=-Infinity;
+  for(let iter=0;iter<150;iter++){
+    const stats=models.map(()=>new Float64Array(6));
+    let likelihood=0;
+    for(const [x,y] of data){
+      const scores=models.map(([w,a,b,s,t,r])=>{
+        const u=(x-a)/s,v=(y-b)/t,d=1-r*r;
+        return Math.log(w/(s*t*Math.sqrt(d)))-.5*((u-r*v)**2/d+v*v);
+      });
+      const peak=Math.max(...scores),total=scores.reduce((a,v)=>a+Math.exp(v-peak),0);
+      likelihood+=peak+Math.log(total);
+      scores.forEach((v,j)=>{
+        const w=Math.exp(v-peak)/total,a=stats[j];
+        a[0]+=w;a[1]+=w*x;a[2]+=w*y;a[3]+=w*x*x;a[4]+=w*y*y;a[5]+=w*x*y;
+      });
+    }
+    models=stats.map(([w,X,Y,XX,YY,XY])=>{
+      if(!(w>=1.5))throw Error("存在样本不足的类别，请减少类别或补充样本");
+      const a=X/w,b=Y/w,s=Math.sqrt(Math.max(0,XX/w-a*a)+1e-4),t=Math.sqrt(Math.max(0,YY/w-b*b)+1e-4);
+      return [w/n,a,b,s,t,Math.max(-.999,Math.min(.999,(XY/w-a*b)/(s*t)))];
+    });
+    if(Math.abs(likelihood-last)<1e-7*(1+Math.abs(likelihood))){
+      return models.map(([w,a,b,s,t,r])=>[w,mean[0]+sd[0]*a,mean[1]+sd[1]*b,sd[0]*s,sd[1]*t,r])
+        .sort((a,b)=>a[1]-b[1]);
+    }
+    last=likelihood;
+  }
+  throw Error("混合模型 150 轮未收敛，请检查样本和类别数");
+}

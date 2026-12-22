@@ -1,0 +1,7 @@
+# GravWeave beta v0.1 | Python 3.12 x64
+# Optional deep learning workbench. The Windows desktop core has no Python dependency.
+numpy>=2.0,<3
+torch>=2.6,<3
+onnxruntime>=1.20,<2
+onnx>=1.17,<2
+onnxscript>=0.3,<1

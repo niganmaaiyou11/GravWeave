@@ -1,0 +1,541 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using System.Runtime.InteropServices;
+using System.Linq;
+using System.Collections;
+using System.Globalization;
+using System.Text;
+using System.IO.Compression;
+using System.Drawing;
+using System.Reflection;
+using System.Windows.Forms;
+using System.Collections.Generic;
+using System.Web.Script.Serialization;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+[assembly: AssemblyTitle("GravWeave")]
+[assembly: AssemblyProduct("GravWeave")]
+[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyFileVersion("0.1.0.0")]
+[assembly: AssemblyInformationalVersion("beta v0.1")]
+static class Program {
+    public static string ExportName(string source){
+        string file=Path.GetFileName(source);
+        if(System.Text.RegularExpressions.Regex.IsMatch(file,@"^[A-Za-z0-9_. -]+$"))return file;
+        string ext=Path.GetExtension(file);
+        string stem=ext==".gmpz"||ext==".gmp2"?"workspace":ext==".pdf"?"report":
+            ext==".png"||ext==".svg"?"figure":ext==".dat"?"profile":"export";
+        return "GravWeave-"+stem+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+ext;
+    }
+    public static byte[] Resource(string name) {
+        using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+        using (var output = new MemoryStream()) {
+            if (input == null) throw new FileNotFoundException(name);
+            input.CopyTo(output);
+            return output.ToArray();
+        }
+    }
+    [STAThread]
+    static void Main() {
+        AppDomain.CurrentDomain.AssemblyResolve += (sender, e) => {
+            string name = new AssemblyName(e.Name).Name;
+            if (name == "Microsoft.Web.WebView2.Core" || name == "Microsoft.Web.WebView2.WinForms")
+                return Assembly.Load(Resource(name+".dll"));
+            return null;
+        };
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.Run(new Desktop());
+    }
+}
+
+sealed class StartupView : Control {
+    int progress;
+    bool night;
+    string label="准备本地资源";
+    readonly System.Windows.Forms.Timer fade=new System.Windows.Forms.Timer{Interval=16};
+    int alpha=255;
+    public StartupView(){
+        Dock=DockStyle.Fill;DoubleBuffered=true;ResizeRedraw=true;
+        SetNight(false);
+        fade.Tick+=(s,e)=>{alpha=Math.Max(0,alpha-27);Invalidate();if(alpha==0){fade.Stop();Hide();}};
+    }
+    public void SetNight(bool dark){
+        night=dark;BackColor=night?Color.FromArgb(21,25,31):Color.FromArgb(246,248,251);
+        ForeColor=night?Color.WhiteSmoke:Color.FromArgb(19,34,51);
+    }
+    public void Stage(int n,string message){progress=n;label=message;Invalidate();}
+    public void Finish(){if(progress==4)return;Stage(4,"已就绪");fade.Start();}
+    protected override void Dispose(bool disposing){if(disposing)fade.Dispose();base.Dispose(disposing);}
+    protected override void OnPaint(PaintEventArgs e){
+        var g=e.Graphics;
+        g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.TranslateTransform(Width/2f,Height/2f);
+        g.ScaleTransform(g.DpiX/96f,g.DpiY/96f);
+        var accent=Color.FromArgb(alpha,night?Color.FromArgb(94,185,253):Color.FromArgb(15,92,167));
+        using(var ink=new SolidBrush(Color.FromArgb(alpha,ForeColor)))
+        using(var bar=new SolidBrush(accent))
+        using(var track=new SolidBrush(Color.FromArgb(alpha/5,ForeColor)))
+        using(var pen=new Pen(accent,3))
+        using(var title=new Font("Microsoft YaHei UI",18,FontStyle.Bold,GraphicsUnit.Pixel))
+        using(var small=new Font("Microsoft YaHei UI",13,GraphicsUnit.Pixel)){
+            for(int i=0;i<4;i++){
+                int y=-40+i*8;
+                g.DrawBezier(pen,-143,y,-124,y-35+i*4,-113,y+25,-92,y-12);
+            }
+            g.DrawString("GravWeave beta v0.1",title,ink,-75,-51);
+            g.FillRectangle(track,-143,16,286,3);
+            g.FillRectangle(bar,-143,16,286*progress/4f,3);
+            g.DrawString(label,small,ink,-145,32);
+            g.DrawString(progress+" / 4",small,ink,109,32);
+        }
+    }
+}
+partial class Desktop : Form {
+    const string Origin = "https://geomodel.local/";
+    [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr LoadLibrary(string dll);
+    [DllImport("kernel32", CharSet=CharSet.Ansi, ExactSpelling=true)]
+    static extern IntPtr GetProcAddress(IntPtr module, string name);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int Kernel(double[] input, UIntPtr size, IntPtr target, UIntPtr count, IntPtr cancel);
+    IntPtr cancellation, planeCancel;
+    Kernel planeFft, briggs;
+    Kernel compute, sensitivity, solvePcg, polyForward, polyCuda;
+    IntPtr imagingCancel, stationCancel;
+    int jobId;
+    CoreWebView2SharedBuffer lastGrid;
+    double[] gridSpec;
+    int gridRequest;
+    readonly WebView2 browser = new WebView2();
+    readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 64000000 };
+    readonly string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GravWeave");
+    readonly string output = Path.Combine(Application.StartupPath, "output");
+    bool dirty;
+    readonly Dictionary<string,string> content = new Dictionary<string,string> {
+        {"index.html","text/html; charset=utf-8"}, {"app.css","text/css; charset=utf-8"},
+        {"workbench.js","text/javascript; charset=utf-8"},{"workbench.css","text/css"},
+        {"hub.js","text/javascript; charset=utf-8"},{"polyhedron.js","text/javascript"},{"composer.js","text/javascript"},{"igrf14coeffs.txt","text/plain; charset=utf-8"},{"field.js","text/javascript; charset=utf-8"},{"volume.js","text/javascript; charset=utf-8"},{"pcg.js","text/javascript; charset=utf-8"},{"analysis.js","text/javascript; charset=utf-8"},{"imaging.js","text/javascript; charset=utf-8"},
+        {"channels.js","text/javascript; charset=utf-8"},{"archive.js","text/javascript; charset=utf-8"},{"survey-io.js","text/javascript; charset=utf-8"},{"methods.js","text/javascript; charset=utf-8"},
+        {"plane.js","text/javascript; charset=utf-8"},{"plane.bundle.js","text/javascript; charset=utf-8"},
+        {"THIRD-PARTY.txt","text/plain; charset=utf-8"},
+        {"platform.js","text/javascript; charset=utf-8"},{"platform.css","text/css"},
+        {"continuation.js","text/javascript; charset=utf-8"},{"operations.js","text/javascript; charset=utf-8"},{"learning.js","text/javascript; charset=utf-8"},{"app.js","text/javascript; charset=utf-8"}, {"solver.js","text/javascript; charset=utf-8"},
+         {"app.png","image/png"},
+        
+        {"README.md","text/plain; charset=utf-8"},{"WebView2-LICENSE.txt","text/plain; charset=utf-8"}
+    };
+    void SetMinimum(Rectangle work, double scale) {
+        MinimumSize = new Size(Math.Min((int)(990*scale),work.Width),Math.Min((int)(650*scale),work.Height));
+    }
+    protected override void WndProc(ref Message m) {
+        if(m.Msg==0x02E0) { // WM_DPICHANGED, including hosts without WinForms app.config
+            Rectangle target=Rectangle.FromLTRB(Marshal.ReadInt32(m.LParam),Marshal.ReadInt32(m.LParam,4),
+                Marshal.ReadInt32(m.LParam,8),Marshal.ReadInt32(m.LParam,12));
+            SetMinimum(Screen.FromRectangle(target).WorkingArea,(m.WParam.ToInt64()&65535)/96.0);
+            if(WindowState==FormWindowState.Normal) Bounds=target;
+            PerformLayout();
+        }
+        base.WndProc(ref m);
+    }
+    readonly StartupView splash=new StartupView();
+    string ThemeFile {get{return Path.Combine(Path.GetDirectoryName(RecentFile),"theme.txt");}}
+    string RecentFile {get{return Path.Combine(Environment.GetEnvironmentVariable("GM_TMP")==Application.StartupPath?Application.StartupPath:home,"recent.json");}}
+    Dictionary<string,string> Recent(){
+        try{
+            var recent=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            if(File.Exists(RecentFile))foreach(var entry in json.Deserialize<Dictionary<string,string>>(File.ReadAllText(RecentFile)).OrderBy(x=>x.Value))recent[entry.Key]=entry.Value;
+            return recent;
+        }catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.Message);}
+        return new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+    }
+    void Remember(string path,bool remove=false){
+        if(path==null||!new[]{".gmp",".gmp2",".gmpz",".gmproj"}.Contains(Path.GetExtension(path).ToLowerInvariant()))return;
+        try{
+            var recent=Recent();
+            recent.Remove(path);
+            if(!remove)recent[path]=DateTime.UtcNow.ToString("o");
+            WriteAtomic(RecentFile,Encoding.UTF8.GetBytes(json.Serialize(recent.OrderByDescending(x=>x.Value).Take(15).ToDictionary(x=>x.Key,x=>x.Value))));
+        }catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.Message);}
+    }
+    string CheckedRecent(string path){
+        if(!Recent().ContainsKey(path)||!File.Exists(path))throw new IOException("文件不存在或已从最近工区移除。");
+        return path;
+    }
+    public Desktop() {
+        Text = "GravWeave beta v0.1";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        StartPosition = FormStartPosition.CenterScreen;
+        Rectangle work = Screen.PrimaryScreen.WorkingArea;
+        AutoScaleMode=AutoScaleMode.None;
+        double scale;
+        using(var graphics=Graphics.FromHwnd(IntPtr.Zero))scale=graphics.DpiX/96.0;
+        ClientSize = new Size((int)Math.Min(work.Width-50*scale,1480*scale),(int)Math.Min(work.Height-85*scale,930*scale));
+        SetMinimum(work,scale);
+        if (work.Width < 1400*scale || work.Height < 820*scale) WindowState = FormWindowState.Maximized;
+        browser.Dock = DockStyle.Fill;
+        try{splash.SetNight(File.Exists(ThemeFile)&&File.ReadAllText(ThemeFile)=="night");}
+        catch(IOException){splash.SetNight(false);}
+        BackColor=splash.BackColor;
+        browser.DefaultBackgroundColor=BackColor;
+        Controls.Add(browser);Controls.Add(splash);splash.BringToFront();
+        FormClosed += (sender,e)=>EndDb();
+        Shown += Init;
+        FormClosing += (sender,e) => {
+            if(savingArchive){e.Cancel=true;MessageBox.Show(this,"正在写入工区，完成后请再次关闭。","GravWeave");return;}
+            if (dirty && MessageBox.Show(this,"当前工程有未保存的更改。确定放弃并退出？","GravWeave",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                e.Cancel = true;
+            if(!e.Cancel)ClearRecovery();
+        };
+    }
+    async void Init(object sender, EventArgs e) {
+        try {
+            Directory.CreateDirectory(home);
+            string loader = Path.Combine(home,"WebView2Loader.dll");
+            byte[] bytes = Program.Resource("WebView2Loader.dll");
+            if (!File.Exists(loader) || !System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(loader),bytes))
+                WriteAtomic(loader,bytes);
+            CoreWebView2Environment.SetLoaderDllFolderPath(home);
+            splash.Stage(1,"载入求解器与图形环境");
+            var kernelTask=Task.Run(()=>{
+            byte[] code=Program.Resource("field.dll");
+            string hash=BitConverter.ToString(System.Security.Cryptography.SHA256.Create().ComputeHash(code)).Replace("-","");
+            string lib=Path.Combine(home,"field-"+hash+".dll");
+            if(!File.Exists(lib)||!File.ReadAllBytes(lib).SequenceEqual(code)) WriteAtomic(lib,code);
+            var module=LoadLibrary(lib);
+            if(module==IntPtr.Zero)throw new InvalidOperationException("原生计算库加载失败。");
+            compute=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"compute"),typeof(Kernel));
+            briggs=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"briggs"),typeof(Kernel));
+            planeFft=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"plane_fft"),typeof(Kernel));
+            polyCuda=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"poly_cuda"),typeof(Kernel));
+            polyForward=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"poly_forward"),typeof(Kernel));
+            solvePcg=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"pcg_desktop"),typeof(Kernel));
+            sensitivity=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"sensitivity"),typeof(Kernel));
+            });
+            var env = await CoreWebView2Environment.CreateAsync(null,Path.Combine(home,"Browser"));
+            splash.Stage(2,"初始化交互视图");
+            await browser.EnsureCoreWebView2Async(env);
+            await kernelTask;
+            splash.Stage(3,"准备工区与工具栏");
+            var core = browser.CoreWebView2;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsZoomControlEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            core.Settings.AreHostObjectsAllowed = false;
+            core.NavigationStarting += (s,a) => a.Cancel = a.Uri != Origin+"index.html";
+            core.NewWindowRequested += (s,a) => a.Handled = true;
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += (s,a) => {
+                string url = a.Request.Uri;
+                string key = url.StartsWith(Origin, StringComparison.Ordinal) ? url.Substring(Origin.Length) : "";
+                if (content.ContainsKey(key)) {
+                    a.Response = env.CreateWebResourceResponse(new MemoryStream(Program.Resource(key)),200,"OK",
+                        "Content-Type: "+content[key]+"\r\nCache-Control: no-store");
+                } else a.Response = env.CreateWebResourceResponse(null,404,"Not Found","");
+            };
+            core.WebMessageReceived += Message;
+            core.Navigate(Origin+"index.html");
+        } catch (Exception ex) {
+            MessageBox.Show(this,"请检查 Microsoft Edge WebView2 运行时及用户目录权限。\n"+ex.Message,"启动失败");
+            Close();
+        }
+    }
+
+    static void WriteAtomic(string path, byte[] bytes) {
+        WriteFile(path,stream=>stream.Write(bytes,0,bytes.Length));
+    }
+    static void WriteFile(string path, Action<Stream> write) {
+        string tmp = Path.Combine(Path.GetDirectoryName(path),Path.GetRandomFileName());
+        try {
+            using(var file=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                write(file);
+                file.Flush(true);
+            }
+            if (File.Exists(path)) File.Replace(tmp,path,null);
+            else File.Move(tmp,path);
+        } finally { if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+    static byte[] Decode(string name, string value) {
+        return name.EndsWith(".png") ? Convert.FromBase64String(value) : Encoding.UTF8.GetBytes(value);
+    }
+    static void WriteGrid(Stream stream,double[] data,double[] grid,string mode){
+        int width=(int)grid[0],height=(int)grid[1],size=width*height;
+        var culture=CultureInfo.InvariantCulture;
+        string[] x=Enumerable.Range(0,width).Select(i=>(grid[2]+i*grid[3]).ToString("G15",culture)).ToArray();
+        using(var writer=new StreamWriter(stream,new UTF8Encoding(false),65536,true)){
+            for(int j=height-1;j>=0;j--){
+                string z=(-(grid[4]+j*grid[5])).ToString("G15",culture);
+                for(int i=0;i<width;i++){
+                    int idx=i+width*j;
+                    writer.Write(x[i]);writer.Write('\t');writer.Write(z);
+                    if(mode!="m"){writer.Write('\t');writer.Write(data[idx].ToString("G15",culture));}
+                    if(mode!="g"){writer.Write('\t');writer.Write(data[idx+size].ToString("G15",culture));}
+                    writer.WriteLine();
+                }
+            }
+        }
+    }
+    async Task SaveResults(string path,Dictionary<string,object> msg,string ext){
+        var spec=gridSpec;
+        double[] gridData=null;
+        if(msg.ContainsKey("gridId")){
+            if(lastGrid==null||Convert.ToInt32(msg["gridId"])!=gridRequest)
+                throw new InvalidOperationException("网格已更新，请重新导出。");
+            gridData=new double[2*(int)spec[0]*(int)spec[1]];
+            Marshal.Copy(lastGrid.Buffer,gridData,0,gridData.Length);
+        }
+        string mode=msg.ContainsKey("mode")?(string)msg["mode"]:"both";
+        await Task.Run(()=>WriteFile(path,stream=>{
+            if(ext=="zip"){
+                using(var zip=new ZipArchive(stream,ZipArchiveMode.Create,true,Encoding.UTF8)){
+                    var entries=(Dictionary<string,object>)msg["data"];
+                    foreach(var entry in entries){
+                        if(Path.GetFileName(entry.Key)!=entry.Key)throw new IOException("无效文件名");
+                        byte[] bytes=Decode(entry.Key,(string)entry.Value);
+                        using(var target=zip.CreateEntry(entry.Key).Open())target.Write(bytes,0,bytes.Length);
+                    }
+                    if(gridData!=null)using(var target=zip.CreateEntry("section.dat",CompressionLevel.Fastest).Open())
+                        WriteGrid(target,gridData,spec,mode);
+                }
+            }else if(gridData!=null&&ext=="dat")WriteGrid(stream,gridData,spec,mode);
+            else{
+                var bytes=Decode("file."+ext,(string)msg["data"]);
+                stream.Write(bytes,0,bytes.Length);
+            }
+        }));
+    }
+    async void Grid(Dictionary<string,object> msg, bool imaging) {
+        bool stations=(string)msg["action"]=="stations";
+        if(stations){
+            if(stationCancel!=IntPtr.Zero)Marshal.WriteInt32(stationCancel,1);
+        }else if(imaging){
+            if(imagingCancel!=IntPtr.Zero)Marshal.WriteInt32(imagingCancel,1);
+        }else CancelGrid();
+        int ticket=jobId;
+        var token=Marshal.AllocHGlobal(2*sizeof(int));
+        Marshal.WriteInt32(token,4,0);
+        System.Windows.Forms.Timer monitor=null;
+        Marshal.WriteInt32(token,0);
+        if(stations)stationCancel=token;else if(imaging)imagingCancel=token;else cancellation=token;
+        try {
+            var input=((ArrayList)msg["data"]).Cast<object>().Select(Convert.ToDouble).ToArray();
+            var method=(string)msg["action"]=="poly"?(msg.ContainsKey("gpu")&&Convert.ToBoolean(msg["gpu"])?polyCuda:polyForward):(string)msg["action"]=="pcg"?solvePcg:(imaging&&!stations?sensitivity:compute);
+            if(stations&&(input.Length<8||input[1]!=-1||input[0]!=Convert.ToInt32(msg["count"])))throw new IOException("测点列表无效");
+            int count=imaging?Convert.ToInt32(msg["count"]):checked((int)input[0]*(int)input[1]);
+            if(count<1 || count>4000000)throw new Exception("网格超限");
+            var core=browser.CoreWebView2;
+            var block=core.Environment.CreateSharedBuffer((ulong)count*16);
+            try {
+                var ptr=block.Buffer;
+                if(method==solvePcg){
+                    monitor=new System.Windows.Forms.Timer{Interval=250};
+                    int last=0;
+                    monitor.Tick+=(s,e)=>{
+                        if(IsDisposed||imagingCancel!=token)return;
+                        var progress=Marshal.ReadInt32(token,4);
+                        if(progress>last){
+                            core.PostWebMessageAsJson(json.Serialize(new{id=msg["id"],progress}));
+                            last=progress;
+                        }
+                    };
+                    monitor.Start();
+                }
+                int status=await Task.Run(()=>method(input,(UIntPtr)input.Length,ptr,(UIntPtr)count,token));
+                if(IsDisposed || (!imaging && ticket!=jobId))return;
+                if(Marshal.ReadInt32(token)!=0)throw new OperationCanceledException("计算已取消");
+                if(status==-9)throw new Exception("有界 DOI 主解或参考平移试算未收敛，请增加迭代上限");
+                if(status==-8)throw new Exception("测点位于多面体内部、表面或边界附近");
+                if(status==-5)throw new Exception("CUDA 初始化或执行失败，请检查 NVIDIA 驱动和显存，或改用 CPU 无矩阵。");
+                if(status==-7)throw new Exception("偏差准则试算未收敛，请增加迭代上限、调整残差阈值或 α 中心。");
+                if(status==-6)throw new Exception("随机迹 GCV 候选或探针未收敛，请增加迭代次数或增大 α 中心。");
+                if(status==-4)throw new Exception("GCV 分解或自由度估计失败，请检查网格或增大正则化系数。");
+                if(status==-3)throw new Exception("求解出现数值异常，请检查数据量纲、正则化系数和参考模型。");
+                if(status!=0)throw new Exception("网格参数错误");
+                core.PostSharedBufferToScript(block,CoreWebView2SharedBufferAccess.ReadOnly,json.Serialize(new {id=msg["id"],count,imaging}));
+                if(!imaging){
+                    if(lastGrid!=null)lastGrid.Dispose();
+                    lastGrid=block;
+                    gridSpec=input.Take(6).ToArray();
+                    gridRequest=Convert.ToInt32(msg["id"]);
+                }
+            }finally{if(block!=lastGrid)block.Dispose();}
+        } catch(Exception ex) {
+            if(!IsDisposed)browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {id=msg["id"],error=ex.Message}));
+        } finally {
+            if(monitor!=null)monitor.Dispose();
+            if(stationCancel==token)stationCancel=IntPtr.Zero;
+            if(imagingCancel==token)imagingCancel=IntPtr.Zero;
+            if(cancellation==token)cancellation=IntPtr.Zero;
+            Marshal.FreeHGlobal(token);
+        }
+    }
+    void CancelGrid() {
+        if(cancellation!=IntPtr.Zero)Marshal.WriteInt32(cancellation,1);
+        jobId++;
+    }
+    void Message(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
+        if (e.Source != Origin+"index.html") return;
+        Dictionary<string,object> msg;
+        try{msg=json.Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);}
+        catch(Exception ex){
+            MessageBox.Show(this,"传输失败，请减少数据量。\n"+ex.Message,"GravWeave");
+            return;
+        }
+        string action = (string)msg["action"];
+        string dropped=null;
+        if(action=="dropProject"){
+            try{
+                var file=e.AdditionalObjects[0] as CoreWebView2File;
+                if(file!=null)dropped=file.Path;
+            }catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.Message);}
+        }
+        if(action=="uiReady"){splash.Finish();return;}
+        if(action=="theme"){
+            try{WriteAtomic(ThemeFile,Encoding.UTF8.GetBytes((bool)msg["night"]?"night":"day"));}
+            catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.Message);}
+            return;
+        }
+        if(action=="cancelImaging"){
+            if(imagingCancel!=IntPtr.Zero)Marshal.WriteInt32(imagingCancel,1);
+            return;
+        }
+        if(action=="cancelPlane"){if(planeCancel!=IntPtr.Zero)Marshal.WriteInt32(planeCancel,1);return;}
+        if(action=="cancelGrid"){CancelGrid();return;}
+        if(action=="poly"||action=="pcg"||action=="grid"||action=="sensitivity"||action=="stations"){Grid(msg,action!="grid");return;}
+        if (action=="dirty") {dirty=(bool)msg["value"];if(!dirty&&!savingArchive)ClearRecovery();return;}
+        // WebView2 回调返回后再进入本地对话框的消息循环。
+        BeginInvoke((Action)(async () => {
+            object result = null;
+            string error = null;
+            try {
+                if(action=="dlOpen")await OpenLearning();
+                else if(action=="dlFeedback")LearningPost(msg["feedback"]);
+                else if(action=="dlRun")await LearningRun(msg);
+                else if(action=="planeFft"||action=="briggs"){
+                    if(transfer==null||transferId!=Convert.ToInt32(msg["ticket"]))throw new IOException("平面数据传输过期");
+                    var block=transfer;transfer=null;
+                    using(block){
+                        var length=checked((int)(block.Size/8));
+                        if(length<15||length>4194314||block.Size%8!=0)throw new IOException("平面网格大小无效");
+                        var input=new double[length];
+                        Marshal.Copy(block.Buffer,input,0,length);
+                        var token=Marshal.AllocHGlobal(4);
+                        planeCancel=token;
+                        Marshal.WriteInt32(token,0);
+                        try{
+                            bool grid=action=="briggs";
+                            int count=grid?checked((int)input[0]*(int)input[1]+2):length-10;
+                            if(count<=0||count>4194306)throw new IOException("平面尺寸超限");
+                            var method=grid?briggs:planeFft;
+                            using(var response=browser.CoreWebView2.Environment.CreateSharedBuffer((ulong)count*8)){
+                            var dst=response.Buffer;
+                            int code=await Task.Run(()=>method(input,(UIntPtr)length,dst,(UIntPtr)count,token));
+                            if(code!=0)throw new IOException(code==1?"已停止平面计算":"请检查测点分布、平面网格和求解参数");
+                            if(!IsDisposed)browser.CoreWebView2.PostSharedBufferToScript(response,CoreWebView2SharedBufferAccess.ReadOnly,json.Serialize(new{id=msg["id"],planeCount=count}));
+                            }
+                            return;
+                        }finally{planeCancel=IntPtr.Zero;Marshal.FreeHGlobal(token);}
+                    }
+                }else if(action=="dropProject"){
+                    if(String.IsNullOrEmpty(dropped)||!File.Exists(dropped)||!new[]{".gmp",".gmp2",".gmpz",".gmproj"}.Contains(Path.GetExtension(dropped).ToLowerInvariant()))throw new IOException("拖放路径不可用，请从文件菜单打开。");
+                    Remember(dropped);result=dropped;
+                }else if(action=="recentList"){
+                    result=Recent().OrderByDescending(x=>x.Value).Select(x=>new{path=x.Key,name=Path.GetFileName(x.Key),date=x.Value,exists=File.Exists(x.Key)}).ToArray();
+                }else if(action=="recentRemove"){
+                    Remember((string)msg["path"],true);
+                }else if(action.StartsWith("db",StringComparison.Ordinal)){
+                    result=DbAction(action,msg);
+                    if(action=="dbRead")return;
+                }else if(action=="allocate"){
+                    AllocateTransfer(msg);return;
+                }else if(action=="pack"||action=="backup"||action=="editBackup"||action=="unpack"||action=="abandon"){
+                    result=await FinishTransfer(msg,action);
+                    if(!dirty)ClearRecovery();
+                    if(action=="unpack")return;
+                }else if(action=="recoveries"){
+                    result=RecoveryList();
+                }else if(action=="restore"||action=="restoreEdit"){
+                    var file=RecoveryPath((string)msg["recovery"]);
+                    if(action=="restoreEdit")file+=".edit";
+                    if(action=="restore"||File.Exists(file)){
+                        using(var stream=File.OpenRead(file))await PostArchive(stream,msg["id"],"recovered.gmpz");
+                        return;
+                    }
+                }else if(action=="folder"){
+                    Directory.CreateDirectory(output);
+                    System.Diagnostics.Process.Start("explorer.exe","\""+output+"\"");
+                } else if (action=="open"||action=="startup"||action=="recentOpen") {
+                    string selectedFile=null;
+                    if(action=="recentOpen")selectedFile=CheckedRecent((string)msg["path"]);
+                    else if(action=="startup"){
+                            string[] args=Environment.GetCommandLineArgs();
+                            if(args.Length>1){
+                                if(!new[]{".gmpz",".gmp2",".gmp",".gmproj"}.Contains(Path.GetExtension(args[1]).ToLowerInvariant()))
+                                    throw new IOException("启动时仅支持 .gmp、.gmp2、.gmpz 或 .gmproj。");
+                                if(!File.Exists(args[1]))throw new IOException("找不到工区文件，请检查路径或访问权限。");
+                                selectedFile=Path.GetFullPath(args[1]);
+                            }
+                    }else using(var dlg=new OpenFileDialog()){
+                        dlg.Filter = (string)msg["ext"]=="gmp" ? "重磁工区 (*.gmpz;*.gmp2;*.gmp;*.gmproj)|*.gmpz;*.gmp2;*.gmp;*.gmproj" :
+                            "测线及网格数据|*.dat;*.csv;*.txt;*.xyz;*.asc;*.grd;*.tiff;*.tif;*.dxf;*.shp";
+                        if(dlg.ShowDialog(this)==DialogResult.OK)selectedFile=dlg.FileName;
+                    }
+                    if(selectedFile!=null&&Path.GetExtension(selectedFile).Equals(".gmproj",StringComparison.OrdinalIgnoreCase)){
+                        Remember(selectedFile);result=new{database=selectedFile};
+                    }else if(selectedFile!=null){
+                            Remember(selectedFile);
+                            var info = new FileInfo(selectedFile);
+                            if(info.Length==0||info.Length>256L*1024*1024)throw new IOException("请选择 1 字节至 256 MB 的文件。");
+                            if(info.Extension.Equals(".gmpz",StringComparison.OrdinalIgnoreCase)){
+                                using(var stream=info.OpenRead())await PostArchive(stream,msg["id"],info.Name);
+                                return;
+                            }
+                            using(var block=browser.CoreWebView2.Environment.CreateSharedBuffer((ulong)info.Length)){
+                                using(var stream=block.OpenStream())
+                                using(var input=info.OpenRead())await input.CopyToAsync(stream);
+                                browser.CoreWebView2.PostSharedBufferToScript(block,CoreWebView2SharedBufferAccess.ReadOnly,json.Serialize(new {id=msg["id"],name=info.Name}));
+                            }
+                            return;
+                    }
+                } else if (action=="save") {
+                    string ext=(string)msg["ext"];
+                    if (Array.IndexOf(new string[]{"gmp","gmp2","png","dat","csv","txt","zip","svg","pdf","dxf","md","grd","json","vtk"},ext)<0)
+                        throw new IOException("文件格式无效。");
+                    using (var dlg=new SaveFileDialog()) {
+                        dlg.FileName=Program.ExportName((string)msg["name"]);
+                        dlg.Filter=ext.ToUpperInvariant()+" 文件|*."+ext;
+                        dlg.DefaultExt=ext;
+                        if (Directory.Exists(output)) dlg.InitialDirectory=output;
+                        else dlg.InitialDirectory=Application.StartupPath;
+                        if (dlg.ShowDialog(this)==DialogResult.OK) {
+                            if (!String.Equals(Path.GetExtension(dlg.FileName),"."+ext,StringComparison.OrdinalIgnoreCase)
+                                || String.Equals(Path.GetFileName(dlg.FileName),"topo.dat",StringComparison.OrdinalIgnoreCase))
+                                throw new IOException("请检查扩展名并避开原始 topo.dat。");
+                            if(ext=="pdf"){
+                                string tmp=Path.Combine(Path.GetDirectoryName(dlg.FileName),Guid.NewGuid().ToString()+".pdf");
+                                try{
+                                    var settings=browser.CoreWebView2.Environment.CreatePrintSettings();
+                                    settings.ShouldPrintBackgrounds=true;
+                                    settings.ShouldPrintHeaderAndFooter=false;
+                                    settings.MarginLeft=settings.MarginRight=settings.MarginTop=settings.MarginBottom=0;
+                                    if(!await browser.CoreWebView2.PrintToPdfAsync(tmp,settings))throw new IOException("PDF 输出失败");
+                                    WriteAtomic(dlg.FileName,File.ReadAllBytes(tmp));
+                                } finally {if(File.Exists(tmp))File.Delete(tmp);}
+                            }else{
+                                await SaveResults(dlg.FileName,msg,ext);
+                            }
+                            Remember(dlg.FileName);result=Path.GetFileName(dlg.FileName);
+                        }
+                    }
+                }
+            } catch(Exception ex) {error=ex.Message;}
+            if(!IsDisposed)browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {id=msg["id"],result,error}));
+        }));
+    }
+}

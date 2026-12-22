@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'">
+<title>GravWeave beta v0.1</title>
+<link rel="icon" href="app.png">
+<link rel="stylesheet" href="workbench.css"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="platform.css">
+</head>
+<body class="atHub">
+<div id="hub"></div>
+<header>
+  <img src="app.png" alt=""><strong>GravWeave</strong><div id="menus" class="row"></div>
+  <i class="sep"></i><button id="file" data-icon="folder">工程 <small>▾</small></button>
+  <button id="save" data-icon="save" title="保存工程  Ctrl+S"></button>
+  <button id="import" data-icon="upload">导入数据 <small>▾</small></button>
+  <button id="project" title="修改工程名称"></button>
+  <span class="grow"></span>
+  <button id="search" title="命令面板">搜索　Ctrl K</button><button id="theme" title="切换日间与夜间">◐</button><button id="help" title="使用说明  F1" data-icon="help">帮助</button>
+  <button id="export" class="primary" data-icon="download">导出 <small>▾</small></button>
+</header>
+<nav>
+  <div id="modes" class="tabs">
+   <button data-mode="g" data-icon="gravity">重力异常</button>
+   <button data-mode="m" data-icon="magnet">磁异常</button>
+   <button data-mode="both" data-icon="stack">重磁联合</button>
+  </div>
+  <i class="sep"></i>
+  <div class="group">
+    <button id="undo" data-icon="undo" title="撤销  Ctrl+Z"></button>
+    <button id="redo" data-icon="redo" title="重做  Ctrl+Y"></button>
+  </div>
+  <span class="grow"></span>
+  <button id="reference" data-icon="compare" title="保存当前曲线并与修改后的曲线对照">设为基准</button>
+  <button id="dropRef" title="移除对比基准" data-icon="close" hidden></button>
+  <i class="sep"></i>
+  <button id="stretch" title="设置全剖面拉伸与输出分辨率">色标</button><div id="views" class="switch">
+    <button data-view="profile" data-icon="wave">填色曲线</button>
+    <button data-view="grid" data-icon="map">全剖面</button>
+    <button data-view="res" data-icon="bars">残差</button>
+  </div>
+</nav>
+<main>
+  <div class="row" id="flow" aria-label="作业阶段"></div>
+  <aside id="left"><section id="tree"></section><section id="stagePanel"></section>
+    <section>
+      <div class="row"><h2>模型单元 <span id="total"></span></h2><div class="grow"></div>
+        <button id="add" class="text" data-icon="plus" title="在剖面上绘制新异常体">新建</button>
+      </div>
+      <div id="kinds" class="switch wide">
+        <button data-kind="M">磁化强度差</button><button data-kind="chi">磁化率差</button>
+      </div>
+      <div id="units"></div>
+      <div class="row actionrow">
+        <button id="edit" data-icon="edit">编辑单元</button>
+        <button id="copy" data-icon="move" title="移动、缩放选中的异常体">变换</button>
+        <span class="grow"></span><button id="remove" data-icon="trash" title="删除选中单元"></button>
+      </div>
+    </section>
+    </aside><div class="split" id="splitL"></div><div id="center"><div id="dock"></div><div id="drawer" hidden></div></div><div class="split" id="splitR"></div><aside id="right"><section id="inspect"></section><section id="geo">
+      <div class="row"><h2>地磁场参数</h2><span class="grow"></span><button id="resetField" class="text">恢复默认</button></div>
+      <div id="fields"></div>
+    </section>
+    <section>
+      <div class="row"><h2>测线数据</h2><span class="grow"></span><button id="detail" class="text" data-icon="table">数据表</button></div>
+      <div id="sources"></div>
+    </section>
+  </aside>
+  <article id="profilePane">
+    <div class="tools row">
+      <div id="tools" class="group">
+        <button data-tool="select" title="单元变换 V" data-icon="move"></button><button data-tool="read" data-icon="pointer" title="定位读数  Esc">读数</button>
+        <button data-tool="edit" data-icon="points" title="拖动顶点编辑模型">顶点</button>
+        <button data-tool="pan" data-icon="hand" title="水平拖动剖面">平移</button>
+      </div>
+      <i class="sep"></i>
+      <button data-icon="box" id="boxZoom" title="框选放大 Z"></button><button id="lockRatio" title="锁定真倾角 L">1:1</button><button id="minus" data-icon="minus" title="缩小"></button><span id="zoom">100%</span>
+      <button id="plus" data-icon="plus" title="放大"></button>
+      <button id="fit" data-icon="fit" title="显示完整测线"></button>
+      <span class="grow"></span><button id="layers" data-icon="layers">图层 <small>▾</small></button>
+      <button id="expand" data-icon="expand" title="切换专注视图  F11"></button>
+    </div>
+    <div id="plot"><canvas id="chart"></canvas><canvas id="overlay"></canvas>
+      <div id="probe" hidden></div><div id="editor" hidden></div><div id="loading" hidden>计算全剖面中…</div>
+    </div>
+    <div class="row readout" id="readout"></div>
+  </article>
+</main>
+<div class="row" id="drawerbar"></div><div id="paper"></div><footer><span id="state">正在加载模型…</span><span class="grow"></span><span id="metadata"></span></footer>
+<div id="menu" hidden></div><div id="toast" role="status" hidden></div>
+<dialog id="dialog"><div class="row dialogTitle"><h2 id="dialogTitle"></h2><span class="grow"></span><button id="dismiss" data-icon="close" title="关闭"></button></div>
+<div id="dialogBody"></div><div id="dialogError"></div><div id="actions" class="row"></div></dialog>
+<script src="solver.js"></script>
+<script src="workbench.js"></script>
+<script src="continuation.js"></script><script src="operations.js"></script><script src="channels.js"></script><script src="archive.js"></script><script src="app.js"></script><script src="field.js"></script><script src="volume.js"></script><script src="pcg.js"></script><script src="analysis.js"></script>
+<script src="survey-io.js"></script><script src="methods.js"></script><script src="plane.js"></script><script src="polyhedron.js"></script><script src="composer.js"></script><script src="hub.js"></script><script src="learning.js"></script><script src="platform.js"></script>
+</body></html>

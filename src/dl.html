@@ -1,0 +1,15 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:">
+<title>深度学习反演</title><link rel="stylesheet" href="dl.css">
+<body><header><strong>深度学习反演</strong><span id="line"></span><div id="tabs"></div>
+<button id="new">＋ 新建</button><button id="clone">克隆方案</button><button id="load">加载</button><button id="save">保存</button></header>
+<nav><span id="checks"></span><button data-run="trial">试跑 5 轮</button><button class="primary" data-run="train">开始训练</button>
+<button data-run="infer">推理</button><button id="push">推回主窗口</button>
+<select id="more"><option value="">更多操作</option><option value="batch">同地形剖面批量推理</option><option value="scan">扫描三档学习率</option><option value="samples">合成造样并导出</option><option value="resume">断点续训</option><option value="tune">物理微调</option><option value="weights.pt">保存检查点</option><option value="export">导出 ONNX</option><option value="import">导入 ONNX</option><option value="onnx">ONNX 推理</option><option value="model_train.py">导出训练脚本</option></select></nav>
+<main><aside><select id="level"><option>标准积木</option><option>底层散件</option><option>我的模块</option></select><input id="search" placeholder="搜索模块"><section id="library"></section></aside>
+<article><div id="lanes"></div><div id="board"><svg id="wires"></svg><div id="nodes"></div></div></article>
+<aside id="inspector" hidden></aside></main>
+<section id="monitor" hidden><div><b>训练监控　对数轴</b>　<span id="metrics"></span><svg id="plot" viewBox="-52 0 555 158"></svg></div><div id="compare"></div></section>
+<footer><button id="toggle">监控</button><span id="status" role="status">请选择场景</span><button id="stop">停止</button><button id="settings">方案参数</button></footer>
+<dialog id="start"><small>新建反演方案</small><h2>从一个场景开始</h2><section id="cards"></section><p id="hint"></p></dialog>
+<div id="menu" hidden></div><script src="dl.js"></script></body></html>
