@@ -26,4 +26,5 @@ __pycache__/
 /src/workbench.js
 /src/workbench.css
 /src/plane.bundle.js
+/src/fft.bundle.js
 /sdk/workflow.cjs

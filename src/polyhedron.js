@@ -80,9 +80,191 @@ function polyForward(bodies,stations,inc,dec){
     return result;
   });
 }
-if(typeof module!=="undefined")module.exports={polyForward,polyMesh,fitTensor,parseTensor,syncPolyModels};
+// Detect triangle-triangle intersections on non-adjacent face pairs (ignores shared vertices/edges).
+function polySegTriIntersect(p0,p1,a,b,c){
+  const e1=polySub(b,a),e2=polySub(c,a),dir=polySub(p1,p0);
+  const h=polyCross(dir,e2),det=polyDot(e1,h);
+  if(Math.abs(det)<1e-12)return false;
+  const inv=1/det,s=polySub(p0,a),u=inv*polyDot(s,h);
+  if(u<-1e-9||u>1+1e-9)return false;
+  const q=polyCross(s,e1),v=inv*polyDot(dir,q);
+  if(v<-1e-9||u+v>1+1e-9)return false;
+  const t=inv*polyDot(e2,q);
+  return t>=-1e-9&&t<=1+1e-9;
+}
+function polyPtInTri2D(p,a,b,c,scale2){
+  const eps=1e-9*Math.max(1e-30,scale2);
+  const s=(u,v,w)=>(u[0]-w[0])*(v[1]-w[1])-(v[0]-w[0])*(u[1]-w[1]);
+  const d1=s(p,a,b),d2=s(p,b,c),d3=s(p,c,a);
+  return !((d1<-eps||d2<-eps||d3<-eps)&&(d1>eps||d2>eps||d3>eps));
+}
+function polySeg2D(a,b,c,d,scale2){
+  const eps=1e-9*Math.max(1e-30,scale2),lenEps=1e-9*Math.max(1e-15,Math.sqrt(scale2));
+  const o=(p,q,r)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);
+  const on=(p,q,r)=>r[0]>=Math.min(p[0],q[0])-lenEps&&r[0]<=Math.max(p[0],q[0])+lenEps&&r[1]>=Math.min(p[1],q[1])-lenEps&&r[1]<=Math.max(p[1],q[1])+lenEps;
+  const o1=o(a,b,c),o2=o(a,b,d),o3=o(c,d,a),o4=o(c,d,b);
+  if((o1>eps&&o2<-eps||o1<-eps&&o2>eps)&&(o3>eps&&o4<-eps||o3<-eps&&o4>eps))return true;
+  return (Math.abs(o1)<=eps&&on(a,b,c))||(Math.abs(o2)<=eps&&on(a,b,d))||(Math.abs(o3)<=eps&&on(c,d,a))||(Math.abs(o4)<=eps&&on(c,d,b));
+}
+function polyCoplanarOverlap(tI,tJ){
+  const nI=polyCross(polySub(tI[1],tI[0]),polySub(tI[2],tI[0]));
+  const nJ=polyCross(polySub(tJ[1],tJ[0]),polySub(tJ[2],tJ[0]));
+  const lI=polyNorm(nI),lJ=polyNorm(nJ);
+  if(lI<1e-12||lJ<1e-12)return false;
+  const uI=nI.map(v=>v/lI),uJ=nJ.map(v=>v/lJ);
+  if(Math.abs(polyDot(uI,uJ))<1-1e-9)return false;
+  const scale2=Math.max(lI,lJ);
+  if(Math.abs(polyDot(uI,polySub(tJ[0],tI[0])))>1e-9*Math.max(1e-12,Math.sqrt(scale2)))return false;
+  const ax=[Math.abs(uI[0]),Math.abs(uI[1]),Math.abs(uI[2])];
+  const drop=ax[0]>=ax[1]&&ax[0]>=ax[2]?0:(ax[1]>=ax[2]?1:2);
+  const keep=[0,1,2].filter(k=>k!==drop);
+  const pI=tI.map(v=>[v[keep[0]],v[keep[1]]]),pJ=tJ.map(v=>[v[keep[0]],v[keep[1]]]);
+  if(pI.some(p=>polyPtInTri2D(p,...pJ,scale2))||pJ.some(p=>polyPtInTri2D(p,...pI,scale2)))return true;
+  return [[0,1],[1,2],[2,0]].some(([a,b])=>[[0,1],[1,2],[2,0]].some(([c,d])=>polySeg2D(pI[a],pI[b],pJ[c],pJ[d],scale2)));
+}
+function polySelfIntersect(body){
+  const {vertices:vs,faces:fs}=body;
+  const hits=[];
+  const boxes=fs.map(f=>{
+    const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+    for(const idx of f)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],vs[idx][k]);hi[k]=Math.max(hi[k],vs[idx][k]);}
+    return [lo,hi];
+  });
+  for(let i=0;i<fs.length;i++){
+    const fi=fs[i],[ai,bi]=boxes[i];
+    for(let j=i+1;j<fs.length;j++){
+      const fj=fs[j];
+      if(fi.some(v=>fj.includes(v)))continue;
+      const [aj,bj]=boxes[j];
+      if(ai[0]>bj[0]||aj[0]>bi[0]||ai[1]>bj[1]||aj[1]>bi[1]||ai[2]>bj[2]||aj[2]>bi[2])continue;
+      const triI=fi.map(k=>vs[k]),triJ=fj.map(k=>vs[k]);
+      const hit=[[0,1],[1,2],[2,0]].some(([a,b])=>polySegTriIntersect(triI[a],triI[b],...triJ)||polySegTriIntersect(triJ[a],triJ[b],...triI))||polyCoplanarOverlap(triI,triJ);
+      if(hit){hits.push([i,j]);if(hits.length>=16)return hits;}
+    }
+  }
+  return hits;
+}
+function validatePolyModel(bodies){
+  if(!Array.isArray(bodies)||!bodies.length||bodies.length>100)throw Error("需要 1–100 个多面体");
+  return bodies.map((body,idx)=>{
+    const mesh=polyMesh(body);
+    const hits=polySelfIntersect(body);
+    if(hits.length)throw Error("第 "+(idx+1)+" 个多面体存在自交面片 ("+hits[0][0]+" 与 "+hits[0][1]+")");
+    let vol6=0;const edgeSet=new Set();
+    for(const f of body.faces){
+      const [a,b,c]=f.map(i=>mesh.points[i]);
+      vol6+=polyDot(a,polyCross(b,c));
+      for(let k=0;k<3;k++){const u=f[k],v=f[(k+1)%3];edgeSet.add(Math.min(u,v)+":"+Math.max(u,v));}
+    }
+    const V=body.vertices.length,F=body.faces.length,E=edgeSet.size;
+    return {index:idx,vertices:V,edges:E,faces:F,volume_m3:Math.abs(vol6)/6,euler:V-E+F,closed:true,selfIntersections:0};
+  });
+}
+function editPolyVertex(body,idx,[de,dn,dz]){
+  if(!Number.isInteger(idx)||idx<0||idx>=body.vertices.length||![de,dn,dz].every(Number.isFinite))throw Error("顶点索引或位移无效");
+  const next={...body,vertices:body.vertices.map((v,i)=>i===idx?[v[0]+de,v[1]+dn,v[2]+dz]:v.slice()),faces:body.faces.map(f=>f.slice()),mag:body.mag.slice()};
+  validatePolyModel([next]);return next;
+}
+function editPolyEdge(body,v1,v2,delta){
+  const hasEdge=body.faces.some(f=>[[f[0],f[1]],[f[1],f[2]],[f[2],f[0]]].some(([a,b])=>(a===v1&&b===v2)||(a===v2&&b===v1)));
+  if(!hasEdge||!delta.every(Number.isFinite))throw Error("边索引无效或位移非法");
+  const next={...body,vertices:body.vertices.map((v,i)=>(i===v1||i===v2)?[v[0]+delta[0],v[1]+delta[1],v[2]+delta[2]]:v.slice()),faces:body.faces.map(f=>f.slice()),mag:body.mag.slice()};
+  validatePolyModel([next]);return next;
+}
+function editPolyFace(body,faceIdx,offset){
+  if(!Number.isInteger(faceIdx)||faceIdx<0||faceIdx>=body.faces.length||!Number.isFinite(offset))throw Error("面索引或法向偏移无效");
+  const f=body.faces[faceIdx],pts=body.vertices;
+  // Outward normal in ENU matches mesh orientation check.
+  const mesh=polyMesh(body);
+  const fIds=mesh.triangles[faceIdx].ids;
+  const pA=pts[fIds[0]],pB=pts[fIds[1]],pC=pts[fIds[2]];
+  const nEnu=polyUnit(polyCross(polySub(pB,pA),polySub(pC,pA)));
+  const idSet=new Set(f);
+  const next={...body,vertices:pts.map((v,i)=>idSet.has(i)?[v[0]+nEnu[0]*offset,v[1]+nEnu[1]*offset,v[2]+nEnu[2]*offset]:v.slice()),faces:body.faces.map(fc=>fc.slice()),mag:body.mag.slice()};
+  validatePolyModel([next]);return next;
+}
+// Intersect a closed ENU polyhedron with the vertical profile plane through (e0, n0) along azimuthDeg (clockwise from N).
+function slicePolyAtProfile(body,e0,n0,azimuthDeg=0){
+  validatePolyModel([body]);
+  const rad=azimuthDeg*Math.PI/180,ux=Math.sin(rad),uy=Math.cos(rad);
+  // Signed distance to vertical plane (normal = (cos az, -sin az, 0)).
+  const nxP=uy,nyP=-ux;
+  const dVal=v=>(v[0]-e0)*nxP+(v[1]-n0)*nyP;
+  const toProf=v=>[(v[0]-e0)*ux+(v[1]-n0)*uy,v[2]];
+  const keyPt=pt=>pt[0].toFixed(4)+","+pt[1].toFixed(4);
+  const segs=[];
+  const segKeys=new Set();
+  for(const f of body.faces){
+    const pts=f.map(i=>body.vertices[i]),ds=pts.map(dVal),hits=[];
+    for(let k=0;k<3;k++){
+      const a=pts[k],b=pts[(k+1)%3],da=ds[k],db=ds[(k+1)%3];
+      if(Math.abs(da)<1e-9&&Math.abs(db)<1e-9){hits.push(toProf(a),toProf(b));continue;}
+      if(Math.abs(da)<1e-9)hits.push(toProf(a));
+      else if((da<0&&db>0)||(da>0&&db<0)){
+        const t=da/(da-db);
+        hits.push(toProf([a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1]),a[2]+t*(b[2]-a[2])]));
+      }
+    }
+    const uniq=[];
+    for(const h of hits)if(!uniq.some(u=>Math.hypot(u[0]-h[0],u[1]-h[1])<1e-6))uniq.push(h);
+    if(uniq.length===2){
+      const k1=keyPt(uniq[0]),k2=keyPt(uniq[1]);
+      const sk=k1<k2?k1+"|"+k2:k2+"|"+k1;
+      if(!segKeys.has(sk)){segKeys.add(sk);segs.push(uniq);}
+    }
+  }
+  if(!segs.length)return [];
+  const used=new Array(segs.length).fill(false),loops=[];
+  for(let i=0;i<segs.length;i++){
+    if(used[i])continue;
+    used[i]=true;
+    const loop=[segs[i][0],segs[i][1]];
+    let progressed=true;
+    while(progressed){
+      progressed=false;
+      const tail=loop.at(-1);
+      for(let j=0;j<segs.length;j++){
+        if(used[j])continue;
+        const [p0,p1]=segs[j];
+        if(Math.hypot(p0[0]-tail[0],p0[1]-tail[1])<1e-4){used[j]=true;loop.push(p1);progressed=true;break;}
+        if(Math.hypot(p1[0]-tail[0],p1[1]-tail[1])<1e-4){used[j]=true;loop.push(p0);progressed=true;break;}
+      }
+    }
+    if(loop.length>=4&&Math.hypot(loop[0][0]-loop.at(-1)[0],loop[0][1]-loop.at(-1)[1])<1e-3){
+      loop.pop();
+      // Remove duplicate adjacent keys just in case.
+      const clean=loop.filter((pt,idx)=>idx===0||keyPt(pt)!==keyPt(loop[idx-1]));
+      if(clean.length>=3){
+        // Enforce CCW winding in (s, z) to match solver.js positive-density convention.
+        let area2=0;
+        for(let q=0;q<clean.length;q++){const a=clean[q],b=clean[(q+1)%clean.length];area2+=a[0]*b[1]-b[0]*a[1];}
+        if(area2<0)clean.reverse();
+        if(Math.abs(area2)>1e-9)loops.push(clean);
+      }
+    }
+  }
+  return loops;
+}
+function checkCrossLinePoly(project){
+  const all=[project,...(project.lines||[])],byId=new Map(all.map(l=>[l.id,l]));
+  const issues=[],owners=new Map();
+  for(const line of all){
+    if(!line.polyOwner)continue;
+    const owner=byId.get(line.polyOwner);
+    if(!owner){issues.push(line.lineName+": 共享来源测线不存在");continue;}
+    if(owner===line||owner.polyOwner){issues.push(line.lineName+": 共享链无效或成环");continue;}
+    if((owner.crs||"本地直角坐标")!==(line.crs||"本地直角坐标"))issues.push(line.lineName+": 与来源 "+owner.lineName+" 坐标系不一致");
+    if(JSON.stringify(owner.polyModel)!==JSON.stringify(line.polyModel))issues.push(line.lineName+": 模型与来源 "+owner.lineName+" 不一致");
+    owners.set(line.id,owner.id);
+  }
+  return {ok:!issues.length,issues,linkedCount:owners.size};
+}
+if(typeof module!=="undefined")module.exports={tensorStability,polyForward,polyMesh,polySelfIntersect,validatePolyModel,editPolyVertex,editPolyEdge,editPolyFace,slicePolyAtProfile,checkCrossLinePoly,fitTensor,parseTensor,syncPolyModels};
 else if(typeof document==="undefined")self.onmessage=({data})=>{
-  try{postMessage({rows:polyForward(...data)});}catch(e){postMessage({error:e.message});}
+  try{
+    if(data.task==="stability")postMessage({stats:tensorStability(...data.args,n=>postMessage({progress:n}))});
+    else postMessage({rows:polyForward(...data)});
+  }catch(e){postMessage({error:e.message});}
 };
 
 async function nativePoly(bodies,stations,inc,dec,gpu=false){
@@ -151,8 +333,9 @@ async function polyDialog(){
         exportText("多面体重磁及梯度",table.join("\r\n")).catch(reportFailure);
       });
       const keep=mkButton("存入当前线",()=>{
-        check(p===source&&!p.polyOwner,"请在共享来源测线编辑模型，或先解除关联");change(q=>{q.polyModel=bodies;},"多面体参数已保存至测线");dlg.close();
+        check(p===source&&!p.polyOwner,"请在共享来源测线编辑模型，或先解除关联");validatePolyModel(bodies);change(q=>{q.polyModel=bodies;},"多面体参数已保存至测线");dlg.close();
       });
+      const edit3d=mkButton("面/边/顶点编辑",()=>polyEditDialog(bodies,source));
       const grid=mkButton("分量网格化",()=>{
         check(p===source,"测线已切换");
         const i=+$("polyComponent").value;
@@ -160,7 +343,7 @@ async function polyDialog(){
           unit:i===0?"mGal":i===1?"nT":"E",rows:stations.map((s,j)=>[s.y,s.x,rows[j][i],s.z])};
         dlg.close();planeWizard(false,layer);
       });
-      $("actions").prepend(download,keep,grid);
+      $("actions").prepend(download,keep,edit3d,grid);
     };
     const args=[bodies,stations,p.field[0],p.field[1]];
     if(worker){worker.onmessage=receive;worker.postMessage(args);}
@@ -209,6 +392,84 @@ function fitTensor(columns,observed,prior,sg,st,alpha){
   const rms=fields.map((_,k)=>Math.sqrt(residual.reduce((s,row)=>s+row[k]**2,0)/observed.length));
   return {rho,rms,residual};
 }
+// Repeat the same Gaussian perturbations for each regularization strength.
+// A basic parametric bootstrap interval assumes known independent channel noise.
+function tensorStability(columns,observed,prior,sg,st,alpha,repeats,seed,progress=()=>{}){
+  if(!Number.isInteger(seed)||seed<0||seed>4294967295||!Number.isInteger(repeats)||repeats<40||repeats>1000)
+    throw Error("随机种子须为无符号 32 位整数，重复次数为 40–1000");
+  if(!observed.length||observed.length*columns.length**2*repeats>20000000)
+    throw Error("扰动规模超限，请减少重复次数或测点");
+  const fields=[0,2,3,4,5,6,7],out=[];
+  for(const [index,factor] of [.1,1,10].entries()){
+    let state=seed;
+    const random=()=>{
+      state=(Math.imul(1664525,state)+1013904223)>>>0;
+      return (state+.5)/4294967296;
+    };
+    const gaussian=()=>Math.sqrt(-2*Math.log(random()))*Math.cos(2*Math.PI*random());
+    const strength=alpha*factor;
+    const fit=fitTensor(columns,observed,prior,sg,st,strength);
+    const sensitivity=prior.map((_,i)=>Math.sqrt(columns[i].reduce((s,row)=>
+      s+fields.reduce((a,k)=>a+(row[k]/(k?st:sg))**2,0),0)));
+    const predicted=observed.map((row,j)=>{
+      const v=row.slice();fields.forEach((k,i)=>v[k]-=fit.residual[j][i]);return v;
+    });
+    const samples=prior.map(()=>[]);
+    for(let i=0;i<repeats;i++){
+      const noisy=predicted.map(row=>row.map((v,k)=>k===1?v:v+gaussian()*(k?st:sg)));
+      const trial=fitTensor(columns,noisy,prior,sg,st,strength);
+      samples.forEach((arr,j)=>arr.push(trial.rho[j]));
+      if(i%10===0)progress(Math.floor(100*(index*repeats+i)/(3*repeats)));
+    }
+    const misfit=Math.sqrt(fit.rms.reduce((s,v,k)=>s+(v/(k?st:sg))**2,0)/7);
+    samples.forEach((a,i)=>{
+      a.sort((x,y)=>x-y);
+      const mean=a.reduce((s,x)=>s+x,0)/repeats;
+      const std=Math.sqrt(a.reduce((s,x)=>s+(x-mean)**2,0)/(repeats-1));
+      function quantile(p){
+        const pos=(repeats-1)*p,j=Math.floor(pos);
+        return a[j]+(pos-j)*(a[j+1]-a[j]);
+      }
+      const rho=fit.rho[i];
+      // Center the 95% noise interval on the regularized fit to avoid reversing Tikhonov shrinkage bias.
+      out.push([i+1,strength,rho,std,rho+quantile(.025)-mean,rho+quantile(.975)-mean,sensitivity[i],misfit,sg,st,repeats,seed]);
+    });
+  }
+  if(!out.every(row=>row.every(Number.isFinite)))throw Error("扰动结果数值溢出");
+  return out;
+}
+function stabilityPanel(columns,observed,prior,sg,st,alpha,source){
+  const area=document.createElement("section");
+  area.innerHTML='<h3>噪声与稳定性</h3><p>独立高斯扰动，采用已填重力和梯度标准差。比较 0.1α、α、10α。围绕当前正则解 ρ̂ 居中的 95% 噪声置信区间仅反映指定噪声与固定几何（不含正则化收缩偏差），不能替代 DOI 或地质约束。</p>'+
+    '<label>重复次数<input type="number" value="100" min="40" max="1000"></label><label>随机种子<input type="number" value="2026" min="0" max="4294967295"></label>';
+  const [reps,seed]=area.querySelectorAll("input");
+  const report=document.createElement("div"),dlg=$("dialog");
+  let worker=null;
+  function stop(){
+    worker?.terminate();worker=null;button.textContent="扫描正则参数";reps.disabled=seed.disabled=false;
+  }
+  const button=mkButton("扫描正则参数",()=>{
+    if(worker){stop();report.textContent="已停止";return;}
+    if(p!==source)return toast("工区已改变");
+    const args=[columns,observed,prior,sg,st,alpha,reps.valueAsNumber,seed.valueAsNumber];
+    const task=worker=new Worker("polyhedron.js");
+    reps.disabled=seed.disabled=true;button.textContent="停止扫描";report.textContent="开始扰动分析";
+    task.onerror=e=>{if(task===worker){stop();report.textContent=e.message;}};
+    task.onmessage=({data})=>{
+      if(worker!==task)return;
+      if(data.progress!=null){report.textContent="扰动分析 "+data.progress+"%";return;}
+      stop();
+      if(data.error||source!==p){report.textContent=data.error||"工区已改变";return;}
+      const header="body,alpha,rho_kg_m3,std_kg_m3,lower95_kg_m3,upper95_kg_m3,weighted_sensitivity,weighted_rmse,sigma_mGal,sigma_E,repeats,seed";
+      report.innerHTML="<table><tr><th>体号</th><th>α</th><th>密度差</th><th>标准差</th><th>下限</th><th>上限</th><th>灵敏度</th><th>加权 RMS</th></tr>"+
+        data.stats.map(row=>"<tr>"+row.slice(0,8).map((v,i)=>"<td>"+(i?v.toPrecision(4):v)+"</td>").join("")+"</tr>").join("")+"</table>";
+      report.append(mkButton("稳定性 CSV",()=>exportText("tensor-stability",[header,...data.stats.map(row=>row.join(","))].join("\r\n")).catch(reportFailure)));
+    };
+    task.postMessage({task:"stability",args});
+  });
+  dlg.addEventListener("close",stop,{once:true});
+  area.append(button,report);$("dialogBody").append(area);
+}
 function parseTensor(text){
   const lines=text.trim().split(/\r?\n/);
   if(lines[0].trim().replace(/^\uFEFF/,"")!==["E_m","N_m","elevation_m",...polyKeys].join(","))throw Error("请使用多面体导出的 11 列 CSV 表头与单位");
@@ -254,6 +515,7 @@ async function tensorWizard(){
       check(source===p,"测线已改变");
       change(q=>{q.polyModel.forEach((b,i)=>b.rho=fit.rho[i]);},"已应用重力梯度联合拟合");
     });
+    stabilityPanel(columns,observed,bodies.map(b=>b.rho),sg,st,alpha,source);
     $("actions").prepend(mkButton("残差 CSV",()=>exportText("重力梯度联合拟合残差",["E_m,N_m,elevation_m,"+labels.join(","),...stations.map((s,i)=>[s.y,s.x,s.z,...fit.residual[i]].join(","))].join("\r\n")).catch(reportFailure)));
   }
 }
@@ -287,4 +549,55 @@ function syncPolyModels(project){
   const result=update(project);
   result.lines=project.lines.map(update);
   return result;
+}
+function polyEditDialog(bodies,source){
+  check(p===source&&!p.polyOwner,"请在共享来源测线编辑模型，或先解除关联");
+  const stats=validatePolyModel(bodies);
+  const cross=checkCrossLinePoly(p);
+  const bodyOpts=bodies.map((b,i)=>'<option value="'+i+'">体 '+(i+1)+'（'+b.vertices.length+'V/'+b.faces.length+'F · '+stats[i].volume_m3.toFixed(1)+' m³）</option>').join("");
+  dialog("共享地质体三维编辑（D01）",
+    '<p>闭合性：全部通过 · 自交：0 · 跨线一致性：'+(cross.ok?'一致（'+cross.linkedCount+' 条共享）':'异常 '+textEscape(cross.issues.join('；')))+'</p>'+
+    '<p style="font-size:12px">提示：面法向偏移仅移动所选三角面的 3 个顶点（不含共面邻点）。</p>'+
+    '<label>目标体<select id="peBody">'+bodyOpts+'</select></label>'+
+    '<label>元素类型<select id="peKind"><option value="vertex">顶点 (ΔE,ΔN,ΔZ)</option><option value="edge">边 (v1,v2 + ΔE,ΔN,ΔZ)</option><option value="face">面法向偏移 (m)</option></select></label>'+
+    '<label>索引 / 边 (如 0 或 0,1)<input id="peIdx" value="0"></label>'+
+    '<label>位移或法向偏移 (m)<input id="peDelta" value="0,0,1"></label>'+
+    '<p id="peInfo"></p>',null,null,true);
+  const info=$("peInfo");
+  const show=()=>{const st=validatePolyModel(bodies)[+$("peBody").value||0];info.textContent="V="+st.vertices+" E="+st.edges+" F="+st.faces+" · 欧拉示性数 χ="+st.euler+" · 体积 "+st.volume_m3.toFixed(2)+" m³ · 闭合非自交";};
+  $("peBody").onchange=show;show();
+  const apply=mkButton("应用并同步（可撤销）",()=>{
+    try{
+      const bi=+$("peBody").value,kind=$("peKind").value;
+      const idxParts=$("peIdx").value.split(/[,，\s]+/).map(Number);
+      const dParts=$("peDelta").value.split(/[,，\s]+/).map(Number);
+      const cur=bodies[bi];
+      const next=kind==="vertex"?editPolyVertex(cur,idxParts[0],dParts):kind==="edge"?editPolyEdge(cur,idxParts[0],idxParts[1],dParts):editPolyFace(cur,idxParts[0],dParts[0]);
+      const updated=bodies.map((b,i)=>i===bi?next:b);
+      validatePolyModel(updated);
+      change(q=>{q.polyModel=updated;},"三维多面体编辑并同步");
+      bodies=updated;show();info.textContent+=" · 已应用";
+    }catch(e){info.textContent="编辑被拒绝："+e.message;}
+  });
+  const sliceBtn=mkButton("切片联动到剖面",()=>{
+    try{
+      const bi=+$("peBody").value,loops=slicePolyAtProfile(bodies[bi],p.east||0,p.north||0,p.field?.[3]||0);
+      check(loops.length,"当前剖面平面未切到所选地质体");
+      change(q=>{
+        const prefix="3D切片_"+(bi+1);
+        // Only replace slices generated for this body. Human-readable names are not identifiers.
+        const keep=q.bodies.filter(b=>b.polySliceSource!==bi);
+        const used=new Set(keep.map(b=>b.name));
+        const generated=loops.map((points,k)=>{
+          let name=k?prefix+"_"+(k+1):prefix;
+          while(used.has(name))name+="_";
+          used.add(name);
+          return {name,polySliceSource:bi,points,rho:bodies[bi].rho,M:0,chi:0,active:true,lockGeom:true};
+        });
+        q.bodies=[...keep,...generated];
+      },"已将三维地质体切片联动至剖面");
+      info.textContent="已联动生成 "+loops.length+" 个闭合剖面体";
+    }catch(e){info.textContent="切片失败："+e.message;}
+  });
+  $("actions").prepend(apply,sliceBtn);
 }

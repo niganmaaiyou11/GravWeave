@@ -20,10 +20,10 @@ type Body = {name:string,points:number[][],half?:number[],active:boolean,rho:num
 type ImageResult={cfg:{nx:number,ny:number,nz:number,dx:number,dy:number,dz:number,kind:string,mvi?:boolean,channels:string[],x0:number,y0:number,top:number,air?:number[]},values:Record<string,number[]>,stale?:boolean};
 declare function surveyRoute(line:Line):number[][];
 declare function routeAt(route:number[][],s:number):number[];
-type Line = {polyModel?:{vertices:number[][],faces:number[][],rho:number,mag:number[]}[],crs?:string,holes?:number[][],east?:number,north?:number,route?:number[][],dem3d?:{crs?:string,nx:number,ny:number,dx:number,dy:number,x0:number,y0:number,values:number[]},terrain:number[][],bodies:Body[],imaging?:ImageResult};
+type Line = {polyOwner?:string,palette?:string,cbMode?:string,polyModel?:{vertices:number[][],faces:number[][],rho:number,mag:number[]}[],crs?:string,holes?:number[][],east?:number,north?:number,route?:number[][],dem3d?:{crs?:string,nx:number,ny:number,dx:number,dy:number,x0:number,y0:number,values:number[]},terrain:number[][],bodies:Body[],imaging?:ImageResult};
 declare function isoVertices(cfg:ImageResult["cfg"],values:number[],level:number,table:Int32Array):Float32Array;
 
-function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:number,n:number)=>void,saveHoles:(rows:number[][])=>void){
+function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:number,n:number)=>void,saveHoles:(rows:number[][])=>void,moveVertex:(line:Line,body:number,index:number,delta:number[])=>void,measure:(points:number[][])=>string){
   const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
   renderer.setPixelRatio(window.devicePixelRatio);
   renderer.setClearColor(0xf4f7fb);
@@ -126,15 +126,126 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
   const resetLayers=()=>{
     overlays.traverse((o:any)=>{o.geometry?.dispose();o.material?.dispose();});overlays.clear();
   };
-  legend.append(mode,level,info,projection,home,layers,readout);
+  const tool=document.createElement("select");
+  tool.id="volumeTool";tool.setAttribute("aria-label","三维操作");
+  for(const [id,label] of [["orbit","旋转与拾取"],["distance","两点测距"],["area","多边形面积"],["E","沿东拖顶点"],["N","沿北拖顶点"],["Z","垂向拖顶点"]])
+    tool.add(new Option(label,id));
+  const finish=document.createElement("button"),clearPicks=document.createElement("button");
+  finish.id="finishArea";finish.textContent="闭合面积";clearPicks.textContent="清除";
+  finish.hidden=clearPicks.hidden=true;
+  legend.append(mode,level,info,projection,home,tool,finish,clearPicks,layers,readout);
   element.replaceChildren(renderer.domElement,compass,legend);
   const ray=new THREE.Raycaster();
-  let mouse=[0,0],previous="",activeLine="";
+  let mouse=[0,0],previous="",activeLine="",activeData:Line;
+  const isEdit=()=>["E","N","Z"].includes(tool.value);
+  const vertexDots=new THREE.Group();scene.add(vertexDots);
+  const dotStyle=new THREE.PointsMaterial({color:0xffc63a,size:9*devicePixelRatio,sizeAttenuation:false,depthTest:false});
+  const instructions=(s:string)=>{readout.hidden=!s;readout.textContent=s;};
+  const measuring=()=>tool.value==="distance"||tool.value==="area";
+  const centerENU=new THREE.Vector3(),picks:THREE.Vector3[]=[];
+  const traceGeometry=new THREE.BufferGeometry();
+  const trace=new THREE.Line(traceGeometry,new THREE.LineBasicMaterial({color:0xff7b00,depthTest:false}));
+  const marks=new THREE.Points(traceGeometry,new THREE.PointsMaterial({size:8*devicePixelRatio,color:0xf53b23,depthTest:false,sizeAttenuation:false}));
+  trace.renderOrder=6;marks.renderOrder=7;scene.add(trace,marks);
+  let completed=false;
+  const tracePoints=(closed=false)=>{
+    const pts=closed?[...picks,picks[0]]:picks;
+    traceGeometry.dispose();
+    traceGeometry.setAttribute("position",new THREE.Float32BufferAttribute(pts.flatMap(q=>q.toArray()),3));
+    traceGeometry.boundingSphere=null;
+    marks.visible=trace.visible=pts.length>0;finish.disabled=pts.length<3||closed;
+  };
+  const resetPicks=()=>{picks.length=0;completed=false;tracePoints();};
+  resetPicks();
+  const confirmMeasure=()=>{
+    try{
+      const world=picks.map(pt=>{
+        const v=pt.clone().add(centerENU);
+        return [v.x,-v.z,v.y];
+      });
+      const result=measure(world);completed=true;tracePoints(world.length>2);instructions(result);draw();
+    }catch(e){instructions(String(e));}
+  };
+  finish.onclick=confirmMeasure;
+  const updateTools=()=>{
+    resetPicks();finish.hidden=tool.value!=="area";clearPicks.hidden=!measuring();
+    vertexDots.visible=isEdit();
+    instructions(isEdit()?"拖动黄色顶点，松开后校验并同步。空白处可旋转视图。":measuring()?"在模型表面点击取点，拖动可旋转视图。":"");
+    draw();
+  };
+  tool.onchange=clearPicks.onclick=updateTools;
+  type DragVertex={el:THREE.Mesh,idx:number,origin:THREE.Vector3,axis:THREE.Vector3,screen:THREE.Vector2,
+    start:THREE.Vector2,delta:number,line:Line,pointer:number};
+  let dragVertex:DragVertex|null=null;
+  const canvas=renderer.domElement;
+  const screenPoint=(p:THREE.Vector3)=>{
+    const v=p.clone().project(parallel?ortho:camera),box=canvas.getBoundingClientRect();
+    return new THREE.Vector2(box.left+box.width*(1+v.x)/2,box.top+box.height*(1-v.y)/2);
+  };
+  canvas.addEventListener("pointerdown",e=>{
+    if(!isEdit()||mode.value!=="poly"||activeData.polyOwner||e.button!==0||dragVertex)return;
+    const axis=tool.value==="E"?new THREE.Vector3(1,0,0):tool.value==="N"?new THREE.Vector3(0,0,-1):new THREE.Vector3(0,1,0);
+    let best=14;
+    const start=new THREE.Vector2(e.clientX,e.clientY);
+    for(const el of geometry.children){
+      if(!(el instanceof THREE.Mesh))continue;
+      const pos=el.geometry.getAttribute("position");
+      for(let i=0;i<pos.count;i++){
+        const origin=new THREE.Vector3().fromBufferAttribute(pos,i);
+        const pt=screenPoint(origin),distance=pt.distanceTo(start);
+        if(distance>=best)continue;
+        const screen=screenPoint(origin.clone().add(axis)).sub(pt);
+        if(screen.lengthSq()<1e-10)continue;
+        best=distance;
+        dragVertex={el,idx:i,origin,axis,screen,start,delta:0,line:activeData,pointer:e.pointerId};
+      }
+    }
+    if(dragVertex){controls.enabled=false;canvas.setPointerCapture(e.pointerId);e.stopImmediatePropagation();}
+  },true);
+  canvas.addEventListener("pointermove",e=>{
+    const d=dragVertex;
+    if(!d||d.pointer!==e.pointerId)return;
+    d.delta=new THREE.Vector2(e.clientX,e.clientY).sub(d.start).dot(d.screen)/d.screen.lengthSq();
+    const v=d.origin.clone().addScaledVector(d.axis,d.delta);
+    const pos=d.el.geometry.getAttribute("position");
+    pos.setXYZ(d.idx,v.x,v.y,v.z);pos.needsUpdate=true;
+    instructions("体 "+(d.el.userData.polyIndex+1)+"　顶点 "+d.idx+"　位移 "+d.delta.toFixed(3)+" m");draw();
+  });
+  const endDrag=(commit:boolean)=>{
+    const d=dragVertex;if(!d)return;
+    dragVertex=null;controls.enabled=true;
+    const pos=d.el.geometry.getAttribute("position");
+    pos.setXYZ(d.idx,d.origin.x,d.origin.y,d.origin.z);pos.needsUpdate=true;
+    if(commit&&Math.abs(d.delta)>1e-8){
+      try{
+        moveVertex(d.line,d.el.userData.polyIndex,d.idx,[d.axis.x*d.delta,-d.axis.z*d.delta,d.axis.y*d.delta]);
+        instructions("顶点已同步，可撤销");
+      }catch(e){instructions("修改已撤回　"+String(e));}
+    }
+    draw();
+  };
+  canvas.addEventListener("pointerup",e=>{
+    if(dragVertex?.pointer===e.pointerId){e.stopImmediatePropagation();endDrag(true);}
+  },true);
+  for(const name of ["lostpointercapture","pointercancel"])canvas.addEventListener(name,()=>endDrag(false));
   renderer.domElement.addEventListener("pointerdown",e=>{mouse=[e.clientX,e.clientY]});
   renderer.domElement.addEventListener("pointerup",e=>{
     if(Math.hypot(e.clientX-mouse[0],e.clientY-mouse[1])>4)return;
     const box=renderer.domElement.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2((e.clientX-box.left)/box.width*2-1,1-(e.clientY-box.top)/box.height*2),parallel?ortho:camera);
+    if(measuring()){
+      const hit=ray.intersectObjects([...geometry.children,...overlays.children],false)
+        .find(h=>h.object instanceof THREE.Mesh&&(mode.value==="poly"||h.object.userData.voxel));
+      if(!hit){instructions("请点击实体表面或体元切片");return;}
+      if(completed)resetPicks();
+      if(picks.length>=1000){instructions("顶点数量已达上限");return;}
+      if(picks.length&&picks.at(-1)!.distanceTo(hit.point)<1e-7)return;
+      picks.push(hit.point.clone());tracePoints();
+      const q=hit.point.clone().add(centerENU);
+      instructions("已选 "+picks.length+" 点　E "+q.x.toFixed(2)+"　N "+(-q.z).toFixed(2)+"　Z "+q.y.toFixed(2)+" m");
+      if(tool.value==="distance"&&picks.length===2)confirmMeasure();else draw();
+      return;
+    }
     if(lastImage&&mode.value!=="model"&&mode.value!=="poly"){
       const hit=ray.intersectObjects([...geometry.children,...overlays.children],false)
         .find(o=>o.object.userData.voxel);
@@ -153,10 +264,12 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
     const hit=ray.intersectObjects(geometry.children,false).find(o=>o.object instanceof THREE.Mesh);
     if(hit&&Number.isInteger(hit.object.userData.body))select(hit.object.userData.body);
   });
-  let hadPoly=false;
+  let hadPoly=false,lastMode="",lastLine:Line|undefined;
   const render=(data:Line,property:"rho"|"M"|"chi",selection:number)=>{
     const w=element.clientWidth,h=element.clientHeight;
     if(!w||!h)return;
+    if(activeData!==data)endDrag(false);
+    activeData=data;
     repaint=()=>render(data,property,selection);
     const image=data.imaging&&data.imaging.cfg.ny>1?data.imaging:undefined;
     if(lastImage!==image||hadPoly!==!!data.polyModel){
@@ -170,8 +283,14 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
     }
     split.parentElement!.hidden=negative.parentElement!.hidden=!!image?.cfg.mvi&&mode.value==="mag";
     layers.hidden=!image||mode.value==="model"||mode.value==="poly";
-    if(layers.hidden){readout.hidden=true;resetLayers();refreshLayers=()=>{};layers.open=false;}
+    if(layers.hidden){if(!measuring()&&!isEdit())readout.hidden=true;resetLayers();refreshLayers=()=>{};layers.open=false;}
     mode.hidden=!image&&!data.polyModel;level.hidden=layers.hidden;compass.hidden=mode.value==="model";
+    tool.hidden=mode.value==="model";
+    for(const opt of Array.from(tool.options).slice(3))opt.disabled=mode.value!=="poly"||!!data.polyOwner;
+    if(tool.hidden||tool.selectedOptions[0]?.disabled)tool.value="orbit";
+    if(lastMode!==mode.value||lastLine!==data){resetPicks();lastMode=mode.value;lastLine=data;}
+    finish.hidden=tool.value!=="area";clearPicks.hidden=!measuring();
+    vertexDots.visible=isEdit();
     const night=document.body.classList.contains("night");
     renderer.setClearColor(night?0x14171c:0xffffff);
     if(renderer.getPixelRatio()!==devicePixelRatio)renderer.setPixelRatio(devicePixelRatio);
@@ -181,16 +300,21 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
       const stamp="poly:"+JSON.stringify([data.polyModel,property,night]);
       if(previous!==stamp){
         geometry.traverse((o:any)=>{o.geometry?.dispose();o.material?.dispose();});geometry.clear();
+        vertexDots.clear();
         const bounds=new THREE.Box3();
         for(const body of data.polyModel)for(const [e,n,z] of body.vertices)bounds.expandByPoint(new THREE.Vector3(e,z,-n));
         const center=bounds.getCenter(new THREE.Vector3()),span=bounds.getSize(new THREE.Vector3()).length();
+        centerENU.copy(center);
         for(const body of data.polyModel){
           const shape=new THREE.BufferGeometry();
           const xyz=body.vertices.flatMap(([e,n,z])=>[e-center.x,z-center.y,-n-center.z]);
           shape.setAttribute("position",new THREE.Float32BufferAttribute(xyz,3));shape.setIndex(body.faces.flat());
           shape.computeVertexNormals();
           const color=property==="rho"?(body.rho<0?0x307abc:0xd36442):0x127c79;
-          geometry.add(new THREE.Mesh(shape,new THREE.MeshStandardMaterial({color,flatShading:true,side:THREE.DoubleSide})));
+          const mesh=new THREE.Mesh(shape,new THREE.MeshStandardMaterial({color,flatShading:true,side:THREE.DoubleSide}));
+          mesh.userData.polyIndex=vertexDots.children.length;
+          geometry.add(mesh);
+          const dots=new THREE.Points(shape,dotStyle);dots.renderOrder=5;vertexDots.add(dots);
           geometry.add(new THREE.LineSegments(new THREE.EdgesGeometry(shape),new THREE.LineBasicMaterial({color:night?0xffffff:0x223344})));
         }
         camera.near=span/5000;camera.far=span*50;
@@ -201,6 +325,9 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
       camera.updateProjectionMatrix();draw();return;
     }
     if(image&&mode.value!=="model"){
+      const c=image.cfg;
+      centerENU.set(c.y0+c.ny*c.dy/2,c.top-c.nz*c.dz/2,-c.x0-c.nx*c.dx/2);
+      const paletteId=data.palette||"diverging-rdbu",cbMode=data.cbMode||"none";
       const cfg=image.cfg,key=mode.value,stamp="iso:"+key+":"+level.value+":"+(split.checked?negative.value:"sync")+":"+night+":"+!!image.stale;
       if(rendered!==image||previous!==stamp){
         const {nx,ny,nz,dx,dy,dz}=cfg;
@@ -221,9 +348,10 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
             const geo=new THREE.BufferGeometry();
             geo.setAttribute("position",new THREE.BufferAttribute(points,3));geo.computeVertexNormals();
             const material=new THREE.MeshStandardMaterial({color:sign>0?0xd45431:0x287fba,side:THREE.DoubleSide,roughness:.72});
-            const iso=new THREE.Mesh(geo,material);iso.userData.voxel=true;geometry.add(iso);count+=points.length/9;
+            const iso=new THREE.Mesh(geo,material);iso.userData.voxel=true;iso.userData.isoSign=sign;geometry.add(iso);count+=points.length/9;
           }
-          info.textContent=(image.stale?"历史结果　":"")+((cfg.mvi&&key==="mag")?"磁化幅值　":"红正 蓝负　")+((cfg.mvi&&key==="mag")?threshold.toPrecision(4):split.checked?"+"+threshold.toPrecision(4)+" / −"+lower.toPrecision(4):"±"+threshold.toPrecision(4))+(key==="grav"?" kg/m³":cfg.kind==="M"?" A/m":" SI")+
+          const isRdbu=paletteId==="diverging-rdbu"||paletteId==="night";
+          info.textContent=(image.stale?"历史结果　":"")+((cfg.mvi&&key==="mag")?"磁化幅值　":isRdbu?"红正 蓝负　":"正/负等值面　")+((cfg.mvi&&key==="mag")?threshold.toPrecision(4):split.checked?"+"+threshold.toPrecision(4)+" / −"+lower.toPrecision(4):"±"+threshold.toPrecision(4))+(key==="grav"?" kg/m³":cfg.kind==="M"?" A/m":" SI")+
             "　"+level.value+"%"+(split.checked&&!(cfg.mvi&&key==="mag")?" / "+negative.value+"%":"")+"　"+(count?count+" 三角面":"无交面，请调阈值");
         }catch(error){info.textContent=String(error);}
         if(activeLine!==id){
@@ -274,6 +402,29 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
             }
           }
         }
+        const stopsFn=(globalThis as any).getPaletteStops;
+        const palDict=(globalThis as any).scientificPalettes;
+        const isSeq=!!(cfg.mvi&&key==="mag");
+        const effPalette=isSeq&&palDict?.[paletteId]?.diverging?"viridis":paletteId;
+        const stops:string[]|null=typeof stopsFn==="function"?stopsFn(effPalette,night,cbMode):null;
+        const paletteColors=stops?stops.map(h=>new THREE.Color(h)):null;
+        const posColor=paletteColors&&paletteColors.length>=2?paletteColors[paletteColors.length-1]:new THREE.Color(0xd45431);
+        const negColor=paletteColors&&paletteColors.length>=2?paletteColors[0]:new THREE.Color(0x287fba);
+        geometry.traverse((o:any)=>{
+          if(o.userData?.voxel&&o.material?.color){
+            o.material.color.copy(o.userData.isoSign<0?negColor:posColor);
+          }
+        });
+        const scratchColor=new THREE.Color();
+        const sampleColor=(v:number)=>{
+          if(paletteColors&&paletteColors.length>=2){
+            const t=isSeq?Math.max(0,Math.min(1,v)):Math.max(0,Math.min(1,0.5+0.5*v));
+            const u=t*(paletteColors.length-1);
+            const i=Math.min(paletteColors.length-2,Math.floor(u));
+            return scratchColor.copy(paletteColors[i]).lerp(paletteColors[i+1],u-i);
+          }
+          return scratchColor.setHex(0xf0f4fa).lerp(new THREE.Color(v>0?0xc93820:0x1554b0),Math.abs(v));
+        };
         const dims=[ny,nx,nz],step=[dy,dx,-dz],origin=[y0,x0,top];
         sections.forEach(([visible,slider],axis)=>{
           if(!visible.checked)return;
@@ -286,7 +437,7 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
             const [e,n,z]=ijk,col=e*nx+n;
             if(air&&z<air[col])continue;
             const v=values[z*nx*ny+col]/peak;
-            const c=new THREE.Color(0xf0f4fa).lerp(new THREE.Color(v>0?0xc93820:0x1554b0),Math.abs(v));
+            const c=sampleColor(v);
             for(const t of [0,1,3,0,3,2]){
               const x=ijk.map((u,k)=>origin[k]+step[k]*(u+(k===axis ? .5 : k===a ? (t&1) : (t>>1))));
               xyz.push(...at(x[0],x[1],x[2]).toArray());rgb.push(c.r,c.g,c.b);
@@ -351,7 +502,7 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
   };
   return Object.assign(render,{dispose(){
     if(pending)cancelAnimationFrame(pending);
-    controls.dispose();
+    dotStyle.dispose();controls.dispose();
     scene.traverse((node:any)=>{
       node.geometry?.dispose();
       for(const material of [node.material].flat())material?.dispose();

@@ -134,6 +134,17 @@ function mapControls(node){
   planeControls(node,row);
   node.append(row);
 }
+function computeEngineField(volume){
+  const settings=volume&&typeof gwLoadSettings==="function"?gwLoadSettings():null;
+  const options=[["auto","自动 CPU　大网格无矩阵"],["cpu","CPU 无矩阵"],["cuda","NVIDIA CUDA　双精度"]];
+  if(volume)options.unshift(["prefer","自动　GPU 优先，失败时回退 CPU 无矩阵"]);
+  return ["计算引擎",settings?(settings.gpuMode==="cpu"?"cpu":"prefer"):"auto",options];
+}
+function imagingBackend(engine,count){
+  if(engine==="prefer")return "cuda";
+  if(engine==="auto")return count>4000000?"cpu":"dense";
+  return engine;
+}
 function mviWizard(){
   const rows=imagingInput(true);
   const [x0,x1]=limits(rows.map(s=>s.x)),[y0,y1]=limits(rows.map(s=>s.y));
@@ -146,8 +157,8 @@ function mviWizard(){
     ["北向格数",10],["东向格数",10],["垂向层数",8],["地形掩膜",terrain?"dem":"flat",opts],
     ["顶面高程 / m",terrain?Math.ceil(limits(terrain.values)[1]):low-1],["总厚度 / m",100],
     ["正则系数 α",.05],["深度指数",1],["迭代上限",600],["相对残差阈值",1e-6],["测点标准差 nT（0 用 RMS）",0],
-    ["计算引擎","auto",[["auto","自动 CPU"],["cpu","CPU 无矩阵"],["cuda","CUDA 无矩阵"]]],
-    ["选参","manual",[["manual","手动"],["auto","L 曲线"],["gcv","随机迹 GCV"],["morozov","Morozov　χ²/N = 1"]]],
+    computeEngineField(true),
+    ["选参","manual",[["manual","手动"],["joint","联合偏差扫描　7 档 α"],["auto","L 曲线"],["gcv","随机迹 GCV"],["morozov","Morozov　χ²/N = 1"]]],
     ["参考矢量","constant",[["constant","零矢量"],["vector","上次同网格 MVI 分量"]]],["GCV 探针数","16",[["16","16"],["32","32"],["64","64"]]],
     ["分量约束","off",[["off","无界 PCG"],["on","三分量共用边界　L-BFGS-B"],["joint","密度 + 三分量交叉梯度联合"]]],["分量下限 A/m",-1],["分量上限 A/m",1],["密度差下限 kg/m³",-1000],["密度差上限 kg/m³",1000],["交叉梯度权重",.01],["重力标准差 mGal",.01]
   ],([nx,ny,nz,mask,top,depth,smooth,depthWeight,iterations,tolerance,sigma,engine,choose,reference,probes,limited,lower,upper,gl,gu,coupling,sigmaG])=>{
@@ -156,7 +167,7 @@ function mviWizard(){
     check(depth>0&&smooth>0&&depthWeight>=0&&depthWeight<=4&&tolerance>0&&tolerance<1&&Number.isInteger(iterations)&&iterations>0&&iterations<=1000&&sigma>=0,"检查厚度、正则系数、深度指数、迭代次数、阈值及标准差");
     check(mask==="dem"||top<low,"水平顶面须低于所有测点");
     const cfg={nx,ny,nz,x0,y0,top,dx:(x1-x0)/nx,dy:(y1-y0)/ny,dz:depth/nz,kind:"M",channels:["mag"],mvi:true,
-      iterations,smooth,depthWeight,tolerance,wx:1,wy:1,wz:1,choose,reference,probes:+probes,randomTrace:choose==="gcv",refG:0,refM:0,solver:"pcg",backend:engine==="auto"?(count>4000000?"cpu":"dense"):engine,focus:false,coupling:0};
+      iterations,smooth,depthWeight,tolerance,wx:1,wy:1,wz:1,choose,reference,probes:+probes,randomTrace:choose==="gcv",refG:0,refM:0,solver:"pcg",backend:imagingBackend(engine,count),allowCpuFallback:engine==="prefer",focus:false,coupling:0};
     if(limited!=="off"){
       check(choose!=="gcv","有界 MVI 不适用线性 GCV，请选手动、L 曲线或偏差准则");
       check(lower<upper,"分量下限必须小于上限");
@@ -167,9 +178,10 @@ function mviWizard(){
     if(mask==="dem"){
       Object.assign(cfg,volumeMask(cfg,requireDemCrs(terrain),rows));check(cfg.air.some(k=>k<nz),"请增加厚度以包含有效单元");
     }
+    if(choose==="joint")check(limited==="joint"&&sigma>0,"联合扫描需选密度 + 三分量联合，并填写磁力标准差");
     if(limited==="joint"){
-      check(choose==="manual"&&gl<gu&&coupling>0&&sigmaG>0,"联合反演需手动 α，密度上下限有序，权重和重力标准差为正");
-      Object.assign(cfg,{jointVector:true,channels:["grav","mag"],densityBounds:[gl,gu],coupling,backend:engine==="cuda"?"cuda":"cpu"});
+      check(["manual","joint"].includes(choose)&&gl<gu&&coupling>0&&sigmaG>0,"联合反演需手动 α 或联合偏差扫描，密度上下限有序，权重和重力标准差为正");
+      Object.assign(cfg,{jointVector:true,channels:["grav","mag"],densityBounds:[gl,gu],coupling,backend:cfg.backend==="cuda"?"cuda":"cpu"});
       if(cfg.noise)cfg.noise.grav=sigmaG;
     }
     if(reference==="vector"){
@@ -200,7 +212,7 @@ function imageWizard(volume,fast=true){
     ["交叉梯度权重（联合模式）",fast?0:.1],["深度加权指数",1],
     ["正则项","smooth",[["smooth","二次平滑"],["compact","聚焦　平滑总变差"]]],
     ["求解方法",fast==="bounded"?"bounded":fast?"pcg":"gradient",[["bounded","L-BFGS-B　物性上下界"],["pcg","原生 PCG　各场独立"],["gradient","梯度法　支持联合约束"]]],
-    ["正则化选参",fast==="gcv"?"gcv":"manual",[["manual","手动 α"],["auto","L 曲线　7 个候选值"],["gcv","GCV　7 个候选值"],["morozov","Morozov　目标 χ²/N"]]],
+    ["正则化选参",fast==="gcv"?"gcv":"manual",[["manual","手动 α"],["joint","联合偏差扫描　7 档 α"],["auto","L 曲线　7 个候选值"],["gcv","GCV　7 个候选值"],["morozov","Morozov　目标 χ²/N"]]],
     ["相对残差阈值",fast==="gcv"?1e-8:.00001],["沿线 / 北向平滑权重",1],["东向平滑权重",1],["垂向平滑权重",1],
     ["参考模型","constant",[["constant","均匀背景"],["previous","上次同网格成像"],...(volume?[["external","导入 VTK / UBC"]]:[])]],
     ["参考密度差 (kg/m³)",0],[p.kind==="M"?"参考磁化强度差 (A/m)":"参考磁化率差 (SI)",0],
@@ -211,7 +223,7 @@ function imageWizard(volume,fast=true){
     ["密度差增量 (kg/m³)",500],[p.kind==="M"?"磁化强度差增量 (A/m)":"磁化率差增量 (SI)",p.kind==="M" ? .1 : .005],["DOI 试算阈值",.5],["地形处理","flat",[["flat","水平顶面"],["terrain",volume?"三维 DEM 掩膜　避让 1 m":"二维地形掩膜　避让 1 m"]]],
     ["观测误差","none",[["none","统一 RMS 归一化"],["sigma","底噪 + 相对误差"]]],
     ["重力底噪 (mGal)",.01],["磁力底噪 (nT)",1],["相对误差 (%)",2],
-    ["目标 χ²/N（0 关闭）",0],["计算引擎","auto",[["auto","自动　大网格无矩阵"],["cpu","CPU 无矩阵"],["cuda","NVIDIA CUDA　双精度"]]],
+    ["目标 χ²/N（0 关闭）",0],computeEngineField(volume),
     ["TV 平滑 ε（归一化）",.01],["随机迹探针数","16",[["16","16"],["32","32"],["64","64"]]]];
   fieldsDialog((volume?"三维体元":"二维剖面")+"成像　"+({g:"重力",m:"磁力",both:"重磁联合"})[mode],defs,
     ([nx,ny,nz,top,depth,iterations,smooth,coupling,depthWeight,penalty,solver,choose,tolerance,wx,wy,wz,reference,refG,refM,gl,gu,ml,mu,doi,shiftG,shiftM,threshold,relief,noise,grav,mag,pct,target,engine,epsilon,probes])=>{
@@ -222,13 +234,14 @@ function imageWizard(volume,fast=true){
       check(iterations>=1&&iterations<=maxIterations&&depth>0&&smooth>=0&&coupling>=0&&depthWeight>=0&&depthWeight<=4&&(mask||top<minZ),
         "水平顶面须低于所有观测点、厚度为正、迭代 1–"+maxIterations+" 轮、权重非负、深度指数 0–4");
       const count=nx*ny*nz*rows.length;
-      const backend=solver==="gradient"?"dense":engine==="auto"?(count>4000000?"cpu":"dense"):engine;
+      const backend=solver==="gradient"?"dense":imagingBackend(engine,count);
       check(backend!=="dense"||count<=4000000,"梯度法限 400 万项，请使用原生求解器");
       check(nx*ny*nz<=1000000,"无矩阵 PCG 最多 100 万体元");
       const [x0,x1]=limits(rows.map(r=>r.x)),[y0,y1]=limits(rows.map(r=>r.y));
       check(x1>x0&&(!volume||y1>y0),"测点覆盖范围不足");
-      const cfg={backend,nx,ny,nz,top,x0,y0,dx:(x1-x0)/nx,dy:volume?(y1-y0)/ny:0,dz:depth/nz,
+      const cfg={backend,allowCpuFallback:backend==="cuda"&&engine==="prefer",nx,ny,nz,top,x0,y0,dx:(x1-x0)/nx,dy:volume?(y1-y0)/ny:0,dz:depth/nz,
         iterations,smooth,coupling,depthWeight,focus:penalty==="compact",channels:keys(),kind:p.kind};
+      if(choose==="joint")check(solver==="bounded"&&mode==="both"&&noise==="sigma"&&doi!=="yes","联合扫描要求重磁联合、有界求解、标准差误差模型并关闭 DOI");
       if(choose==="morozov")check(noise==="sigma"&&target>0,"偏差准则须设置观测误差及正目标 χ²/N");
       if(noise==="sigma"&&solver!=="gradient"){
         check((mode==="m"||grav>0)&&(mode==="g"||mag>0)&&pct>=0&&target>=0,"底噪须为正，相对误差和目标须非负");
@@ -258,7 +271,7 @@ function imageWizard(volume,fast=true){
         if(cfg.focus){check(epsilon>=1e-6&&epsilon<=1,"TV 平滑 ε 应在 0.000001–1 之间");cfg.epsilon=epsilon;}
         if(solver==="bounded"&&pinText)cfg.pins=parsePins(pinText,cfg);
         if(solver==="bounded"&&mode==="both"&&pgiEnabled.checked)cfg.pgi=parsePgi(pgiText.value,Number(pgiWeight.value));
-        if(cfg.coupling||cfg.focus||cfg.pins||cfg.pgi)check(choose==="manual"&&!cfg.doi,"PGI、聚焦、交叉梯度和硬约束请使用手动 α 并关闭 DOI");
+        if(cfg.coupling||cfg.focus||cfg.pins||cfg.pgi)check(["manual","joint"].includes(choose)&&!cfg.doi,"非线性约束请使用手动 α 或联合偏差扫描并关闭 DOI");
         if(reference==="previous"){
           const prev=p.imaging?.cfg;
           check(prev&&!prev.mvi&&JSON.stringify(prev.air)===JSON.stringify(cfg.air)&&["nx","ny","nz","top","dx","dy","dz","x0","y0"].every(k=>prev[k]===cfg[k])&&
@@ -393,11 +406,13 @@ function imageWizard(volume,fast=true){
     $("arg12").parentElement.firstChild.textContent=bounded?"相对投影梯度阈值":"相对残差阈值";
     const linear=pcg;
     if(!pcg)field(11).value="manual";
-    $("arg11").options[2].disabled=!linear;
+    $("arg11").querySelector('[value="gcv"]').disabled=!linear;
+    $("arg11").querySelector('[value="joint"]').disabled=!bounded||mode!=="both";
+    if((!bounded||mode!=="both")&&field(11).value==="joint")field(11).value="manual";
     if(!linear&&$("arg11").value==="gcv")$("arg11").value="manual";
     $("arg23").parentElement.hidden=!linear;
     for(let i=24;i<=26;i++)$("arg"+i).parentElement.hidden=!linear||$("arg23").value!=="yes"||i===24&&mode==="m"||i===25&&mode==="g";
-    note.textContent=bounded&&field(11).value==="gcv"?"有界 GCV 以随机扰动差分近似自由度。仅适用于各场独立二次平滑，候选解需收敛。":linear&&$("arg11").value==="gcv"?"GCV 以输入 α 为中心扫描，小型稠密问题使用精确迹，其余使用所选数量的随机探针，耗时较长。DOI 阈值仅用于参考模型依赖性试算。":bounded?"交叉梯度权重为正时联合求解。聚焦、交叉梯度或固定体元须手动选 α。硬约束文件无表头，场为 G 或 M，二维东坐标填 0。":pcg?"二次平滑作用于相对参考模型的变化。重磁分别求解，不施加交叉梯度。L 曲线扫描约需 8 次求解。":
+    note.textContent=bounded&&field(11).value==="gcv"?"有界 GCV 以随机扰动差分近似自由度。仅适用于各场独立二次平滑，候选解需收敛。":linear&&$("arg11").value==="gcv"?"GCV 以输入 α 为中心扫描，小型稠密问题使用精确迹，其余使用所选数量的随机探针，耗时较长。DOI 阈值仅用于参考模型依赖性试算。":bounded?"交叉梯度权重为正时联合求解。联合偏差扫描用两场标准差评估 7 档 α，仅采用收敛解。硬约束文件无表头，场为 G 或 M，二维东坐标填 0。":pcg?"二次平滑作用于相对参考模型的变化。重磁分别求解，不施加交叉梯度。L 曲线扫描约需 8 次求解。":
       "梯度法支持平滑、聚焦和重磁交叉梯度约束。";
     const weighted=pcg&&field(28).value==="sigma";
     field(33).parentElement.hidden=!pcg;
@@ -434,6 +449,12 @@ function imageWizard(volume,fast=true){
     if(field(10).value==="gradient"&&field(27).value==="terrain"){field(27).value="flat";field(27).onchange();}$("arg5").value=({bounded:600,pcg:300,gradient:35})[$("arg10").value];toggle();};
   $("arg16").onchange=toggle;
   $("arg11").onchange=$("arg23").onchange=()=>{
+    if(field(11).value==="joint"){
+      field(28).value="sigma";
+      field(23).value="no";
+      field(32).value=0;
+      field(5).value=1000;
+    }
     if(field(11).value==="morozov"){
       field(28).value="sigma";
       if(+field(32).value<=0)field(32).value=1;
@@ -447,7 +468,34 @@ function imageWizard(volume,fast=true){
   };
   toggle();
 }
+let imageController=null;
 async function startImage(cfg,rows,count,external=null){
+  stopImage();
+  const source=p,controller=new AbortController();
+  const marker={terminate(){}};
+  imageController=controller;imageProcess=marker;
+  controller.signal.addEventListener("abort",()=>{
+    if(imageController===controller)stopImage();
+  },{once:true});
+  const voxels=cfg.nx*cfg.ny*cfg.nz;
+  const matrixFree=cfg.backend==="cpu"||cfg.backend==="cuda";
+  const bytes=voxels*(cfg.mvi?840:384)+rows.length*256+
+    (matrixFree?0:voxels*rows.length*(cfg.mvi?32:24));
+  try{
+    await appJobQueue.submit("体元成像　"+cfg.solver,Math.ceil(bytes/1048576)+16,controller,async ctx=>{
+      if(source!==p||imageProcess!==marker)throw Error("测线已切换，取消成像");
+      return executeImage(cfg,rows,count,external,ctx);
+    });
+  }catch(err){
+    if(!controller.signal.aborted)toast(err.message);
+  }finally{
+    if(imageController===controller){
+      imageController=null;
+      if(imageProcess===marker)imageProcess=null;
+    }
+  }
+}
+async function executeImage(cfg,rows,count,external,ctx){
   const {nx,ny,nz,dx,dy,dz,x0,y0,top}=cfg;
   const source=p;
   const field=p.field.slice();
@@ -457,40 +505,45 @@ async function startImage(cfg,rows,count,external=null){
   const data=[nx,ny,nz,x0,y0,top,dx,dy,dz,unit.magnet,0,0];
   for(const e of unit.edges)data.push(...Object.values(e));
   for(const pt of rows)data.push(pt.x,pt.y,pt.z);
-  stopImage();
-  if(cfg.solver==="pcg"||cfg.solver==="bounded")return startPcg(cfg,rows,data,external);
+  if(cfg.solver==="pcg"||cfg.solver==="bounded")return startPcg(cfg,rows,data,external,ctx);
   showCoverage=false;showBounds=false;showDoi=false;
+  return new Promise((resolve,reject)=>{
   const worker=new Worker("imaging.js");
+  ctx.signal.addEventListener("abort",()=>{worker.terminate();reject(ctx.signal.reason);},{once:true});
   imageProcess=worker;
   switchView("imaging");
   const status=$("imageStatus");
   status.textContent="生成灵敏度矩阵…";
   function fail(message){
     if(worker!==imageProcess)return;
-    stopImage();status.textContent=message;toast(message);
+    worker.terminate();imageProcess=null;status.textContent=message;reject(Error(message));
   }
   worker.onerror=e=>fail(e.message||"成像线程异常");
   worker.onmessage=({data})=>{
     if(worker!==imageProcess)return;
     if(data.error)return fail(data.error);
     if(p!==source)return fail("工区已修改，已放弃本次成像结果");
-    if(data.progress){status.textContent="迭代 "+data.progress+" / "+cfg.iterations+"　目标函数 "+data.cost.toPrecision(4);return;}
-    stopImage();
-    change(q=>{q.imaging=data.result;},"网格成像完成");
-    $("slice").value=0;
-    redrawAux();
+    if(data.progress){ctx.progress(data.progress/cfg.iterations*100);status.textContent="迭代 "+data.progress+" / "+cfg.iterations+"　目标函数 "+data.cost.toPrecision(4);return;}
+    worker.terminate();imageProcess=null;
+    try{
+      change(q=>{q.imaging=data.result;},"网格成像完成");
+      $("slice").value=0;
+      redrawAux();resolve();
+    }catch(err){reject(err);}
   };
-  try{
-    const matrix=await send("sensitivity",{data,count});
+  send("sensitivity",{data,count}).then(matrix=>{
     try{
       if(worker!==imageProcess)return;
       const kernels={grav:matrix.grav.slice(),mag:matrix.mag.slice()};
       const values=rows.map(r=>({...r,grav:r.grav-(p.offset?.[0]||0),mag:r.mag-(p.offset?.[1]||0)}));
       worker.postMessage({cfg,rows:values,kernels},[kernels.grav.buffer,kernels.mag.buffer]);
     }finally{matrix.release();}
-  }catch(e){fail(e.message);}
+  }).catch(e=>fail(e.message));
+  });
 }
 function stopImage(){
+  const controller=imageController;imageController=null;
+  controller?.abort();
   if(imageProcess){native?.postMessage({action:"cancelImaging"});imageProcess.terminate();imageProcess=null;}
   if($("imageStatus"))$("imageStatus").textContent="已停止";
 }
@@ -642,6 +695,7 @@ function drawImaging(node,ctx,w,h,exporting=false){
     }
   }
   if(!imageProcess)$("imageStatus").textContent=result.stale?"输入已更改　显示历史结果":result.dl?"DL　"+result.dl.name+"　第 "+result.dl.epoch+" 轮　RMSE "+cfg.channels.map(k=>result.errors[k].toPrecision(4)+(k==="grav"?" mGal":" nT")).join(" / "):"迭代 "+(history.length-1)+" 轮　"+(cfg.focus?"聚焦":"平滑");
+  if(result.tensor&&!imageProcess&&!result.stale)$("imageStatus").textContent="FTG CGLS　"+(history.length-1)+" 轮　"+(result.tensor.converged?"已收敛":"未收敛");
   const slice=volume?+slider.value:0;
 
   if(result.diagnostics&&!imageProcess&&!result.stale)$("imageStatus").textContent=solverLabel(cfg)+"　"+(history.length-1)+" 轮　"+
@@ -694,7 +748,17 @@ function paintImaging(result,ctx,w,h,margin,slice,exporting,range=null,name=""){
     c.dark=ctx.dark;c.fillStyle=scaleGradient(c,0,257);c.fillRect(0,0,1,257);
     if(doi||sensitivity||(cfg.mvi&&key==="mag")){
       const grad=c.createLinearGradient(0,0,0,257);
-      (doi?["#90294a","#de7449","#ffdea0","#76bba8","#183d63"]:["#172b54","#14618f","#36a19d","#a0d9b4","#faf8e4"]).forEach((s,i)=>grad.addColorStop(i/4,s));
+      const palId=typeof p==="object"&&p?.palette||"diverging-rdbu";
+      const cb=typeof p==="object"&&p?.cbMode||"none";
+      const palEntry=typeof scientificPalettes==="object"&&scientificPalettes?.[palId];
+      let ramp=null;
+      if(typeof getPaletteStops==="function"){
+        // Gradient runs top (max=1) to bottom (min=0), so reverse low->high palette stops.
+        if(doi)ramp=getPaletteStops(palEntry?.diverging?palId:"diverging-rdbu",!!ctx.dark,cb).slice().reverse();
+        else ramp=getPaletteStops(palEntry&&!palEntry.diverging?palId:"viridis",!!ctx.dark,cb).slice().reverse();
+      }
+      if(!ramp||ramp.length<2)ramp=doi?["#90294a","#de7449","#ffdea0","#76bba8","#183d63"]:["#172b54","#14618f","#36a19d","#a0d9b4","#faf8e4"];
+      ramp.forEach((s,i)=>grad.addColorStop(i/(ramp.length-1),s));
       c.fillStyle=grad;c.fillRect(0,0,1,257);
     }
     const boundColors=["#2876ae",ctx.dark?"#343e49":"#edf0f3","#c95232"];

@@ -17,9 +17,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("GravWeave")]
 [assembly: AssemblyProduct("GravWeave")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
-[assembly: AssemblyInformationalVersion("beta v0.1")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
+[assembly: AssemblyInformationalVersion("beta v0.2")]
 static class Program {
     public static string ExportName(string source){
         string file=Path.GetFileName(source);
@@ -37,8 +37,113 @@ static class Program {
             return output.ToArray();
         }
     }
+    static readonly object DiagLock = new object();
+    internal static string DiagLogDir() {
+        string baseDir = Environment.GetEnvironmentVariable("GM_TMP") == Application.StartupPath
+            ? Application.StartupPath
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GravWeave");
+        return Path.Combine(baseDir, "logs");
+    }
+    static string RedactAssignments(string input,TimeSpan timeout){
+        var options=System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+                    System.Text.RegularExpressions.RegexOptions.CultureInvariant;
+        var words=new System.Text.RegularExpressions.Regex(@"([A-Za-z0-9_-]+)([""']?\s*[:=]\s*)?",options,timeout);
+        var sensitive=new System.Text.RegularExpressions.Regex(@"^(?!(?:max[-_]?tokens|tokenizer(?:[-_]?name)?)$).*(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential)",options,timeout);
+        var result=new StringBuilder();
+        int cursor=0,scan=0;
+        while(scan<input.Length){
+            var match=words.Match(input,scan);
+            if(!match.Success)break;
+            scan=match.Index+match.Length;
+            if(!match.Groups[2].Success||!sensitive.IsMatch(match.Groups[1].Value))continue;
+            result.Append(input,cursor,scan-cursor).Append("[REDACTED]");
+            var key=match.Groups[1].Value.ToLowerInvariant();
+            if(scan<input.Length&&(input[scan]=='"'||input[scan]=='\'')){
+                char quote=input[scan++];
+                while(scan<input.Length){
+                    char ch=input[scan++];
+                    if(ch==quote)break;
+                    if(ch=='\\'&&scan<input.Length)scan++;
+                }
+            }else if(key.Contains("cookie")||key.Contains("authorization")){
+                while(scan<input.Length&&"\r\n}".IndexOf(input[scan])<0)scan++;
+            }else{
+                while(scan<input.Length&&!Char.IsWhiteSpace(input[scan])&&",;&}".IndexOf(input[scan])<0)scan++;
+            }
+            cursor=scan;
+        }
+        return result.Append(input,cursor,input.Length-cursor).ToString();
+    }
+    internal static string SanitizeDiagText(string text) {
+        if (String.IsNullOrEmpty(text)) return "";
+        string bounded = text.Length > 4096 ? text.Substring(0, 4096) : text;
+        var timeout = TimeSpan.FromMilliseconds(100);
+        try {
+            string s = System.Text.RegularExpressions.Regex.Replace(RedactAssignments(bounded,timeout), @"[\r\n]+", " ", System.Text.RegularExpressions.RegexOptions.None, timeout);
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"[A-Za-z]:[\\/]+Users[\\/]+[^\\/\r\n""':;*?<>|]+", "%USERPROFILE%", System.Text.RegularExpressions.RegexOptions.IgnoreCase, timeout);
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"/(home|Users)/[^/\r\n""':;*?<>|]+", "$HOME", System.Text.RegularExpressions.RegexOptions.IgnoreCase, timeout);
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=\-]{4,}", "Auth [REDACTED]", System.Text.RegularExpressions.RegexOptions.IgnoreCase, timeout);
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\b(sk-[A-Za-z0-9_\-]{12,}|ghp_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_\-]{16,})\b", "[REDACTED_KEY]", System.Text.RegularExpressions.RegexOptions.None, timeout);
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", "[REDACTED_EMAIL]", System.Text.RegularExpressions.RegexOptions.None, timeout);
+            return s.Length > 2000 ? s.Substring(0, 2000) : s;
+        } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) {
+            return "[REDACTED_TIMEOUT]";
+        }
+    }
+    internal static void AppendDiagnosticLog(string level, string scope, string message, Exception ex = null) {
+        string full = message ?? "";
+        if (ex != null) {
+            full += " | " + ex.GetType().Name + ": " + ex.Message;
+            if (ex.InnerException != null) full += " | Inner: " + ex.InnerException.GetType().Name + ": " + ex.InnerException.Message;
+            if (!String.IsNullOrEmpty(ex.StackTrace)) full += " | Stack: " + ex.StackTrace;
+        }
+        string line = DateTime.UtcNow.ToString("o") + " [" + SanitizeDiagText(level) + "] " + SanitizeDiagText(scope) + ": " + SanitizeDiagText(full) + Environment.NewLine;
+        lock (DiagLock) {
+            try {
+                bool created;
+                using (var mutex = new System.Threading.Mutex(false, @"Local\GravWeave-DiagLog", out created)) {
+                    bool held = false;
+                    try {
+                        try { held = mutex.WaitOne(500); } catch (System.Threading.AbandonedMutexException) { held = true; }
+                        if (!held) return;
+                        string dir = DiagLogDir();
+                        Directory.CreateDirectory(dir);
+                        string logFile = Path.Combine(dir, "app.log");
+                        if (File.Exists(logFile) && new FileInfo(logFile).Length > 524288) {
+                            string prev = logFile + ".1";
+                            string tmp = logFile + ".rot";
+                            if (File.Exists(tmp)) File.Delete(tmp);
+                            File.Move(logFile, tmp);
+                            try {
+                                if (File.Exists(prev)) File.Replace(tmp, prev, null);
+                                else File.Move(tmp, prev);
+                            } catch {
+                                if (File.Exists(tmp) && !File.Exists(logFile)) File.Move(tmp, logFile);
+                            }
+                        }
+                        File.AppendAllText(logFile, line, new UTF8Encoding(false));
+                    } finally {
+                        if (held) mutex.ReleaseMutex();
+                    }
+                }
+            } catch (IOException) {} catch (UnauthorizedAccessException) {}
+        }
+    }
     [STAThread]
     static void Main() {
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (s, e) => {
+            AppendDiagnosticLog("fatal", "ui", "Unhandled thread exception", e.Exception);
+            MessageBox.Show("发生未处理界面异常，已写入脱敏诊断日志。\n" + SanitizeDiagText(e.Exception.Message), "GravWeave");
+        };
+        AppDomain.CurrentDomain.UnhandledException += (s, e) => {
+            var ex = e.ExceptionObject as Exception;
+            AppendDiagnosticLog("fatal", "runtime", ex != null ? "Unhandled domain exception" : "unknown", ex);
+        };
+        TaskScheduler.UnobservedTaskException += (s, e) => {
+            AppendDiagnosticLog("error", "task", "Unobserved task exception", e.Exception);
+            e.SetObserved();
+        };
         AppDomain.CurrentDomain.AssemblyResolve += (sender, e) => {
             string name = new AssemblyName(e.Name).Name;
             if (name == "Microsoft.Web.WebView2.Core" || name == "Microsoft.Web.WebView2.WinForms")
@@ -86,7 +191,7 @@ sealed class StartupView : Control {
                 int y=-40+i*8;
                 g.DrawBezier(pen,-143,y,-124,y-35+i*4,-113,y+25,-92,y-12);
             }
-            g.DrawString("GravWeave beta v0.1",title,ink,-75,-51);
+            g.DrawString("GravWeave beta v0.2",title,ink,-75,-51);
             g.FillRectangle(track,-143,16,286,3);
             g.FillRectangle(bar,-143,16,286*progress/4f,3);
             g.DrawString(label,small,ink,-145,32);
@@ -103,7 +208,21 @@ partial class Desktop : Form {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     delegate int Kernel(double[] input, UIntPtr size, IntPtr target, UIntPtr count, IntPtr cancel);
     IntPtr cancellation, planeCancel;
+    int planeJobId;
     Kernel planeFft, briggs;
+    [StructLayout(LayoutKind.Sequential)]
+    struct MemoryStatus {
+        public uint length,load;
+        public ulong physical,available,page,freePage,virtualSize,freeVirtual,extended;
+    }
+    [DllImport("kernel32.dll")]
+    static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+    static long FreeBytes(){
+        var m=new MemoryStatus();
+        m.length=(uint)Marshal.SizeOf(m);
+        if(!GlobalMemoryStatusEx(ref m))throw new IOException("无法读取可用物理内存");
+        return (long)Math.Min(m.available,m.freePage);
+    }
     Kernel compute, sensitivity, solvePcg, polyForward, polyCuda;
     IntPtr imagingCancel, stationCancel;
     int jobId;
@@ -115,10 +234,13 @@ partial class Desktop : Form {
     readonly string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GravWeave");
     readonly string output = Path.Combine(Application.StartupPath, "output");
     bool dirty;
+    bool confirmClose = true;
+    int recentLimit = 15;
     readonly Dictionary<string,string> content = new Dictionary<string,string> {
         {"index.html","text/html; charset=utf-8"}, {"app.css","text/css; charset=utf-8"},
+        {"i18n.js","text/javascript; charset=utf-8"},{"palettes.js","text/javascript; charset=utf-8"},{"presentation.js","text/javascript; charset=utf-8"},{"ops.js","text/javascript; charset=utf-8"},{"ui-wiring.js","text/javascript; charset=utf-8"},{"streaming.js","text/javascript; charset=utf-8"},{"qc.js","text/javascript; charset=utf-8"},
         {"workbench.js","text/javascript; charset=utf-8"},{"workbench.css","text/css"},
-        {"hub.js","text/javascript; charset=utf-8"},{"polyhedron.js","text/javascript"},{"composer.js","text/javascript"},{"igrf14coeffs.txt","text/plain; charset=utf-8"},{"field.js","text/javascript; charset=utf-8"},{"volume.js","text/javascript; charset=utf-8"},{"pcg.js","text/javascript; charset=utf-8"},{"analysis.js","text/javascript; charset=utf-8"},{"imaging.js","text/javascript; charset=utf-8"},
+        {"tensor.js","text/javascript; charset=utf-8"},{"hub.js","text/javascript; charset=utf-8"},{"polyhedron.js","text/javascript"},{"composer.js","text/javascript"},{"igrf14coeffs.txt","text/plain; charset=utf-8"},{"field.js","text/javascript; charset=utf-8"},{"volume.js","text/javascript; charset=utf-8"},{"pcg.js","text/javascript; charset=utf-8"},{"analysis.js","text/javascript; charset=utf-8"},{"imaging.js","text/javascript; charset=utf-8"},
         {"channels.js","text/javascript; charset=utf-8"},{"archive.js","text/javascript; charset=utf-8"},{"survey-io.js","text/javascript; charset=utf-8"},{"methods.js","text/javascript; charset=utf-8"},
         {"plane.js","text/javascript; charset=utf-8"},{"plane.bundle.js","text/javascript; charset=utf-8"},
         {"THIRD-PARTY.txt","text/plain; charset=utf-8"},
@@ -158,7 +280,7 @@ partial class Desktop : Form {
             var recent=Recent();
             recent.Remove(path);
             if(!remove)recent[path]=DateTime.UtcNow.ToString("o");
-            WriteAtomic(RecentFile,Encoding.UTF8.GetBytes(json.Serialize(recent.OrderByDescending(x=>x.Value).Take(15).ToDictionary(x=>x.Key,x=>x.Value))));
+            WriteAtomic(RecentFile,Encoding.UTF8.GetBytes(json.Serialize(recent.OrderByDescending(x=>x.Value).Take(Math.Max(5,Math.Min(50,recentLimit))).ToDictionary(x=>x.Key,x=>x.Value))));
         }catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.Message);}
     }
     string CheckedRecent(string path){
@@ -166,7 +288,7 @@ partial class Desktop : Form {
         return path;
     }
     public Desktop() {
-        Text = "GravWeave beta v0.1";
+        Text = "GravWeave beta v0.2";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         Rectangle work = Screen.PrimaryScreen.WorkingArea;
@@ -186,7 +308,7 @@ partial class Desktop : Form {
         Shown += Init;
         FormClosing += (sender,e) => {
             if(savingArchive){e.Cancel=true;MessageBox.Show(this,"正在写入工区，完成后请再次关闭。","GravWeave");return;}
-            if (dirty && MessageBox.Show(this,"当前工程有未保存的更改。确定放弃并退出？","GravWeave",
+            if (dirty && confirmClose && MessageBox.Show(this,uiEnglish ? "You have unsaved changes. Discard and exit?" : "当前工程有未保存的更改。确定放弃并退出？","GravWeave",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 e.Cancel = true;
             if(!e.Cancel)ClearRecovery();
@@ -239,10 +361,14 @@ partial class Desktop : Form {
                         "Content-Type: "+content[key]+"\r\nCache-Control: no-store");
                 } else a.Response = env.CreateWebResourceResponse(null,404,"Not Found","");
             };
+            core.ProcessFailed += (s, a) => {
+                Program.AppendDiagnosticLog("fatal", "webview", "ProcessFailed kind=" + a.ProcessFailedKind + " reason=" + a.Reason);
+            };
             core.WebMessageReceived += Message;
             core.Navigate(Origin+"index.html");
         } catch (Exception ex) {
-            MessageBox.Show(this,"请检查 Microsoft Edge WebView2 运行时及用户目录权限。\n"+ex.Message,"启动失败");
+            Program.AppendDiagnosticLog("error", "init", "Startup initialization failed", ex);
+            MessageBox.Show(this,"请检查 Microsoft Edge WebView2 运行时及用户目录权限。\n"+Program.SanitizeDiagText(ex.Message),"启动失败");
             Close();
         }
     }
@@ -318,6 +444,7 @@ partial class Desktop : Form {
             if(imagingCancel!=IntPtr.Zero)Marshal.WriteInt32(imagingCancel,1);
         }else CancelGrid();
         int ticket=jobId;
+        int kernelStatus=0;
         var token=Marshal.AllocHGlobal(2*sizeof(int));
         Marshal.WriteInt32(token,4,0);
         System.Windows.Forms.Timer monitor=null;
@@ -351,6 +478,7 @@ partial class Desktop : Form {
                 if(Marshal.ReadInt32(token)!=0)throw new OperationCanceledException("计算已取消");
                 if(status==-9)throw new Exception("有界 DOI 主解或参考平移试算未收敛，请增加迭代上限");
                 if(status==-8)throw new Exception("测点位于多面体内部、表面或边界附近");
+                kernelStatus=status;
                 if(status==-5)throw new Exception("CUDA 初始化或执行失败，请检查 NVIDIA 驱动和显存，或改用 CPU 无矩阵。");
                 if(status==-7)throw new Exception("偏差准则试算未收敛，请增加迭代上限、调整残差阈值或 α 中心。");
                 if(status==-6)throw new Exception("随机迹 GCV 候选或探针未收敛，请增加迭代次数或增大 α 中心。");
@@ -366,7 +494,8 @@ partial class Desktop : Form {
                 }
             }finally{if(block!=lastGrid)block.Dispose();}
         } catch(Exception ex) {
-            if(!IsDisposed)browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {id=msg["id"],error=ex.Message}));
+            if (!(ex is OperationCanceledException)) Program.AppendDiagnosticLog("error", "grid", "Grid/imaging failure", ex);
+            if(!IsDisposed)browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {id=msg["id"],error=Program.SanitizeDiagText(ex.Message),kernelStatus}));
         } finally {
             if(monitor!=null)monitor.Dispose();
             if(stationCancel==token)stationCancel=IntPtr.Zero;
@@ -384,7 +513,8 @@ partial class Desktop : Form {
         Dictionary<string,object> msg;
         try{msg=json.Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);}
         catch(Exception ex){
-            MessageBox.Show(this,"传输失败，请减少数据量。\n"+ex.Message,"GravWeave");
+            Program.AppendDiagnosticLog("error", "ipc", "Message deserialize failed", ex);
+            MessageBox.Show(this,"传输失败，请减少数据量。\n"+Program.SanitizeDiagText(ex.Message),"GravWeave");
             return;
         }
         string action = (string)msg["action"];
@@ -397,8 +527,32 @@ partial class Desktop : Form {
         }
         if(action=="uiReady"){splash.Finish();return;}
         if(action=="theme"){
-            try{WriteAtomic(ThemeFile,Encoding.UTF8.GetBytes((bool)msg["night"]?"night":"day"));}
+            bool night = (bool)msg["night"];
+            try{WriteAtomic(ThemeFile,Encoding.UTF8.GetBytes(night?"night":"day"));}
             catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.Message);}
+            var themePatch = new { @event = "settings", settings = new { theme = night ? "dark" : "light" } };
+            SettingsPost(themePatch);
+            ContPost(themePatch);
+            LearningPost(themePatch);
+            return;
+        }
+        if(action=="settingsChanged"){
+            var patch = msg.ContainsKey("settings") ? msg["settings"] as Dictionary<string,object> : null;
+            if(patch != null){
+                ApplyHostSettings(patch);
+                var payload = new { @event = "settings", settings = patch };
+                SettingsPost(payload);
+                ContPost(payload);
+                LearningPost(payload);
+            }
+            return;
+        }
+        if(action=="diagLog"){
+            string rawLvl=msg.ContainsKey("level")?Convert.ToString(msg["level"]):"info";
+            string lvl=(rawLvl=="debug"||rawLvl=="info"||rawLvl=="warn"||rawLvl=="error"||rawLvl=="fatal")?rawLvl:"info";
+            string sc=msg.ContainsKey("scope")?Convert.ToString(msg["scope"]):"web";
+            string mText=msg.ContainsKey("message")?Convert.ToString(msg["message"]):"";
+            Program.AppendDiagnosticLog(lvl,sc,mText);
             return;
         }
         if(action=="cancelImaging"){
@@ -414,7 +568,10 @@ partial class Desktop : Form {
             object result = null;
             string error = null;
             try {
-                if(action=="dlOpen")await OpenLearning();
+                if(action=="memoryBudget")result=FreeBytes();
+                else if(action=="settingsOpen")await OpenSettings();
+                else if(action=="dlOpen")await OpenLearning();
+                else if(action=="contOpen")await OpenContinuation(msg);
                 else if(action=="dlFeedback")LearningPost(msg["feedback"]);
                 else if(action=="dlRun")await LearningRun(msg);
                 else if(action=="planeFft"||action=="briggs"){
@@ -422,25 +579,32 @@ partial class Desktop : Form {
                     var block=transfer;transfer=null;
                     using(block){
                         var length=checked((int)(block.Size/8));
-                        if(length<15||length>4194314||block.Size%8!=0)throw new IOException("平面网格大小无效");
+                        if(length<15||length>16777226||block.Size%8!=0)throw new IOException("平面网格大小无效");
                         var input=new double[length];
                         Marshal.Copy(block.Buffer,input,0,length);
+                        if(planeCancel!=IntPtr.Zero)Marshal.WriteInt32(planeCancel,1);
                         var token=Marshal.AllocHGlobal(4);
-                        planeCancel=token;
                         Marshal.WriteInt32(token,0);
+                        int pTicket=++planeJobId;
+                        planeCancel=token;
                         try{
                             bool grid=action=="briggs";
-                            int count=grid?checked((int)input[0]*(int)input[1]+2):length-10;
-                            if(count<=0||count>4194306)throw new IOException("平面尺寸超限");
+                            bool autoDown=!grid && input[4]==1 && (input[6]==-1 || input[6]==-2);
+                            int count=grid?checked((int)input[0]*(int)input[1]+2):length-10+(autoDown?2:0);
+                            if(count<=0||count>16777218)throw new IOException("平面尺寸超限");
                             var method=grid?briggs:planeFft;
                             using(var response=browser.CoreWebView2.Environment.CreateSharedBuffer((ulong)count*8)){
                             var dst=response.Buffer;
                             int code=await Task.Run(()=>method(input,(UIntPtr)length,dst,(UIntPtr)count,token));
+                            if(pTicket!=planeJobId||Marshal.ReadInt32(token)!=0)throw new IOException("已停止平面计算");
                             if(code!=0)throw new IOException(code==1?"已停止平面计算":"请检查测点分布、平面网格和求解参数");
                             if(!IsDisposed)browser.CoreWebView2.PostSharedBufferToScript(response,CoreWebView2SharedBufferAccess.ReadOnly,json.Serialize(new{id=msg["id"],planeCount=count}));
                             }
                             return;
-                        }finally{planeCancel=IntPtr.Zero;Marshal.FreeHGlobal(token);}
+                        }finally{
+                            if(planeCancel==token)planeCancel=IntPtr.Zero;
+                            Marshal.FreeHGlobal(token);
+                        }
                     }
                 }else if(action=="dropProject"){
                     if(String.IsNullOrEmpty(dropped)||!File.Exists(dropped)||!new[]{".gmp",".gmp2",".gmpz",".gmproj"}.Contains(Path.GetExtension(dropped).ToLowerInvariant()))throw new IOException("拖放路径不可用，请从文件菜单打开。");
@@ -521,6 +685,16 @@ partial class Desktop : Form {
                                 string tmp=Path.Combine(Path.GetDirectoryName(dlg.FileName),Guid.NewGuid().ToString()+".pdf");
                                 try{
                                     var settings=browser.CoreWebView2.Environment.CreatePrintSettings();
+                                    if(msg.ContainsKey("paper")&&msg["paper"]!=null){
+                                        var paper=Convert.ToString(msg["paper"]);
+                                        if(Array.IndexOf(new[]{"A4-P","A4-L","A3-P","A3-L","Letter-P"},paper)<0)
+                                            throw new IOException("不支持的纸张");
+                                        bool wide=paper.EndsWith("-L",StringComparison.Ordinal);
+                                        double width=paper.StartsWith("A3")?297:paper=="Letter-P"?215.9:210;
+                                        double height=paper.StartsWith("A3")?420:paper=="Letter-P"?279.4:297;
+                                        settings.PageWidth=(wide?height:width)/25.4;
+                                        settings.PageHeight=(wide?width:height)/25.4;
+                                    }
                                     settings.ShouldPrintBackgrounds=true;
                                     settings.ShouldPrintHeaderAndFooter=false;
                                     settings.MarginLeft=settings.MarginRight=settings.MarginTop=settings.MarginBottom=0;
@@ -534,7 +708,10 @@ partial class Desktop : Form {
                         }
                     }
                 }
-            } catch(Exception ex) {error=ex.Message;}
+            } catch(Exception ex) {
+                Program.AppendDiagnosticLog("error", "action", action, ex);
+                error=Program.SanitizeDiagText(ex.Message);
+            }
             if(!IsDisposed)browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {id=msg["id"],result,error}));
         }));
     }

@@ -12,7 +12,125 @@ partial class Desktop {
     Form learning;
     WebView2 studio;
     Process trainer;
+    bool stopRequested;
+    async Task RequestTrainerStop(){
+        var running=trainer;
+        if(running==null||stopRequested)return;
+        stopRequested=true;
+        try{
+            File.WriteAllText(Path.Combine(running.StartInfo.WorkingDirectory,"cancel.flag"),"1");
+            LearningPost(new{@event="status",text="正在停止并保存检查点…"});
+            await Task.Delay(8000);
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        if(trainer==running)CancelTrainer();
+    }
     string learningRoot {get{return Path.Combine(Environment.GetEnvironmentVariable("GM_TMP")==Application.StartupPath?Application.StartupPath:home,"Learning");}}
+    string learningSettingsPath {get{return Path.Combine(learningRoot,"settings.json");}}
+    bool probing;
+    string ReadConfiguredPython(){
+        try{
+            if(!File.Exists(learningSettingsPath))return null;
+            var obj=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(learningSettingsPath,Encoding.UTF8));
+            if(obj!=null&&obj.ContainsKey("python")&&obj["python"]!=null){
+                var val=Convert.ToString(obj["python"]).Trim();
+                return val.Length>0?val:null;
+            }
+        }catch(Exception ex){Debug.WriteLine("Read learning settings: "+ex.Message);}
+        return null;
+    }
+    void SaveConfiguredPython(string path){
+        Directory.CreateDirectory(learningRoot);
+        WriteAtomic(learningSettingsPath,Encoding.UTF8.GetBytes(json.Serialize(new{python=String.IsNullOrWhiteSpace(path)?null:Path.GetFullPath(path)})));
+    }
+    List<string> CondaCandidates(){
+        var items=new List<string>();
+        var registry=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".conda","environments.txt");
+        try{
+            if(!File.Exists(registry)||new FileInfo(registry).Length>131072)return items;
+            foreach(var raw in File.ReadLines(registry)){
+                var dir=raw.Trim();
+                // Never probe registry entries automatically or accept network locations.
+                if(dir.Length<3||!Char.IsLetter(dir[0])||dir[1]!=':'||(dir[2]!='\\'&&dir[2]!='/'))continue;
+                var file=Path.GetFullPath(Path.Combine(dir,"python.exe"));
+                if(File.Exists(file)&&!items.Contains(file))items.Add(file);
+                if(items.Count>=64)break;
+            }
+        }catch(Exception ex){Debug.WriteLine("Conda environments: "+ex.Message);}
+        return items;
+    }
+    string AutoDiscoverPython(){
+        var local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        foreach(var ver in new[]{"Python312","Python313","Python311","Python310"}){
+            var candidate=Path.Combine(local,"Programs","Python",ver,"python.exe");
+            if(File.Exists(candidate))return candidate;
+        }
+        var pathEnv=Environment.GetEnvironmentVariable("PATH")??"";
+        foreach(var dir in pathEnv.Split(new[]{Path.PathSeparator},StringSplitOptions.RemoveEmptyEntries)){
+            try{
+                if(dir.IndexOf("WindowsApps",StringComparison.OrdinalIgnoreCase)>=0)continue;
+                var candidate=Path.Combine(dir.Trim().Trim('"'),"python.exe");
+                if(File.Exists(candidate))return candidate;
+            }catch{}
+        }
+        return null;
+    }
+    Tuple<string,string,string> ResolvePython(){
+        string custom=ReadConfiguredPython();
+        if(!String.IsNullOrEmpty(custom)){
+            if(File.Exists(custom))return Tuple.Create(custom,"custom",(string)null);
+            string fallback=AutoDiscoverPython();
+            return Tuple.Create(fallback,fallback==null?"missing":"auto-fallback",custom);
+        }
+        string found=AutoDiscoverPython();
+        return Tuple.Create(found,found==null?"missing":"auto",(string)null);
+    }
+    async Task ProbeLearningEnv(){
+        if(probing||studio==null)return;
+        probing=true;
+        var view=studio;
+        try{
+            LearningPost(new{@event="envList",choices=CondaCandidates()});
+            var resolved=ResolvePython();
+            string python=resolved.Item1,source=resolved.Item2,missing=resolved.Item3;
+            if(String.IsNullOrEmpty(python)){
+                LearningPost(new{@event="env",ok=false,source,configuredPython=missing,missingPython=missing,
+                    diagnosis="missing-python",summary="未检测到可用 Python，请安装 Python 3.10+ 或点击「选择解释器…」指定虚拟环境"});
+                return;
+            }
+            string probeDir=Directory.CreateDirectory(Path.Combine(learningRoot,"_probe")).FullName;
+            WriteAtomic(Path.Combine(probeDir,"dl_engine.py"),Program.Resource("dl_engine.py"));
+            string pkgs=Path.Combine(Application.StartupPath,"python-packages");
+            var info=new ProcessStartInfo(python,"-I -u -X utf8 dl_engine.py --probe \""+pkgs+"\""){
+                WorkingDirectory=probeDir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
+            using(var proc=new Process{StartInfo=info}){
+                proc.Start();
+                var stdoutTask=proc.StandardOutput.ReadToEndAsync();
+                var stderrTask=proc.StandardError.ReadToEndAsync();
+                bool finished=await Task.Run(()=>proc.WaitForExit(45000));
+                if(!finished){try{proc.Kill();}catch{}throw new IOException("环境检测超时（>45s）");}
+                string stdout=await stdoutTask;
+                string stderr=await stderrTask;
+                if(view!=studio)return;
+                Dictionary<string,object> payload=null;
+                foreach(var line in stdout.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)){
+                    if(line.Length>0&&line[0]=='{'){
+                        try{
+                            var parsed=json.Deserialize<Dictionary<string,object>>(line);
+                            if(parsed!=null&&parsed.ContainsKey("event")&&(string)parsed["event"]=="env")payload=parsed;
+                        }catch{}
+                    }
+                }
+                if(payload==null)throw new IOException("无法读取检测输出"+(String.IsNullOrWhiteSpace(stderr)?"":"："+stderr.Trim()));
+                payload["source"]=source;
+                payload["configuredPython"]=source=="custom"?python:missing;
+                payload["missingPython"]=missing;
+                if(source=="auto-fallback")payload["summary"]="自定义解释器不存在（已回退自动发现）："+Convert.ToString(payload["summary"]);
+                LearningPost(payload);
+            }
+        }catch(Exception ex){
+            if(view==studio)LearningPost(new{@event="env",ok=false,diagnosis="probe-failed",summary="环境检测失败："+ex.Message});
+        }finally{probing=false;}
+    }
     void LearningPost(object data){
         if(studio!=null&&!studio.IsDisposed&&studio.CoreWebView2!=null)
             studio.CoreWebView2.PostWebMessageAsJson(json.Serialize(data));
@@ -24,8 +142,18 @@ partial class Desktop {
     }
     async Task OpenLearning(){
         if(learning!=null){learning.WindowState=FormWindowState.Normal;learning.Activate();return;}
-        var win=learning=new Form{Text="深度学习反演　GravWeave beta v0.1",Icon=Icon,Width=1440,Height=920,
-            MinimumSize=new System.Drawing.Size(980,650),StartPosition=FormStartPosition.CenterParent};
+        System.Drawing.Rectangle work = Screen.FromControl(this).WorkingArea;
+        double scale;
+        using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
+        var win=learning=new Form{
+            Text=uiEnglish?"Deep Learning Inversion　GravWeave beta v0.2":"深度学习反演　GravWeave beta v0.2",
+            Icon=Icon,
+            AutoScaleMode=AutoScaleMode.None,
+            Width=Math.Min((int)(1440*scale),work.Width-(int)(40*scale)),
+            Height=Math.Min((int)(920*scale),work.Height-(int)(40*scale)),
+            MinimumSize=new System.Drawing.Size(Math.Min((int)(960*scale),work.Width),Math.Min((int)(640*scale),work.Height)),
+            StartPosition=FormStartPosition.CenterParent
+        };
         var view=studio=new WebView2{Dock=DockStyle.Fill};
         win.Controls.Add(view);
         win.FormClosed+=(s,e)=>{CancelTrainer();studio=null;learning=null;};
@@ -44,7 +172,7 @@ partial class Desktop {
             core.WebResourceRequested+=(s,a)=>{
                 string url=a.Request.Uri;
                 string key=url.StartsWith(Origin,StringComparison.Ordinal)?url.Substring(Origin.Length):"";
-                string type=key=="dl.html"?"text/html":key=="dl.js"?"text/javascript":key=="dl.css"?"text/css":null;
+                string type=key=="dl.html"?"text/html":(key=="dl.js"||key=="i18n.js")?"text/javascript":key=="dl.css"?"text/css":null;
                 a.Response=type==null?env.CreateWebResourceResponse(null,404,"Not Found",""):
                     env.CreateWebResourceResponse(new MemoryStream(Program.Resource(key)),200,"OK","Content-Type: "+type+"; charset=utf-8\r\nCache-Control: no-store");
             };
@@ -61,13 +189,55 @@ partial class Desktop {
         if(!Guid.TryParseExact(id,"D",out guid))throw new IOException("方案编号无效");
         return Directory.CreateDirectory(Path.Combine(learningRoot,guid.ToString("D"))).FullName;
     }
-    void LearningCommand(string raw){
+    async void LearningCommand(string raw){
         try{
             if(raw.Length>1048576)throw new IOException("方案过大");
             var msg=json.Deserialize<Dictionary<string,object>>(raw);
             var type=(string)msg["type"];
-            if(type=="cancel"){CancelTrainer();return;}
+            if(type=="cancel"){
+                if(trainer==null)browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new{dlRequest=new{type="cancelSnapshot"}}));
+                else {var pending=RequestTrainerStop();}
+                return;
+            }
+            if(type=="envProbe"){var _=ProbeLearningEnv();return;}
+            if(type=="envConda"||type=="envReset"||type=="envPick"){
+                if(probing||trainer!=null){LearningPost(new{@event="status",text="请等待当前任务结束"});return;}
+            }
+            if(type=="envConda"){
+                var selectedPath=(string)msg["path"];
+                if(!CondaCandidates().Contains(selectedPath))throw new IOException("未找到此 Conda 解释器，请重新检测");
+                SaveConfiguredPython(selectedPath);
+                var _=ProbeLearningEnv();return;
+            }
+            if(type=="envReset"){
+                if(trainer!=null)throw new IOException("请等待当前任务结束");
+                SaveConfiguredPython(null);
+                var _=ProbeLearningEnv();return;
+            }
+            if(type=="envPick"){
+                if(trainer!=null)throw new IOException("请等待当前任务结束");
+                using(var d=new OpenFileDialog{Filter="Python 解释器|python*.exe|可执行文件|*.exe",Title="选择 Python 解释器（支持虚拟环境）"}){
+                    if(d.ShowDialog(learning)!=DialogResult.OK)return;
+                    SaveConfiguredPython(d.FileName);
+                    var _=ProbeLearningEnv();return;
+                }
+            }
             if(trainer!=null)throw new IOException("请等待当前任务结束");
+            if(type=="multiSurvey"){
+                var action=(string)msg["task"];
+                if(action!="hetero_batch"&&action!="generalize")throw new IOException("多工区任务无效");
+                var dir=LearningDir((string)msg["slot"]);
+                if(!File.Exists(Path.Combine(dir,"weights.pt")))throw new IOException("请先在当前方案中训练并保存权重");
+                using(var d=new OpenFileDialog{Filter="多工区清单|*.json",Title="导入多工区清单和同目录下的 BIN 快照"}){
+                    if(d.ShowDialog(learning)!=DialogResult.OK){LearningPost(new{@event="cancelled",message="已取消导入"});return;}
+                    if(new FileInfo(d.FileName).Length>4194304)throw new IOException("工区清单不能超过 4 MiB");
+                    var manifest=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(d.FileName,Encoding.UTF8));
+                    if(manifest==null||!manifest.ContainsKey("surveys"))throw new IOException("清单缺少 surveys 数组");
+                    var job=json.Serialize(new{action,plan=msg["plan"],surveys=manifest["surveys"],surveyRoot=Path.GetDirectoryName(d.FileName)});
+                    await RunLearningProcess(dir,job,ResolvePython().Item1,null);
+                }
+                return;
+            }
             if(type=="load"||type=="import"){
                 using(var d=new OpenFileDialog{Filter=type=="load"?"网络方案|*.gmnet.json":"可信模型|*.onnx",Title="仅打开可信来源文件"}){
                     if(d.ShowDialog(learning)!=DialogResult.OK)return;
@@ -80,7 +250,7 @@ partial class Desktop {
                 }
             }else if(type=="save"){
                 string name=(string)msg["name"];
-                if(name!="model_train.py"&&name!="network.onnx"&&name!="samples.gmdata"&&name!="plan.gmnet.json"&&name!="weights.pt")throw new IOException("导出格式无效");
+                if(name!="input.bin"&&name!="job.json"&&name!="model_train.py"&&name!="network.onnx"&&name!="samples.gmdata"&&name!="plan.gmnet.json"&&name!="weights.pt"&&name!="calibration.json"&&name!="model_meta.json"&&name!="generalization.json"&&name!="hetero_report.json")throw new IOException("导出格式无效");
                 using(var d=new SaveFileDialog{FileName=name,Filter=name+"|*"+Path.GetExtension(name)}){
                     if(d.ShowDialog(learning)!=DialogResult.OK)return;
                     if(name=="plan.gmnet.json")WriteAtomic(d.FileName,Encoding.UTF8.GetBytes(json.Serialize(msg["plan"])));
@@ -88,8 +258,10 @@ partial class Desktop {
                     else File.Copy(Path.Combine(LearningDir((string)msg["slot"]),name),d.FileName,true);
                     LearningPost(new { @event="status",text="已保存 "+d.FileName});
                 }
-            }else if(type=="run"||type=="push"||type=="ready")
+            }else if(type=="run"||type=="push"||type=="ready"){
                 browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {dlRequest=msg}));
+                if(type=="ready"){var _=ProbeLearningEnv();}
+            }
         }catch(Exception ex){LearningPost(new {@event="error",message=ex.Message});}
     }
     async Task LearningRun(Dictionary<string,object> msg){
@@ -98,19 +270,28 @@ partial class Desktop {
         var view=studio;
         string job=(string)msg["name"];
         string dir;
-        string python=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Python","Python312","python.exe");
+        var resolvedPy=ResolvePython();
+        string python=resolvedPy.Item1;
         using(block){
             if(trainer!=null||view==null)throw new IOException("工作台忙或已关闭");
-            if(!File.Exists(python))throw new IOException("请安装当前用户版 Python 3.12，详见 README");
+            if(String.IsNullOrEmpty(python)||!File.Exists(python))throw new IOException("未检测到可用 Python，请在「环境」中选择解释器或恢复自动发现");
             dir=LearningDir((string)json.Deserialize<Dictionary<string,object>>(job)["slot"]);
             using(var file=File.Create(Path.Combine(dir,"input.bin")))using(var stream=block.OpenStream())stream.CopyTo(file);
         }
         WriteAtomic(Path.Combine(dir,"job.json"),Encoding.UTF8.GetBytes(job));
+        await RunLearningProcess(dir,job,python,msg);
+    }
+    async Task RunLearningProcess(string dir,string job,string python,Dictionary<string,object> msg){
+        var view=studio;
+        if(trainer!=null||view==null)throw new IOException("工作台忙或已关闭");
+        if(String.IsNullOrEmpty(python)||!File.Exists(python))throw new IOException("请先在环境中选择解释器");
         WriteAtomic(Path.Combine(dir,"dl_engine.py"),Program.Resource("dl_engine.py"));
         WriteAtomic(Path.Combine(dir,"field.dll"),Program.Resource("field.dll"));
         var info=new ProcessStartInfo(python,"-I -u -X utf8 dl_engine.py . \""+Path.Combine(dir,"field.dll")+"\" \""+Path.Combine(Application.StartupPath,"python-packages")+"\""){
             WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
         using(var proc=new Process{StartInfo=info}){
+            File.Delete(Path.Combine(dir,"cancel.flag"));
+            stopRequested=false;
             trainer=proc;
             try{
                 proc.Start();
@@ -122,25 +303,39 @@ partial class Desktop {
                 string line;
                 while((line=await proc.StandardOutput.ReadLineAsync())!=null){
                     if(view!=studio)continue;
-                    var evt=json.Deserialize<Dictionary<string,object>>(line);
+                    if(string.IsNullOrWhiteSpace(line)||line[0]!='{'){Debug.WriteLine("DL stdout: "+line);continue;}
+                    Dictionary<string,object> evt;
+                    try{evt=json.Deserialize<Dictionary<string,object>>(line);}
+                    catch(Exception ex){Debug.WriteLine("DL bad json: "+ex.Message);continue;}
                     var tag=(string)evt["event"];
-                    if(tag=="done"||tag=="samples"||tag=="error")end=evt;
+                    if(tag=="done"||tag=="samples"||tag=="error"||tag=="cancelled")end=evt;
                     else LearningPost(evt);
                 }
                 string err=await stderr;
                 await Task.Run(()=>proc.WaitForExit());
                 if(view!=studio)return;
+                if(stopRequested&&end==null){
+                    LearningPost(new{@event="cancelled",message="已强制停止，仅能恢复上一次完整写入的检查点"});
+                    return;
+                }
                 if(end==null)throw new IOException(err.Contains("No module named")?"缺少 Python 依赖，请检查 NumPy 和 PyTorch 安装":"训练已停止或进程意外结束");
                 if((string)end["event"]=="done"){
+                    if(proc.ExitCode!=0)throw new IOException("训练进程异常退出（退出码 "+proc.ExitCode+"）");
+                    if(msg==null){
+                        end["event"]="surveyReport";
+                        LearningPost(end);
+                        return;
+                    }
                     var core=browser.CoreWebView2;
-                    using(var file=File.OpenRead(Path.Combine(dir,"result.bin")))
+                    using(var file=File.OpenRead(Path.Combine(dir,"result.bin"))){
+                    if(file.Length<=0)throw new IOException("输出结果为空");
                     using(var result=core.Environment.CreateSharedBuffer((ulong)file.Length)){
                         using(var output=result.OpenStream())file.CopyTo(output);
                         end["ticket"]=msg["ticket"];
                         var extra=json.Serialize(new {dlOutput=end});
                         core.PostSharedBufferToScript(result,CoreWebView2SharedBufferAccess.ReadOnly,extra);
                         view.CoreWebView2.PostSharedBufferToScript(result,CoreWebView2SharedBufferAccess.ReadOnly,extra);
-                    }
+                    }}
                 }else LearningPost(end);
             }finally{CancelTrainer();trainer=null;}
         }

@@ -2,13 +2,45 @@
 let learningPending=null;
 const learningSnapshots=new Map(),learningInputs=new Map();
 const learningFeedback=feedback=>send("dlFeedback",{feedback});
+let cancelTensorSnapshot=null;
+function tensorSnapshot(cfg,stations,observed){
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker("tensor.js");
+    const done=(err,tail)=>{
+      worker.terminate();cancelTensorSnapshot=null;
+      if(err)reject(Error(err));else resolve(tail);
+    };
+    cancelTensorSnapshot=()=>done("已取消 FTG 灵敏度计算");
+    worker.onmessage=({data})=>{
+      if(data.progress)learningFeedback({event:"status",text:data.progress});
+      else done(data.error,data.tail);
+    };
+    worker.onerror=e=>done(e.message||"FTG 计算失败");
+    worker.postMessage({training:true,cfg,stations,observed});
+  });
+}
 async function learningRequest({type,plan,slot,task,ticket}){
   try{
+    if(type==="cancelSnapshot"){cancelTensorSnapshot?.();return;}
     if(type==="ready"){
       learningSnapshots.clear();learningInputs.clear();
-      return await learningFeedback({event:"ready",line:p.lineName,kind:p.kind,crs:p.crs||"本地直角坐标",
+      if(!p)return await learningFeedback({event:"ready",line:"未打开工区",kind:"M",crs:"本地直角坐标",
+        gravity:false,magnetic:false,stations:0});
+      await learningFeedback({event:"ready",line:p.lineName,kind:p.kind,crs:p.crs||"本地直角坐标",
         gravity:processed.grav?.compatible,magnetic:processed.mag?.compatible,stations:p.survey3d?.length||0});
+      const base=p.imaging;
+      if(base&&!base.stale&&!base.dl&&base.cfg?.channels?.length){
+        const ch=base.cfg.channels[0],arr=base.values?.[ch]||[];
+        const {nx,ny,nz}=base.cfg,sy=ny>1?ny:nz;
+        if(nx*sy<=4096&&arr.length>=nx*sy){
+          await learningFeedback({event:"baseline",solver:base.tensor?"FTG CGLS":base.cfg.solver||"传统反演",
+            nx,sy,channels:base.cfg.channels,errors:base.cfg.channels.map(k=>base.errors?.[k]??0),
+            slice:arr.slice(0,nx*sy)});
+        }
+      }
+      return;
     }
+    check(p,"请在主窗口打开工区，选择观测数据后再试");
     if(type==="push"){
       const snap=learningSnapshots.get(slot);
       check(snap?.ticket===ticket,'结果未同步，请稍后重试');
@@ -28,16 +60,30 @@ async function learningRequest({type,plan,slot,task,ticket}){
       return await learningFeedback({event:"status",text:"已推回 "+snap.batch.length+" 条独立结果　"+p.lineName});
     }
     check(!learningPending,"已有任务运行中");
-    const volume=plan.volume,old=mode;
+    const source=p,volume=plan.volume;
+    let tensor;
+    if(plan.ftgInput){
+      check(volume&&["both","grav"].includes(plan.target),"FTG 需要三维重力或联合通道");
+      await learningFeedback({event:"status",text:"打开多面体 11 列 CSV，含重力、磁力与六分量梯度"});
+      const file=await send("open",{ext:"csv"});
+      check(file&&source===p,"已取消 FTG 导入或工区已改变");
+      tensor=parseTensor(file.text);
+    }
+    const old=mode;
     let rows,channels;
     try{
       mode=({grav:"g",mag:"m",both:"both"})[plan.target];
       check(mode,"请选择反演通道");
-      rows=imagingInput(volume);channels=keys();
+      rows=tensor?tensor.stations.map((s,i)=>({...s,grav:tensor.observed[i][0],mag:tensor.observed[i][1]})):imagingInput(volume);
+      channels=keys();
     }finally{mode=old;}
     const n=rows.length,{nx,nz,depth}=plan,ny=volume?plan.ny:1,m=nx*ny*nz;
-    check([nx,nz,...(volume?[ny]:[])].every(v=>Number.isInteger(v)&&v>=4&&v<=256)&&m<=32768&&depth>0,"每轴 4–256 格，总体元 ≤ 32768，厚度须为正");
-    check(n>=2&&n*m<=4000000,"测点不足或测点 × 体元超过 400 万，请减小网格");
+    check([nx,nz,...(volume?[ny]:[])].every(v=>Number.isInteger(v)&&v>=4&&v<=256)&&m<=65536&&Number.isFinite(depth)&&depth>0,"每轴 4–256 格，总体元 ≤ 65536，厚度须为正");
+    check(n>=2&&n<=20000,"需要 2–20000 个测点");
+    check(!tensor||n*m*6<=4000000,"FTG 六分量 × 测点 × 体元不得超过 400 万");
+    check(!tensor||m<=32768,"FTG 矩阵最多 32768 个体元");
+    check(plan.outputMode!=="mvi"||p.kind==="M","MVI 需在主窗口选择磁化强度 A/m");
+    check(task!=="batch"||!plan.ftgInput,"FTG 仅支持单工区推理");
     const [x0,x1]=limits(rows.map(r=>r.x)),[y0,y1]=limits(rows.map(r=>r.y)),[low,high]=limits(rows.map(r=>r.z));
     check(x1>x0&&(!volume||y1>y0),"测区覆盖不足");
     const dx=(x1-x0)/nx,dy=volume?(y1-y0)/ny:0,dz=depth/nz,top=plan.mask?high:low-1;
@@ -45,6 +91,7 @@ async function learningRequest({type,plan,slot,task,ticket}){
     if(volume)field[3]=0;
     const cfg={nx,ny,nz,dx,dy,dz,x0,y0,top,kind:p.kind,channels,solver:"dl",
       limits:base?.cfg.bounds||{grav:[-800,800],mag:p.kind==="M"?[-.2,.2]:[-.01,.01]}};
+    if(plan.outputMode==="mvi")cfg.mvi=true;
     if(plan.mask)Object.assign(cfg,volume?volumeMask(cfg,requireDemCrs(p.dem3d),rows):terrainMask(cfg,p.terrain,terrainAt));
     if(plan.prior){
       check(base&&!base.stale&&!base.cfg.mvi&&channels.every(k=>base.values[k])&&base.cfg.kind===p.kind&&
@@ -80,24 +127,68 @@ async function learningRequest({type,plan,slot,task,ticket}){
         batch.push({line,rows:sub});
       }
     }
-    const job={slot,action:task==="batch"?"infer":task,batchCount:batch.length,plan,cfg,n,field,units:channels.map(k=>k==="grav"?"mGal → kg/m³":p.kind==="M"?"nT → A/m":"nT → SI"),crs:p.crs||"本地直角坐标"};
-    learningPending={source:p,job,batch};
+    const fixedCells=[];
+    if(plan.useBoreholes){
+      check(plan.outputMode!=="interface","界面深度模式暂不支持体元硬约束");
+      check(plan.outputMode!=="mvi","MVI 模式请使用三分量 mn/me/md 约束");
+      const text=boreholePins(p.holes||[],channels);
+      const rowsTxt=text.trim().split(/\r?\n/);
+      check(rowsTxt.length<=20000,"硬约束最多 2 万行");
+      for(const [i,line] of rowsTxt.entries()){
+        const cols=line.trim().split(/[,;\s]+/);
+        const k=["G","M"].indexOf(cols[0].toUpperCase()),key=["grav","mag"][k];
+        const [x,y,z,value]=cols.slice(1).map(Number);
+        check(cols.length===5&&channels.includes(key)&&[x,y,z,value].every(Number.isFinite),"钻孔约束第 "+(i+1)+" 行格式无效");
+        const ix=Math.floor((x-x0)/dx),iy=ny===1?0:Math.floor((y-y0)/dy),iz=Math.floor((top-z)/dz);
+        check(ix>=0&&ix<nx&&iy>=0&&iy<ny&&iz>=0&&iz<nz&&(ny>1||y===0),"钻孔约束第 "+(i+1)+" 行坐标越界");
+        fixedCells.push({channel:key,index:ix+nx*(iy+ny*iz),value});
+      }
+    }
+    const job={slot,action:task==="batch"?"infer":task,batchCount:batch.length,plan,cfg,n,field,fixedCells,units:channels.map(k=>k==="grav"?"mGal → kg/m³":p.kind==="M"?"nT → A/m":"nT → SI"),crs:p.crs||"本地直角坐标"};
+    const tail=tensor?await tensorSnapshot(cfg,tensor.stations,tensor.observed):null;
+    check(p===source,"工区已变更，请重新运行");
+    learningPending={source,job,batch};
     try{
       await learningFeedback({event:"grid",n,m,channels,limits:cfg.limits,units:job.units,crs:job.crs,field,grid:[dx,dy,dz]});
-      await transferArchive("dlRun",{size:data.length*8,write(buf){new Float64Array(buf).set(data);}},JSON.stringify(job));
+      await transferArchive("dlRun",{size:data.length*8+(tail?.byteLength||0),write(buf){const dest=new Float64Array(buf);dest.set(data);if(tail)dest.set(tail,data.length);}},JSON.stringify(job));
     }finally{learningPending=null;}
   }catch(e){await learningFeedback({event:"error",message:e.message});}
 }
 function learningResult(meta,data){
   const input=learningInputs.get(meta.ticket);if(!input)return;learningInputs.delete(meta.ticket);
   const {source,job:{cfg,slot,plan,n},batch}=input,m=cfg.nx*cfg.ny*cfg.nz;
+  const vector=meta.outputMode==="mvi",surface=meta.outputMode==="interface";
+  const slice=(off,count)=>Array.from(data.subarray(off,off+count));
   let index=0;
   const read=count=>Object.fromEntries(cfg.channels.map(k=>[k,Array.from(data.subarray(index,(index+=count)))]));
   for(const [i,item] of batch.entries()){
   const rows=item.rows;
-  const values=read(m),predictions=read(n),uncertainty=!i&&meta.uncertainty?read(m):null;
+  let values,components;
+  if(vector){
+    components=[0,1,2].map(j=>slice(index+j*m,m));index+=3*m;
+    values={mag:components[0].map((v,j)=>Math.hypot(v,components[1][j],components[2][j]))};
+  }else values=read(m);
+  const predictions=read(n);
+  let uncertainty=null,aleatoric=null;
+  if(!i){
+    // Optional result blocks occur once before the first extra profile.
+    if(meta.uncertainty){
+      if(vector)index+=3*m;
+      else uncertainty=read(m);
+    }
+    if(meta.aleatoricOffset!=null){
+      if(surface)index+=cfg.nx*cfg.ny;
+      else if(vector)index+=3*m;
+      else aleatoric=read(m);
+    }
+    if(meta.interfaceOffset!=null)index+=cfg.nx*cfg.ny;
+    if(meta.ftgOffset!=null)index+=6*n;
+  }
   const errors=Object.fromEntries(cfg.channels.map((k,i)=>[k,Math.sqrt(rows.reduce((s,r,j)=>s+(r[k]-predictions[k][j])**2,0)/n)]));
-  const result={cfg,values,predictions,uncertainty,errors,rows,history:meta.history?.length?meta.history:[meta.errors[0]],dl:{name:plan.name,epoch:meta.epoch,slot}};
+  const result={cfg,values,predictions,uncertainty,aleatoric,calibration:!i?meta.calibration||null:null,constraints:meta.constraints||null,errors,rows,history:meta.history?.length?meta.history:[meta.errors[0]],dl:{name:plan.name,epoch:meta.epoch,slot}};
+    if(components)result.components=components;
+    if(!i&&surface)result.interfaceElevation=slice(meta.interfaceOffset,cfg.nx*cfg.ny);
+    if(!i&&meta.ftgOffset!=null)result.ftgPredictions=slice(meta.ftgOffset,6*n);
     item.result=result;
   }
   learningSnapshots.set(slot,{source,batch,ticket:meta.ticket});

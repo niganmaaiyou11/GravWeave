@@ -113,8 +113,23 @@ function readPcg(cfg,rows,blocks){
   if(cfg.doi&&cfg.channels.every(k=>diagnostics[k].converged&&diagnostics[k].shifted.relative<=cfg.tolerance))result.doi=doi;
   return result;
 }
-async function startPcg(cfg,rows,kernel,external=null){
-  const source=p,marker={terminate(){}};
+// Score only fully converged candidates. Both standardized fields have equal weight.
+function jointScore(result,alpha){
+  const scores=result.cfg.channels.map(k=>{
+    let sum=0;
+    result.rows.forEach((r,i)=>{
+      const v=(r[k]-result.predictions[k][i])/observationSigma(result.cfg,k,r[k]);
+      sum+=v*v;
+    });
+    return sum/result.rows.length;
+  });
+  const ok=result.cfg.channels.every(k=>result.diagnostics[k].converged);
+  const chi=(scores[0]+scores[1])/2;
+  if(!Number.isFinite(chi))throw Error("联合标准化残差无效");
+  return {alpha,grav:scores[0],mag:scores[1],chi,ok};
+}
+async function startPcg(cfg,rows,kernel,external=null,ctx=null){
+  const source=p,marker={terminate(){}},original=cfg;
   imageProcess=marker;switchView("imaging");
   const status=$("imageStatus");
   status.textContent=solverLabel(cfg)+(cfg.choose==="gcv"?"　正在计算 GCV…":cfg.choose==="auto"?"　正在扫描 L 曲线…":"　正在求解…");
@@ -156,13 +171,47 @@ async function startPcg(cfg,rows,kernel,external=null){
       else if(cfg.componentBounds)data.push(...cfg.componentBounds);
     }
     const count=4+2*size+rows.length+4*(iterations+1)+28+(cfg.doi?size+3:cfg.mvi?3*size:0);
-    const blocks=await send("pcg",{data,count,onProgress(code){
-      if(marker===imageProcess)status.textContent=solverLabel(cfg)+"　GCV 试算 "+(Math.floor(code/1000)+1)+" / "+code%1000;
-    }});
-    try{
-      if(marker!==imageProcess||source!==p)return;
-      const result=readPcg(cfg,corrected,blocks);
-      if(cfg.mvi)result.components=[3,2,1].map(k=>Array.from(blocks.mag.subarray(count-k*size,count-(k-1)*size)));
+    let scan=null,cachedResult=null,cachedComponents=null;
+    if(cfg.choose==="joint"){
+      scan={manual:cfg.smooth,candidates:[],fallback:true};
+      let best=Infinity;
+      const requested=cfg.smooth;
+      cfg={...cfg,choose:"manual"};
+      for(const scale of [1,.1,10,.01,100,.001,1000]){
+        if(marker!==imageProcess||source!==p){if(marker===imageProcess)stopImage();return;}
+        ctx?.progress(scan.candidates.length*100/7,"联合选参");
+        const alpha=requested*scale;
+        status.textContent="联合偏差扫描 "+(scan.candidates.length+1)+" / 7　α "+alpha.toPrecision(4);
+        data[3]=alpha;
+        try{
+          const trial=await send("pcg",{data,count});
+          try{
+            const parsed=readPcg(cfg,corrected,trial);
+            const item=jointScore(parsed,alpha);
+            scan.candidates.push(item);
+            // Penalize mean deviation and inter-field imbalance so (0, 2) cannot beat (1, 1).
+            const gap=Math.abs(item.chi-1)+0.5*Math.abs(item.grav-item.mag);
+            if(item.ok&&gap<best){
+              cfg.smooth=alpha;best=gap;scan.fallback=false;
+              cachedResult=parsed;
+              cachedComponents=cfg.mvi?[3,2,1].map(k=>Array.from(trial.mag.subarray(count-k*size,count-(k-1)*size))):null;
+            }else if(scan.fallback&&scale===1){
+              cachedResult=parsed;
+              cachedComponents=cfg.mvi?[3,2,1].map(k=>Array.from(trial.mag.subarray(count-k*size,count-(k-1)*size))):null;
+            }
+          }finally{trial.release();}
+        }catch(e){
+          if(marker!==imageProcess||source!==p||e.kernelStatus===-5||String(e.message).includes("取消"))throw e;
+          scan.candidates.push({alpha,grav:null,mag:null,chi:null,ok:false,error:e.message});
+        }
+      }
+      if(marker!==imageProcess||source!==p){if(marker===imageProcess)stopImage();return;}
+      data[3]=cfg.smooth;
+      status.textContent="联合偏差扫描结束　应用 α "+cfg.smooth.toPrecision(4);
+    }
+    const applyResult=(result,components)=>{
+      if(scan)result.jointScan=scan;
+      if(cfg.mvi&&components)result.components=components;
       if(cfg.reference==="vector")result.vectorPrior=source.imaging.components;
       if(previous)result.prior=Object.fromEntries(channels.map(k=>[k,prior[k]]));
       showCoverage=false;showBounds=false;showDoi=false;
@@ -170,14 +219,35 @@ async function startPcg(cfg,rows,kernel,external=null){
       imageProcess=null;
       change(q=>{q.imaging=result;},solverLabel(cfg)+" 成像完成");
       redrawAux();
-      if(cfg.doi&&!result.doi)toast("参考模型试验未全部收敛，已保留主反演，未生成 DOI。请查看诊断。");
+      if(scan?.fallback)toast("7 档均未收敛，已回退手动 α，请查看诊断");
+      else if(cfg.doi&&!result.doi)toast("参考模型试验未全部收敛，已保留主反演，未生成 DOI。请查看诊断。");
       else if(Object.values(result.diagnostics).some(d=>d.samples.length&&d.selected<0))
         toast(cfg.choose==="gcv"?"GCV 分数缺少区分度，已回退手动 α。":"部分场没有可靠的 L 曲线拐点，已用手动 α。请查看诊断。");
+    };
+    if(cachedResult){
+      applyResult(cachedResult,cachedComponents);
+      return;
+    }
+    const blocks=await send("pcg",{data,count,onProgress(code){
+      ctx?.progress(Math.min(99,100*(code%1000)/Math.max(1,iterations)),"PCG");
+      if(marker===imageProcess)status.textContent=solverLabel(cfg)+"　GCV 试算 "+(Math.floor(code/1000)+1)+" / "+code%1000;
+    }});
+    try{
+      if(marker!==imageProcess||source!==p)return;
+      const result=readPcg(cfg,corrected,blocks);
+      const components=cfg.mvi?[3,2,1].map(k=>Array.from(blocks.mag.subarray(count-k*size,count-(k-1)*size))):null;
+      applyResult(result,components);
     }finally{blocks.release();}
   }catch(e){
+    // Restart the entire scan to keep every candidate on the same backend.
+    if(e.kernelStatus===-5&&original.backend==="cuda"&&original.allowCpuFallback&&
+       marker===imageProcess&&source===p&&!ctx?.signal.aborted){
+      toast("CUDA 不可用，已回退至 CPU 无矩阵计算");
+      return startPcg({...original,backend:"cpu",allowCpuFallback:false,fallbackFrom:"cuda"},rows,kernel,external,ctx);
+    }
     if(marker!==imageProcess&&imageProcess!==null)return;
     if(marker!==imageProcess&&e.message.includes("取消"))return;
-    imageProcess=null;status.textContent=solverLabel(cfg)+" 中止";toast(e.message);
+    imageProcess=null;status.textContent=solverLabel(cfg)+" 中止";if(ctx)throw e;toast(e.message);
   }
 }
 function imageCsv(type){
@@ -272,10 +342,18 @@ function imageDiagnostics(){
   function note(value){
     const el=document.createElement("p");el.textContent=value;body.append(el);
   }
+  if(s.jointScan){
+    const table=s.jointScan.candidates;
+    note("联合偏差扫描　两场标准化残差平方均值的目标为 1。手动 α "+s.jointScan.manual+
+      (s.jointScan.fallback?"　无收敛候选，回退手动值":"　选中 α "+cfg.smooth));
+    for(const t of table)note("α "+t.alpha.toPrecision(4)+(t.grav==null||t.mag==null||t.chi==null?("　求解失败："+(t.error||"未知错误")):("　重力 "+t.grav.toPrecision(4)+"　磁力 "+t.mag.toPrecision(4)+"　联合 "+t.chi.toPrecision(4)+(t.ok?"　收敛":"　未收敛，不参与选择"))));
+    $("actions").prepend(mkButton("联合扫描 CSV",()=>exportText("joint-scan",["alpha,gravity_chi2,magnetic_chi2,mean_chi2,converged,manual,applied",
+      ...table.map(t=>[t.alpha,t.grav??"",t.mag??"",t.chi??"",+t.ok,+(t.alpha===s.jointScan.manual),+(t.alpha===cfg.smooth)].join(","))].join("\r\n")).catch(reportFailure)));
+  }
   if(cfg.pgi)note("PGI　"+cfg.pgi.classes.length+" 类，权重 "+cfg.pgi.weight+"。体元 CSV 的类别编号按输入行序从 1 开始。");
   if(s.stale)note("测线输入已改变，以下为上次成像的历史结果。");
   note([cfg.nx,cfg.ny,cfg.nz].join(" × ")+"　"+s.rows.length+" 个测点　"+
-    (s.dl?"DL　"+s.dl.name+"　第 "+s.dl.epoch+" 轮":diagnostics?solverLabel(cfg)+(cfg.coupling?"　交叉梯度 "+cfg.coupling:"　无交叉梯度")+(cfg.focus?"　平滑 TV ε="+(cfg.epsilon??.01):"　二次平滑")+"　固定体元 "+(cfg.pins?.length||0):"梯度法　"+(cfg.focus?"聚焦":"二次平滑")));
+    (s.tensor?"FTG CGLS　零参考 α "+cfg.alpha:s.dl?"DL　"+s.dl.name+"　第 "+s.dl.epoch+" 轮":diagnostics?solverLabel(cfg)+(cfg.coupling?"　交叉梯度 "+cfg.coupling:"　无交叉梯度")+(cfg.focus?"　平滑 TV ε="+(cfg.epsilon??.01):"　二次平滑")+"　固定体元 "+(cfg.pins?.length||0):"梯度法　"+(cfg.focus?"聚焦":"二次平滑")));
   const log=v=>Math.log10(Math.max(v,1e-30));
   if(diagnostics){
     note("参考模型　"+(cfg.reference==="vector"?"上次 MVI 三分量":cfg.reference==="external"?"导入体元　"+cfg.priorFiles.join("、"):cfg.reference==="previous"?"同网格上次结果":cfg.channels.map(k=>k==="grav"?cfg.refG+" kg/m³":cfg.refM+(cfg.kind==="M"?" A/m":" SI")).join("，"))+
@@ -343,6 +421,11 @@ function imageDiagnostics(){
     note("本地方案 "+s.dl.slot+(s.uncertainty?"　含随机失活标准差":""));
   }else diagnosticPlot(body,"总目标函数",s.history.map((v,i)=>[i,log(v)]),"迭代次数","log₁₀ 目标函数");
   const actions=$("actions");
+  if(s.tensor){
+    note((s.tensor.converged?"已收敛":"未收敛")+"　相对正规残差 "+s.tensor.relative.toExponential(3));
+    tensorLabels.forEach((name,i)=>note(name+"　RMSE "+s.tensor.rms[i].toPrecision(5)+"　标准差 "+cfg.sigma[i]));
+    actions.prepend(mkButton("七分量 CSV",()=>tensorCsv(s).catch(reportFailure)));
+  }
   actions.prepend(mkButton("拟合 CSV",()=>imageCsv("fit")));
   if(!s.dl||s.history.length>1)actions.prepend(mkButton("迭代 CSV",()=>imageCsv("trace")));
   if(s.doi)actions.prepend(mkButton("DOI 分界 CSV",exportDoi));
@@ -402,7 +485,7 @@ function exportDoi(){
   }
   return exportText("DOI试算分界","\uFEFF"+lines.join("\r\n"));
 }
-if(typeof module!=="undefined")module.exports={fitPgi,boreholePins,parsePgi,pgiClass,parsePins,doiCrossing,sensitivityScale,terrainMask,excluded,observationSigma,gridSample,makeDem,volumeMask};
+if(typeof module!=="undefined")module.exports={jointScore,fitPgi,boreholePins,parsePgi,pgiClass,parsePins,doiCrossing,sensitivityScale,terrainMask,excluded,observationSigma,gridSample,makeDem,volumeMask};
 
 function parsePins(text,cfg){
   const {nx,ny,nz,x0,y0,top,dx,dy,dz}=cfg;

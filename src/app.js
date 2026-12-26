@@ -24,7 +24,8 @@ const icons = {
  eye:"M2 12q10-15 20 0-10 15-20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
  hidden:"M3 3l18 18M3 10l-1 2q5 8 13 6M8 6q8-3 14 6l-3 3",
  check:"m4 12 5 5L20 6", blank:"",file:"M5 3h9l5 5v13H5zM14 3v5h5",
- reset:"M4 4v6h6M4 10a8 8 0 1 1 1 6"
+ reset:"M4 4v6h6M4 10a8 8 0 1 1 1 6",
+ settings:"M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
 };
 const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[name]+'"/></svg>';
 document.querySelectorAll("[data-icon]").forEach(el => {
@@ -54,11 +55,33 @@ function send(action, options,files) {
 }
 native?.addEventListener("message",({data})=>{
   if(data.dlRequest)return learningRequest(data.dlRequest);
+  if(data.contSync)return syncContinuationWindow();
+  if(data.contApply){try{applyContinuationFromWindow(data.contApply);}catch(e){reportFailure(e);}return;}
+  if(data.settingsSync){
+    if(typeof gwLoadSettings==="function")native?.postMessage({action:"settingsChanged",settings:gwLoadSettings()});
+    return;
+  }
+  if(data.settingsApply){
+    if(typeof applyAppSettings==="function")applyAppSettings(data.settingsApply,true);
+    return;
+  }
+  if(data.recentCleared){
+    if(!p&&typeof startHub==="function")startHub().catch(reportFailure);
+    return;
+  }
+  if(data.settingsAction){
+    if(data.settingsAction==="openHelp")$("help").click();
+    else if(data.settingsAction==="openOps"&&typeof opsCenterDialog==="function"){
+      if(!p)blankWorkspace();
+      opsCenterDialog();
+    }
+    return;
+  }
   const call=calls.get(data.id);
   if(!call) return;
   if(data.progress){call.progress?.(data.progress);return;}
   calls.delete(data.id);
-  if(data.error) call.reject(Error(data.error)); else call.resolve(data.result);
+  if(data.error) call.reject(Object.assign(Error(data.error),{kernelStatus:data.kernelStatus})); else call.resolve(data.result);
 });
 function toast(message) {
   clearTimeout(timer);
@@ -66,7 +89,7 @@ function toast(message) {
   $("toast").hidden=false;
   timer=setTimeout(()=>$("toast").hidden=true,3700);
 }
-window.addEventListener("unhandledrejection",e=>toast(e.reason.message));
+window.addEventListener("unhandledrejection",e=>toast(e.reason?.message||String(e.reason||"未处理异常")));
 window.addEventListener("error",e=>toast(e.message));
 function dialog(title, body, ok, callback, wide=false) {
   const dlg=$("dialog");
@@ -75,13 +98,14 @@ function dialog(title, body, ok, callback, wide=false) {
   $("dialogBody").scrollTop=0;
   $("dialogError").textContent="";
   dlg.style.width=wide?"800px":"510px";
+  dlg.style.maxWidth="";
   $("actions").innerHTML='<button id="cancel">'+(ok?"取消":"关闭")+'</button>'+
     (ok?'<button id="confirm" class="primary">'+ok+'</button>':"");
   $("dismiss").onclick=$("cancel").onclick=()=>dlg.close();
   if(ok) $("confirm").onclick=()=>{
     try { callback(); dlg.close(); } catch(e) {$("dialogError").textContent=e.message;}
   };
-  dlg.showModal();
+  if(!dlg.open)dlg.showModal();
 }
 function menu(anchor,items) {
   const panel=$("menu");
@@ -89,8 +113,10 @@ function menu(anchor,items) {
   for(const item of items) {
     if (!item) {panel.append(document.createElement("hr"));continue;}
     const [symbol,name,key,action]=item;
+    const label=typeof gwTr==="function"?gwTr(name):name;
+    const hint=typeof gwTr==="function"?gwTr(key):key;
     const el=document.createElement("button");
-    el.innerHTML=icon(symbol)+textEscape(name)+'<kbd>'+key+'</kbd>';
+    el.innerHTML=icon(symbol)+textEscape(label)+'<kbd>'+textEscape(hint)+'</kbd>';
     el.onclick=()=>{panel.hidden=true;action();};
     panel.append(el);
   }
@@ -103,7 +129,7 @@ document.addEventListener("pointerdown",e=>{ if(!e.target.closest("#menu")) $("m
 
 let p=null,saved,ref=null,selected=0,mode="both",view="profile",tool="read";
 let undo=[],redo=[],draft=[],drag=null,domain,extent,profile,grid,job=null;
-const visible={model:true,observed:true,guide:true,geometry:true,single:false,contours:false,patterns:true};
+const visible={model:true,observed:true,guide:true,geometry:true,single:false,contours:false,patterns:true,crosshair:true};
 let processed={},overlaps=[],activeStage=2,gridMemory=null,lockRatio=false;
 let zScale={},customLimits={},sheet="data",spacePan=false,displayLayer=false;
 const eventsLog=[];
@@ -142,7 +168,11 @@ native?.addEventListener("sharedbufferreceived",e=>{
     return;
   }
   if(e.additionalData.planeCount){
-    try{call.resolve(Array.from(new Float64Array(buf,0,e.additionalData.planeCount)));}
+    try{
+      const src=new Float64Array(buf,0,e.additionalData.planeCount),values=new Array(src.length);
+      for(let i=0;i<src.length;i++)values[i]=src[i];
+      call.resolve(values);
+    }
     finally{native.releaseBuffer(buf);}
     return;
   }
@@ -211,11 +241,30 @@ function validate(data) {
   if(data.polyModel!=null)polyForward(data.polyModel,[],0,0);
   check([300,600].includes(data.dpi??300),"PNG 分辨率应为 300 或 600 dpi");
   if(data.stretch!=null)check(Object.hasOwn(stretchLabels,data.stretch),"未知色标模式");
+  if(data.palette!=null)check(typeof scientificPalettes==="undefined"||Object.hasOwn(scientificPalettes,data.palette),"未知科研配色");
+  if(data.cbMode!=null)check(["none","protanopia","deuteranopia","tritanopia"].includes(data.cbMode),"未知色盲预览模式");
+  if(data.cartography!=null){
+    const c=data.cartography;
+    check(c&&typeof c==="object"&&(typeof PAPER_SIZES==="undefined"||Object.hasOwn(PAPER_SIZES,c.paper))&&(typeof LABELS_I18N==="undefined"||Object.hasOwn(LABELS_I18N,c.lang))&&(!c.annotations||Array.isArray(c.annotations)&&c.annotations.length<=50),"制图规范无效");
+  }
+  if(data.survey3d!=null)check(Array.isArray(data.survey3d)&&data.survey3d.every(r=>r&&Number.isFinite(r.x)&&Number.isFinite(r.y)&&Number.isFinite(r.z)),"平面测点坐标无效");
   if(data.colorLimits)check(["grav","mag"].every(k=>Number.isFinite(data.colorLimits[k])&&data.colorLimits[k]>=0),"无效色标范围");
   if(data.snapshots)check(data.snapshots.every(s=>typeof s.name==="string"&&Array.isArray(s.bodies)),"方案记录损坏");
   if(data.library)check(data.library.every(r=>typeof r.name==="string"&&[r.rho,r.M,r.chi].every(Number.isFinite)),"物性库数值无效");
   if(data.imaging){
     const {cfg,values,history,coverage,diagnostics}=data.imaging;
+    if(data.imaging.jointScan){
+      const scan=data.imaging.jointScan;
+      check(Array.isArray(scan.candidates)&&scan.candidates.length===7&&Number.isFinite(scan.manual)&&
+        scan.candidates.every(r=>Number.isFinite(r.alpha)&&typeof r.ok==="boolean"&&
+          (r.ok?[r.grav,r.mag,r.chi].every(Number.isFinite):[r.grav,r.mag,r.chi].every(v=>v===null||Number.isFinite(v)))),"联合选参记录损坏");
+    }
+    if(cfg.solver==="ftg"||data.imaging.tensor){
+      const t=data.imaging.tensor;
+      check(cfg.solver==="ftg"&&cfg.channels.join(",")==="grav"&&t&&Array.isArray(t.table)&&t.table.length===data.imaging.rows.length&&
+        t.table.every(row=>row.length===7&&row.every(validXY))&&t.rms.length===7&&t.rms.every(Number.isFinite)&&
+        cfg.sigma.length===7&&cfg.sigma.every(v=>Number.isFinite(v)&&v>0)&&Number.isFinite(t.relative),"FTG 拟合表或单位权重损坏");
+    }
     if(cfg.mvi){
       const v=data.imaging.components;
       if(cfg.jointVector)check(validXY(cfg.densityBounds)&&cfg.densityBounds[0]<cfg.densityBounds[1]&&values.grav.every((v,i)=>excluded(cfg,i)||v>=cfg.densityBounds[0]&&v<=cfg.densityBounds[1]),"联合密度超界");
@@ -390,6 +439,7 @@ function historyStep(source,dest) {
   recalc("已更新工程");
 }
 function load(data) {
+  lineTask?.abort();Continuation.clear();
   data=migrate(data);
   if(data.version===1&&Array.isArray(data.bodies)){
     for(const b of data.bodies)if(Array.isArray(b.points))b.points=b.points.filter(([x,z],i,a)=>{
@@ -401,6 +451,7 @@ function load(data) {
   data.createdAt??=new Date().toISOString();
   data=syncPolyModels(data);
   checkOverlap(data);processData(data);
+  appJobQueue.setWorkspaceEpoch(appJobQueue.workspaceEpoch+1);
   zScale={};customLimits={};inversion=null;displayLayer=false;
   activeStage=2;
   document.querySelectorAll("#flow .stage").forEach((el,i)=>el.classList.toggle("on",i===activeStage));
@@ -414,6 +465,7 @@ function load(data) {
 function recalc(message) {
   if(planeTask)stopPlane();
   if(imageProcess)stopImage();
+  if(typeof lineTask!=="undefined"&&lineTask){lineTask.abort();lineTask=null;}
   const started=performance.now();
   customLimits=p.colorLimits||{};
   if(job) {job.terminate();job=null;}
@@ -632,6 +684,7 @@ function refresh(){
   }
   $("overlay").style.cursor=tool==="pan"?"grab":"crosshair";
   draw();
+  if(typeof translateAppChrome==="function"&&typeof gwLoadSettings==="function"&&gwLoadSettings().lang==="en-US")translateAppChrome("en-US");
   if(view==="grid"&&!grid)getGrid().then(()=>draw()).catch(err=>{if(!err.message.includes("旧任务"))toast(err.message);});
 }
 function installTabs(id,attr,fn){
@@ -704,7 +757,7 @@ function line(ctx,x,y,x2,y2,color,width=1,dash=[]){
     if(y===y2)y=y2=snap(y);
     width=px/d;
   }
-  if(ctx.dark)color=({"#ebeff4":"#2e343e","#e3e8f0":"#2e343e","#623320":"#ffc193","#9d452e":"#ffc193","#52647a":"#9aaab6"})[color]||color;
+  if(ctx.dark)color=({"#eeede7":"#1e2125","#ebeff4":"#1e2125","#e3e8f0":"#272b30","#623320":"#e2b58b","#9d452e":"#df8a6f","#52647a":"#989b96","#52514c":"#7b8086","#c9c4b8":"#363a40","#9baabd":"#3a3e44"})[color]||color;
   ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.beginPath();
   ctx.moveTo(x,y);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([]);
 }
@@ -715,7 +768,7 @@ function caption(ctx,value,x,y,color="#52647a",size=12,align="left",bold=false){
   }else size=Math.max(11,size);
   if(ctx.screenRatio)ctx.textRendering="optimizeLegibility";
   ctx.font=(bold?"600 ":"")+size+'px "Segoe UI","Microsoft YaHei UI",sans-serif';
-  if(ctx.dark&&color!=="#233c51")color=bold?"#e3e7ed":"#b6c1ce";
+  if(ctx.dark&&color!=="#233c51")color=bold?"#e6e4de":"#989b96";
   ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline="middle";ctx.fillText(value,x,y);
 }
 function path(ctx,points,X,Y){
@@ -740,7 +793,8 @@ const palette=["#173e78","#286ba8","#71b2d5","#cce6ef","#ffffff","#f9d6bc","#f49
 const nightPalette=["#80d2ff","#4599e1","#326ca4","#274563","#20242b","#603832","#ab503f","#ea7353","#ffbd84"];
 function scaleGradient(ctx,top,bottom){
   const grad=ctx.createLinearGradient(0,bottom,0,top);
-  (ctx.dark?nightPalette:palette).forEach((c,i)=>grad.addColorStop(i/8,c));
+  const stops=typeof getPaletteStops==="function"?getPaletteStops(p?.palette||"diverging-rdbu",!!ctx.dark,p?.cbMode||"none"):(ctx.dark?nightPalette:palette);
+  stops.forEach((c,i)=>grad.addColorStop(i/(stops.length-1),c));
   return grad;
 }
 function makeRaster(key,limit,dark){
@@ -768,7 +822,7 @@ function geology(ctx,panel,exporting){
   ctx.save();
   path(ctx,p.terrain,X,Y);
   ctx.lineTo(X(extent[1]),bottom);ctx.lineTo(X(extent[0]),bottom);ctx.closePath();
-  ctx.fillStyle=ctx.dark?"#363635":"#f1ebdf";ctx.fill();
+  ctx.fillStyle=ctx.dark?"#1c1f22":"#f1ede2";ctx.fill();
   path(ctx,p.terrain,X,Y);
   ctx.lineTo(X(extent[1]),bottom);ctx.lineTo(X(extent[0]),bottom);ctx.closePath();ctx.clip();
   drawRegistered(ctx,p.sectionPhoto,X,Y);
@@ -789,19 +843,19 @@ function geology(ctx,panel,exporting){
   p.bodies.forEach((body,i)=>{
     const pts=drag?.points&&i===selected?drag.points:body.points;
     path(ctx,pts,X,Y);ctx.closePath();
-    ctx.fillStyle=body.active?(body[prop]>0?"#c05c36":body[prop]<0?"#3477a1":"#a6b0b9"):"#e4e5e7";
+    ctx.fillStyle=body.active?(body[prop]>0?(ctx.dark?"#c85e4d":"#b43b2a"):body[prop]<0?(ctx.dark?"#4c87b5":"#285f87"):"#9a9c97"):"#d8d6cf";
     ctx.fill();
     if(visible.patterns&&body.pattern){
       rockPattern(ctx,body.pattern,left,right,top,bottom);
       path(ctx,pts,X,Y);ctx.closePath();
     }
-    ctx.strokeStyle=(!exporting&&i===selected)?"#183c8f":"#263b47";
-    ctx.lineWidth=(!exporting&&i===selected)?2:1;
+    ctx.strokeStyle=(!exporting&&i===selected)?(ctx.dark?"#d9a14a":"#9c6a1a"):(ctx.dark?"#e6e4de":"#1d1f21");
+    ctx.lineWidth=(!exporting&&i===selected)?2.1:1;
     ctx.stroke();
   });
   ctx.restore();
-  path(ctx,p.terrain,X,Y);ctx.strokeStyle=ctx.dark?"#ede5d6":"#26364a";ctx.lineWidth=1.65;ctx.stroke();
-  line(ctx,left,Y(0),right,Y(0),"#526b7c",.8,[4,4]);
+  path(ctx,p.terrain,X,Y);ctx.strokeStyle=ctx.dark?"#e6e4de":"#1d1f21";ctx.lineWidth=1.5;ctx.stroke();
+  line(ctx,left,Y(0),right,Y(0),ctx.dark?"#5b6066":"#6b6b66",.8,[4,4]);
   if(guides){
     line(ctx,X(288),Y(27),X(391),Y(-76),"#623320",2);
     arrow(ctx,X(367),Y(-31),X(336),Y(0));arrow(ctx,X(308),Y(-13),X(339),Y(-44));
@@ -840,12 +894,12 @@ function geology(ctx,panel,exporting){
   if(!exporting&&tool==="edit"&&p.bodies[selected]){
     const pts=drag?.points||p.bodies[selected].points;
     for(const [x,z] of pts){
-      ctx.beginPath();ctx.arc(X(x),Y(z),3.4,0,2*Math.PI);ctx.fillStyle="white";ctx.fill();ctx.lineWidth=1.6;ctx.strokeStyle="#254dc4";ctx.stroke();
+      ctx.beginPath();ctx.arc(X(x),Y(z),3.4,0,2*Math.PI);ctx.fillStyle="white";ctx.fill();ctx.lineWidth=1.6;ctx.strokeStyle=ctx.dark?"#6da9b8":"#1b4d5c";ctx.stroke();
     }
   }
   if(!exporting&&draft.length){
-    path(ctx,draft,X,Y);ctx.strokeStyle="#2e54d8";ctx.lineWidth=2;ctx.stroke();
-    for(const [x,z] of draft){ctx.fillStyle="#2e54d8";ctx.fillRect(X(x)-3,Y(z)-3,6,6);}
+    path(ctx,draft,X,Y);ctx.strokeStyle=ctx.dark?"#6da9b8":"#1b4d5c";ctx.lineWidth=2;ctx.stroke();
+    for(const [x,z] of draft){ctx.fillStyle=ctx.dark?"#6da9b8":"#1b4d5c";ctx.fillRect(X(x)-3,Y(z)-3,6,6);}
   }
 }
 const stretchLabels={auto:"对称极值",surface:"地表极值",p99:"99% 分位",manual:"手动锁定"};
@@ -880,7 +934,7 @@ function draw(canvas=$("chart"),requested=view){
   const h=exporting?kinds.length*315+65:plot.clientHeight;
   const dpr=exporting?(p.dpi||300)/120:window.devicePixelRatio;
   const ctx=canvas.vector||surface(canvas,w,h,dpr);
-  ctx.fillStyle=ctx.dark?"#14171c":"white";ctx.fillRect(0,0,w,h);
+  ctx.fillStyle=ctx.dark?"#121416":"#ffffff";ctx.fillRect(0,0,w,h);
   const [xmin,xmax]=exporting?extent:domain;
   const narrow=w<770,compact=h/kinds.length<210;
   const left=narrow?56:69,right=w-(narrow?70:87);
@@ -932,11 +986,14 @@ function draw(canvas=$("chart"),requested=view){
     const Y=z=>bottom-(z-zlo)/(zhi-zlo)*(bottom-top);
     const panel={key,left,right,top,bottom,X,Y,zlo,zhi,xmin,xmax};
     list.push(panel);
-    const title=model?"构造剖面":layer?seriesNames[key]+"处理结果":(key==="grav"?"垂向重力":"总场磁力")+(residual?"残差":"异常");
-    const detail=model||gridView?"高程 / m":symbols[key]+" / "+unit;
-    caption(ctx,title,15,start+14,"#142e46",compact?13:14,"left",true);
-    caption(ctx,detail,15+title.length*15+10,start+14,"#596d83",12);
-    let stats=model?(p.guide&&visible.guide?"F1 倾角 45°　":"")+"按"+props[propertyKeys()[0]]+"着色":
+    const titleRaw=model?"构造剖面":layer?seriesNames[key]+"处理结果":(key==="grav"?"垂向重力":"总场磁力")+(residual?"残差":"异常");
+    const detailRaw=model||gridView?"高程 / m":symbols[key]+" / "+unit;
+    const trDraw=s=>!exporting&&typeof gwTr==="function"?gwTr(s):s;
+    const title=trDraw(titleRaw),detail=trDraw(detailRaw);
+    caption(ctx,title,15,start+14,"#1d1f21",compact?13:14,"left",true);
+    const titleW=ctx.measureText?ctx.measureText(title).width:title.length*14;
+    caption(ctx,detail,15+titleW+12,start+14,"#7a7c78",12);
+    let stats=model?(p.guide&&visible.guide?"F1 倾角 45°　":"")+trDraw("按"+props[propertyKeys()[0]]+"着色"):
       (data?fmt(min,4)+"  ~  "+fmt(max,4)+" "+unit:"");
     if(!model&&gridView&&grid)stats=stretchLabels[gridStretch()]+"   "+stats;
     if(!model&&profile.delta[key]&&!gridView)stats="RMSE  "+profile.delta[key].rmse.toPrecision(4)+" "+unit+"    "+stats;
@@ -958,7 +1015,7 @@ function draw(canvas=$("chart"),requested=view){
       const image=gpuRaster(key,limit,ctx.dark,region,width,height,visible.contours&&!canvas.vector);
       if(image)ctx.drawImage(image,left,top,right-left,bottom-top);
       else{
-        const signature=[limit,!!ctx.dark].join("/");
+        const signature=[limit,!!ctx.dark,p?.palette||"diverging-rdbu",p?.cbMode||"none"].join("/");
         if(grid.rasters[key]?.signature!==signature)grid.rasters[key]={signature,fallback:makeRaster(key,limit,ctx.dark)};
         const {fallback}=grid.rasters[key];
         ctx.drawImage(fallback,X(extent[0]-dx/2),Y(grid.zs.at(-1)+dz/2),
@@ -969,37 +1026,37 @@ function draw(canvas=$("chart"),requested=view){
       line(ctx,left,Y(0),right,Y(0),"#4b6377",.8,[4,3]);
       if(visible.geometry)for(const b of p.bodies)if(b.active){path(ctx,b.points,X,Y);ctx.closePath();ctx.lineWidth=1;ctx.setLineDash([5,3]);ctx.strokeStyle=ctx.dark?"#e1ecff":"#263957";ctx.stroke();ctx.setLineDash([]);}
     } else if(!gridView){
-      for(const x of xTicks)line(ctx,X(x),top,X(x),bottom,"#ebeff4");
-      line(ctx,left,Y(0),right,Y(0),"#9baabd",1);
+      for(const x of xTicks)line(ctx,X(x),top,X(x),bottom,"#eeede7");
+      line(ctx,left,Y(0),right,Y(0),"#c9c4b8",1);
       const rows=layer?layer.rows:residual?profile.delta[key].rows:profile.x.map((x,i)=>[x,data[i]]);
       path(ctx,rows,X,Y);
       ctx.lineTo(X(rows.at(-1)[0]),Y(0));ctx.lineTo(X(rows[0][0]),Y(0));ctx.closePath();
       ctx.fillStyle=scaleGradient(ctx,Y(limit),Y(-limit));ctx.fill();
-      path(ctx,rows,X,Y);ctx.strokeStyle=ctx.dark?"#e1ecf7":"#193958";ctx.lineWidth=1.65;ctx.stroke();
+      path(ctx,rows,X,Y);ctx.strokeStyle=key==="grav"?(ctx.dark?"#df6b58":"#b43b2a"):(ctx.dark?"#6ba7d6":"#205b86");ctx.lineWidth=1.75;ctx.stroke();
       if(!residual&&layer?.previous){
-        path(ctx,layer.previous,X,Y);ctx.setLineDash([4,3]);ctx.strokeStyle="#77869b";ctx.stroke();ctx.setLineDash([]);
+        path(ctx,layer.previous,X,Y);ctx.setLineDash([4,3]);ctx.strokeStyle=ctx.dark?"#8d9094":"#686862";ctx.stroke();ctx.setLineDash([]);
       }
       if(!residual&&contribution&&!layer){
         path(ctx,profile.x.map((x,i)=>[x,contribution[key][i]]),X,Y);
-        ctx.setLineDash([4,3]);ctx.strokeStyle="#008478";ctx.stroke();ctx.setLineDash([]);
+        ctx.setLineDash([4,3]);ctx.strokeStyle=ctx.dark?"#64a882":"#2e6a4c";ctx.stroke();ctx.setLineDash([]);
       }
       if(!residual&&ref&&!layer){
         path(ctx,ref.x.map((x,i)=>[x,ref[key][i]]),X,Y);
-        ctx.setLineDash([6,4]);ctx.strokeStyle="#7043b2";ctx.lineWidth=1.4;ctx.stroke();ctx.setLineDash([]);
+        ctx.setLineDash([6,4]);ctx.strokeStyle=ctx.dark?"#989b96":"#5e605c";ctx.lineWidth=1.35;ctx.stroke();ctx.setLineDash([]);
       }
 
     }
     ctx.restore();
     if(!model){
-      ctx.fillStyle=scaleGradient(ctx,top,bottom);ctx.fillRect(right+12,top,9,bottom-top);
-      for(const v of [-1,0,1])caption(ctx,Number((v*limit).toPrecision(3)),right+26,(bottom+top-v*(bottom-top))/2,"#52667d",10);
+      ctx.fillStyle=scaleGradient(ctx,top,bottom);ctx.fillRect(right+12,top,7,bottom-top);
+      for(const v of [-1,0,1])caption(ctx,Number((v*limit).toPrecision(3)),right+24,(bottom+top-v*(bottom-top))/2,"#7a7c78",10);
     }
-    const edgeColor=ctx.dark?"#47505c":"#cdd8e4";
+    const edgeColor=ctx.dark?"#45494f":"#c9c4b8";
     line(ctx,left,top,right,top,edgeColor);line(ctx,left,bottom,right,bottom,edgeColor);
     line(ctx,left,top,left,bottom,edgeColor);line(ctx,right,top,right,bottom,edgeColor);
     if(!model&&!gridView&&(residual||(!layer&&visible.observed&&processed[key]?.compatible))){
       const samples=residual?profile.delta[key].rows:processed[key].rows;
-      ctx.fillStyle=ctx.dark?"#14171c":"white";ctx.strokeStyle=ctx.dark?"#e3e7ed":"#173963";ctx.lineWidth=1.2;
+      ctx.fillStyle=ctx.dark?"#121416":"white";ctx.strokeStyle=key==="grav"?(ctx.dark?"#df6b58":"#b43b2a"):(ctx.dark?"#6ba7d6":"#205b86");ctx.lineWidth=1.2;
       for(const [x,y] of samples){
         if(x<xmin||x>xmax||y<zlo||y>zhi)continue;
         ctx.beginPath();ctx.arc(X(x),Y(y),samples.length>400?1.2:2.5,0,Math.PI*2);ctx.fill();ctx.stroke();
@@ -1008,7 +1065,7 @@ function draw(canvas=$("chart"),requested=view){
     for(const y of yTicks)caption(ctx,Number(y.toPrecision(5)),left-9,Y(y),"#4f6378",11,"right");
     if(idx===kinds.length-1){
       for(const x of xTicks)caption(ctx,fmt(x,4),X(x),bottom+14,"#465a6d",11,"center");
-      caption(ctx,"测线距离 / m",(left+right)/2,bottom+32,"#344a60",12,"center");
+      caption(ctx,trDraw("测线距离 / m"),(left+right)/2,bottom+32,"#344a60",12,"center");
     }
     start+=rowHeight;
   }
@@ -1016,7 +1073,7 @@ function draw(canvas=$("chart"),requested=view){
     const [I,D,F,A]=p.field;
     caption(ctx,p.name,16,h-36,"#1b354b",16,"left",true);
     if(mode!=="g")caption(ctx,"I = "+fmt(I)+"°    D = "+fmt(D)+"°    F = "+fmt(F)+" nT    测线方位 "+A+"°",w-20,h-36,"#374d64",16,"right");
-    caption(ctx,"GravWeave beta v0.1　高程向上为正　Δg 向下为正",16,h-14,"#53667d",16);
+    caption(ctx,(typeof OPS_VERSION!=="undefined"?"GravWeave beta v0.2 ("+OPS_VERSION+")":"GravWeave beta v0.2")+"　高程向上为正　Δg 向下为正",16,h-14,"#53667d",16);
   } else {
     panels=list;
     placeSashes();
@@ -1032,23 +1089,25 @@ function track(x){
   const ctx=overlay.getContext("2d");
   ctx.clearRect(0,0,overlay.width,overlay.height);
   const i=x==null?null:nearest(profile.x,x);
+  const sig=typeof gwLoadSettings==="function"?gwLoadSettings().sigDigits:5;
   let parts=[];
   if(i!==null){
     const at=profile.x[i];
-    for(const panel of panels){
+    if(visible.crosshair!==false)for(const panel of panels){
       const px=panel.X(at);
       if(px<panel.left||px>panel.right) continue;
-      line(ctx,px,panel.top,px,panel.bottom,"#304e7f",1,[3,3]);
+      const isDark=document.body.classList.contains("night");
+      line(ctx,px,panel.top,px,panel.bottom,isDark?"#7b8086":"#5e605c",1,[3,3]);
       if(panel.key!=="model"&&view==="profile"&&!displayLayer){
         ctx.beginPath();ctx.arc(px,panel.Y(profile[panel.key][i]),3.7,0,Math.PI*2);
-        ctx.fillStyle="#284fd3";ctx.fill();ctx.strokeStyle="white";ctx.lineWidth=1.5;ctx.stroke();
+        ctx.fillStyle=panel.key==="grav"?(isDark?"#df6b58":"#b43b2a"):(isDark?"#6ba7d6":"#205b86");ctx.fill();ctx.strokeStyle=isDark?"#121416":"white";ctx.lineWidth=1.5;ctx.stroke();
       }
     }
     parts=["地形线","x  <b>"+fmt(at)+" m</b>","高程  <b>"+fmt(profile.z[i])+" m</b>"];
-    for(const k of keys())parts.push(symbols[k]+'  <b>'+fmt(profile[k][i],5)+' '+units[k]+'</b>');
+    for(const k of keys())parts.push(symbols[k]+'  <b>'+fmt(profile[k][i],sig)+' '+units[k]+'</b>');
   }else{
-    parts=[tool==="edit"?"拖动顶点　双击边插点　右键删点":tool==="new"?"单击添加顶点　Enter 完成":tool==="pan"?"拖动平移　滚轮缩放":"移动鼠标联动读数"];
-    if(tool==="read")for(const k of keys())parts.push(symbols[k]+'  <b>'+fmt(Math.min(...profile[k]),4)+' ~ '+fmt(Math.max(...profile[k]),4)+' '+units[k]+'</b>');
+    parts=[tool==="edit"?"拖动顶点　双击边插点　右键删点":tool==="new"?"单击添加顶点　Enter 完成":tool==="pan"?"拖动平移　滚轮缩放":(typeof gwTr==="function"?gwTr("移动鼠标联动读数"):"移动鼠标联动读数")];
+    if(tool==="read")for(const k of keys())parts.push(symbols[k]+'  <b>'+fmt(Math.min(...profile[k]),Math.max(3,sig-1))+' ~ '+fmt(Math.max(...profile[k]),Math.max(3,sig-1))+' '+units[k]+'</b>');
   }
   $("readout").innerHTML=parts.map(v=>"<span>"+v+"</span>").join("");
 }
@@ -1367,7 +1426,7 @@ $("export").onclick=()=>{
   const options=[["download","当前图 PNG","",()=>save("png")],
     ["table",view==="grid"?"全剖面 DAT":"正演测点 DAT",view==="grid"?((p.mesh?.nx||361)*(p.mesh?.nz||159))+" 行":p.terrain.length+" 行",()=>save("dat")],
     ["wave","正演地形线 CSV",profile.x.length+" 行",()=>save("csv")]];
-  options.push(["table","导出处理结果","单通道",exportProcess],["wave","沿地形延拓对比图","PNG",drapeFigure]);
+  options.push(["table","导出处理结果","单通道",exportProcess],["wave","沿地形延拓对比图","PNG",drapeFigure],["map","进入出图编辑","PPT 式",()=>composeFromCurrentView()]);
   if(keys().some(k=>profile.delta[k]))options.push(["bars","残差 CSV","",()=>save("csv",true)]);
   options.push(null,["folder","打包导出 ZIP","",()=>save("zip")]);
   menu($("export"),[...options,...deliveryItems()]);

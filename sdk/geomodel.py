@@ -164,7 +164,7 @@ def project_station(model, station):
 
 def briggs(rows, nx, ny):
     """Gridded E,N,value samples. Return east-fastest values, iterations, convergence and last change."""
-    if not (4 <= nx <= 2048 and 4 <= ny <= 2048 and 3 <= len(rows) <= 1000000):
+    if not (4 <= nx <= 4096 and 4 <= ny <= 4096 and 3 <= len(rows) <= 1000000):
         raise ValueError("Invalid dimensions")
     x, y, _ = zip(*rows)
     data = [nx, ny, min(x), min(y), max(x)-min(x), max(y)-min(y)]
@@ -182,7 +182,7 @@ def briggs(rows, nx, ny):
 def plane_fft(values, nx, ny, dx, dy, operation, distance=10., alpha=.0025, match=(10., 50., 10.)):
     """Flat, east-fastest grid. Match parameters are shallow/deep depths and deep:shallow zero-frequency power."""
     op = ["up", "down", "vdr", "shallow", "deep"].index(operation)
-    if nx * ny != len(values) or len(match) != 3 or not (4 <= nx <= 2048 and 4 <= ny <= 2048):
+    if nx * ny != len(values) or len(match) != 3 or not (4 <= nx <= 4096 and 4 <= ny <= 4096):
         raise ValueError("Invalid plane dimensions")
     data = [nx, ny, dx, dy, op, distance, alpha, *match, *values]
     fn = ct.CDLL(str(Path(__file__).resolve().with_name("field.dll"))).plane_fft
@@ -261,9 +261,14 @@ def forward(model, stations=None, *, enu=False):
 
 
 def workflow(action, rows, **options):
-    """Use Node 18+ to run the bundled desktop reduce/level/grid/replay operations."""
+    """Use Node 18+ to run the bundled desktop workflow operations."""
     import subprocess
-    if action not in ("reduce", "level", "grid", "replay"):
+    allowed = (
+        "version", "reduce", "batch_reduce", "level", "grid", "replay",
+        "forward", "poly_forward", "qc", "templates", "compare_batches",
+        "validate_layout", "export_csv", "spatial_query",
+    )
+    if action not in allowed:
         raise ValueError("Unknown workflow")
     if action == "grid" and options.get("method") == "curvature":
         nx, ny = options["nx"], options["ny"]

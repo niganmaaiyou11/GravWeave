@@ -51,8 +51,10 @@ const Continuation=(()=>{
         const a=Math.exp(-j/128),gain=(1+alpha)*a/(a*a+alpha),err=1-a*gain;
         residual+=power[j]*err*err;norm+=power[j]*gain*gain;trace+=counts[j]*err;
       }
-      if(!(residual>0&&norm>0&&trace>0)){info.fallback=true;return .0025;}
-      path.push({alpha,x:Math.log(residual),y:Math.log(norm),score:residual/(trace*trace)});
+      if(!(Number.isFinite(residual)&&Number.isFinite(norm)&&Number.isFinite(trace)&&residual>0&&norm>0&&trace>0)){info.fallback=true;return .0025;}
+      const score=residual/(trace*trace);
+      if(!Number.isFinite(score)){info.fallback=true;return .0025;}
+      path.push({alpha,x:Math.log(residual),y:Math.log(norm),score});
     }
     if(mode==="gcv")return path.reduce((a,b)=>a.score<=b.score?a:b).alpha;
     let best=0,selected=.0025;
@@ -64,24 +66,86 @@ const Continuation=(()=>{
     if(!best)info.fallback=true;
     return selected;
   }
+  const maxStations=4096;
+  // Long lines use a bounded source-space normal system. Positive damping
+  // makes it SPD. Check the residual against the original operator afterwards.
+  function direct(A,B,r,lambda,beta,progress){
+    const m=A[0].length,L=Array.from({length:m},()=>new Float64Array(m));
+    const rhs=new Float64Array(m);
+    for(let i=0;i<A.length;i++){
+      if(progress&&i%64===0)progress(Math.floor(90*i/A.length));
+      const a=A[i],b=beta?B[i]:null;
+      for(let j=0;j<m;j++){
+        const row=L[j],v=a[j],u=beta?beta*b[j]:0;
+        rhs[j]+=v*r[i];
+        if(beta)for(let k=0;k<=j;k++)row[k]+=v*a[k]+u*b[k];
+        else for(let k=0;k<=j;k++)row[k]+=v*a[k];
+      }
+    }
+    for(let j=0;j<m;j++){
+      const row=L[j];
+      for(let k=0;k<=j;k++){
+        let v=row[k];
+        for(let h=0;h<k;h++)v-=row[h]*L[k][h];
+        if(k===j){
+          if(!(v+lambda>0))throw Error("等效源方程病态，请增大阻尼");
+          row[j]=Math.sqrt(v+lambda);
+        }else row[k]=v/L[k][k];
+      }
+      for(let k=0;k<j;k++)rhs[j]-=row[k]*rhs[k];
+      rhs[j]/=row[j];
+    }
+    for(let j=m-1;j>=0;j--){
+      for(let k=j+1;k<m;k++)rhs[j]-=L[k][j]*rhs[k];
+      rhs[j]/=L[j][j];
+    }
+    return rhs;
+  }
   // Fit a layer of 2D Poisson kernels below the survey using damped CGLS.
-  function level(rows,heights,target,alpha,info,shift=0,beta=0){
+  function solve(rows,heights,target,alpha,info,shift=0,beta=0,progress){
     const draped=shift!==0;
     if(!Number.isFinite(shift)||!Number.isFinite(beta)||beta<0||beta>1)throw Error("延拓距离或阻尼无效");
     if(heights.length!==rows.length||!heights.every(Number.isFinite))throw Error("缺少测点高程");
-    if(draped&&rows.length>256)throw Error("沿地形延拓当前最多支持 256 点，请先重采样");
+    if(!rows.every(([x,y],i)=>Number.isFinite(x)&&Number.isFinite(y)&&(!i||x>rows[i-1][0])))
+      throw Error("测值须有限，测点距离须严格递增");
+    if(!draped&&beta)throw Error("目标场阻尼仅适用于沿地形延拓");
     const n=rows.length;
-    if(n<4||n>1024)throw Error("曲面归算支持 4–1024 点，请截取测线或先等距重采样");
+    if(n<4||n>maxStations)throw Error("沿地形延拓和曲面归算支持 4–"+maxStations+" 点");
     if(!draped&&(!Number.isFinite(target)||target<Math.max(...heights)))throw Error("目标高程不得低于最高观测点");
     if(!Number.isFinite(alpha)||alpha<1e-8||alpha>1)throw Error("归算阻尼须在 1e-8 至 1 之间");
     const dx=(rows.at(-1)[0]-rows[0][0])/(n-1);
     const m=Math.min(n,384),span=(rows.at(-1)[0]-rows[0][0])/(m-1);
     const depth=2*Math.max(dx,span)+Math.max(0,-shift),base=(rows[0][1]+rows.at(-1)[1])/2;
     const src=Array.from({length:m},(_,j)=>{
-      const i=Math.round(j*(n-1)/(m-1));
+      if(n>m){
+        const x=j===m-1?rows[n-1][0]:rows[0][0]+j*span;
+        let a=0,b=n-1;
+        while(b-a>1){const mid=(a+b)>>1;if(rows[mid][0]<=x)a=mid;else b=mid;}
+        return [x,heights[a]+(heights[b]-heights[a])*(x-rows[a][0])/(rows[b][0]-rows[a][0])-depth];
+      }
+      const i=j;
       // Drape each source below its own observation, preserving local resolution.
       return [rows[i][0],heights[i]-depth];
     });
+    // Keep the source layer locally below *both* surfaces. A global
+    // minimum would move a whole sloping traverse down to the valley floor.
+    const radius=Math.max(dx,span),clearance=radius/2;
+    let lowered=0,maxDrop=0,left=0;
+    for(const s of src){
+      while(left<n&&rows[left][0]<s[0]-radius)left++;
+      let cap=s[1];
+      for(let i=left;i<n&&rows[i][0]<=s[0]+radius;i++)
+        cap=Math.min(cap,heights[i]+Math.min(shift,0)-clearance);
+      if(cap<s[1]){lowered++;maxDrop=Math.max(maxDrop,s[1]-cap);s[1]=cap;}
+    }
+    if(info){
+      info.adjustedSources=lowered;
+      info.maxSourceDrop=maxDrop;
+      info.localClearance=clearance;
+      const maxSz=Math.max(...src.map(s=>s[1]));
+      const minZ=draped?Math.min(...heights.map(h=>Math.min(h,h+shift))):Math.min(target,...heights);
+      if(minZ<=maxSz)info.clearanceWarning=true;
+    }
     const kernel=(x,z,[sx,sz])=>depth*(z-sz)/((x-sx)**2+(z-sz)**2);
     const A=rows.map(([x],i)=>Float64Array.from(src,s=>kernel(x,heights[i],s)));
     const r=Float64Array.from(rows,row=>row[1]-base),q=new Float64Array(n);
@@ -108,8 +172,14 @@ const Continuation=(()=>{
     let prev=initial;
     dir.set(grad);
     let iteration=0;
-    const limit=draped?1500:n<=256?300:120;
-    const tolerance=initial*(draped?1e-24:1e-14);
+    const useDirect=n>256;
+    if(useDirect&&initial>0){
+      model.set(direct(A,B,r,lambda,beta,progress));
+      for(let i=0;i<n;i++)r[i]-=product(A[i],model);
+      prev=gradient();
+    }
+    const limit=useDirect?0:draped?1500:300;
+    let tolerance=initial*(useDirect?1e-16:draped?1e-24:1e-14);
     for(;iteration<limit&&prev>tolerance;iteration++){
       for(let i=0;i<n;i++){
         let v=0;
@@ -128,7 +198,16 @@ const Continuation=(()=>{
       for(let j=0;j<m;j++)dir[j]=grad[j]+next/prev*dir[j];
       prev=next;
     }
-    Object.assign(info,{rmse:Math.sqrt(dot(r)/n),iteration,converged:prev<=tolerance});
+    const retry=!useDirect&&prev>tolerance;
+    if(retry){
+      for(let i=0;i<n;i++)r[i]=rows[i][1]-base;
+      model.set(direct(A,B,r,lambda,beta,progress));
+      for(let i=0;i<n;i++)r[i]-=product(A[i],model);
+      prev=gradient();
+      tolerance=initial*1e-16;
+    }
+    if(!Number.isFinite(prev)||!Number.isFinite(dot(r)))throw Error("延拓数值溢出，请核对测值与高程");
+    Object.assign(info,{sources:m,solver:useDirect?"Cholesky":retry?"CGLS → Cholesky":"CGLS",relativeGradient:initial?Math.sqrt(prev/initial):0,rmse:Math.sqrt(dot(r)/n),iteration,converged:prev<=tolerance});
     if(draped){
       Object.assign(info,{shift,sourceDamping:alpha,alpha:beta});
       return rows.map(([x],i)=>[x,base+product(B[i],model)]);
@@ -136,22 +215,77 @@ const Continuation=(()=>{
     info.target=target;
     return rows.map(([x])=>[x,base+src.reduce((s,source,j)=>s+model[j]*kernel(x,target,source),0)]);
   }
-  const cache=new Map();
-  function drape(rows,heights,shift,alpha,info){
-    if(!Number.isFinite(shift)||!shift)throw Error("延拓距离无效");
-    const down=shift<0;
-    if(down&&(!Number.isFinite(alpha)||alpha<1e-8||alpha>1))throw Error("下延阻尼须在 1e-8 至 1 之间");
-    const id=JSON.stringify([rows,heights,shift,alpha]);
-    if(!cache.has(id)){
+  const cache=new Map(),cacheBudget=32*1024*1024;
+  let cacheBytes=0;
+  let capture=false;
+  function level(rows,heights,target,alpha,info,shift=0,beta=0){
+    if(rows.length<=256&&!shift)return solve(rows,heights,target,alpha,info,shift,beta);
+    if(!Number.isFinite(shift)||!Number.isFinite(beta)||!Number.isFinite(alpha)||!shift&&!Number.isFinite(target))
+      throw Error("延拓参数无效");
+    const params=[rows,heights,target,alpha,shift,beta],key=JSON.stringify(params);
+    if(!cache.has(key)){
+      if(capture&&rows.length>256)throw Object.assign(Error("等待后台计算"),{params,key});
       const stats={};
-      const result=level(rows,heights,null,down?.00001:.0001,stats,shift,down?alpha:0);
-      if(cache.size>=8)cache.delete(cache.keys().next().value);
-      cache.set(id,{stats,result});
+      remember(key,{stats,result:solve(rows,heights,target,alpha,stats,shift,beta)});
     }
-    const {result,stats}=cache.get(id);
+    const entry=cache.get(key),{stats,result}=entry;
+    cache.delete(key);cache.set(key,entry);
     Object.assign(info,stats);
     return result.map(r=>r.slice());
   }
-  return {spline,extend,choose,level,drape};
+  function remember(key,entry){
+    const bytes=2*key.length+entry.result.length*96+1024;
+    if(cache.has(key)){cacheBytes-=cache.get(key).bytes;cache.delete(key);}
+    while(cache.size&&(cache.size>=128||cacheBytes+bytes>cacheBudget)){
+      const oldest=cache.keys().next().value;
+      cacheBytes-=cache.get(oldest).bytes;cache.delete(oldest);
+    }
+    cache.set(key,{...entry,bytes});cacheBytes+=bytes;
+  }
+  function drape(rows,heights,shift,alpha,info){
+    if(!Number.isFinite(shift)||!shift)throw Error("延拓距离无效");
+    if(shift<0&&(!Number.isFinite(alpha)||alpha<1e-8||alpha>1))throw Error("下延阻尼须在 1e-8 至 1 之间");
+    return level(rows,heights,null,shift<0?.00001:.0001,info,shift,shift<0?alpha:0);
+  }
+  // Probe a pure pipeline before mutating its workspace. Only the numerical
+  // kernel runs in the worker, so input preprocessing stays identical.
+  function prepare(probe,signal,onProgress,schedule=null,seen=new Set()){
+    if(signal.aborted)throw signal.reason;
+    let pending;
+    capture=true;
+    try{probe();return null;}
+    catch(error){if(!error.params)throw error;pending=error;}
+    finally{capture=false;}
+    if(seen.has(pending.key))throw Error("延拓链超出缓存预算，请分段处理");
+    seen.add(pending.key);
+    const work=()=>new Promise((resolve,reject)=>{
+      if(signal.aborted){reject(signal.reason);return;}
+      const w=new Worker("continuation.js",{name:"profile-continuation"});
+      const finish=()=>{w.terminate();signal.removeEventListener("abort",cancel);};
+      function cancel(){finish();reject(signal.reason);}
+      signal.addEventListener("abort",cancel,{once:true});
+      w.onerror=e=>{finish();reject(Error(e.message));};
+      w.onmessage=({data})=>{
+        if(signal.aborted)return;
+        if(data.progress!==undefined){onProgress(data.progress);return;}
+        finish();
+        if(data.error){reject(Error(data.error));return;}
+        remember(pending.key,data);
+        try{resolve(prepare(probe,signal,onProgress,null,seen));}catch(e){reject(e);}
+      };
+      w.postMessage(pending.params);
+    });
+    return schedule?schedule(work):work();
+  }
+  if(typeof self!=="undefined"&&typeof document==="undefined"&&self.name==="profile-continuation"){
+    self.onmessage=({data:[rows,h,target,alpha,shift,beta]})=>{
+      try{
+        const stats={};
+        const result=solve(rows,h,target,alpha,stats,shift,beta,progress=>self.postMessage({progress}));
+        self.postMessage({stats,result});
+      }catch(e){self.postMessage({error:e.message});}
+    };
+  }
+  return {spline,extend,choose,level,drape,maxStations,prepare,cacheStats:()=>({entries:cache.size,bytes:cacheBytes,budget:cacheBudget}),clear:()=>{cache.clear();cacheBytes=0;}};
 })();
 if(typeof module!=="undefined")module.exports=Continuation;

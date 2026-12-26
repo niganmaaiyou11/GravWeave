@@ -171,7 +171,7 @@ function curvature(rows,nx,ny){
   return g;
 }
 function gridRows(rows,{nx,ny,method,range,neighbors=12,power=2},geometryOnly=false){
-  requireValid([nx,ny].every(n=>Number.isInteger(n)&&n>=4&&n<=2048),"网格每轴需 4–2048 个节点");
+  requireValid([nx,ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096),"网格每轴需 4–4096 个节点");
   if(method==="bidirN"||method==="bidirE")return bidirectional(rows,nx,ny,method==="bidirN");
   if(method==="curvature")return curvature(rows,nx,ny);
   if(method==="local")return localGrid(rows,nx,ny,neighbors,power);
@@ -292,8 +292,8 @@ function spectral(g,{match,alpha=.0025,selection,diagnostic={},op,value=0,field=
       const r=Math.hypot(east,north),e=i===w/2?0:east,n=j===h/2?0:north;
       let re=0,im=0;
       if(kind==="power"){
-        if(!r||r>Math.min(Math.PI/dx,Math.PI/dy))continue;
-        const index=Math.max(1,Math.round(r/dr));
+        if(!r||r>Math.min(Math.PI/dx,Math.PI/dy)*(1+8*Number.EPSILON))continue;
+        const index=Math.max(1,Math.round(r/dr+8*Number.EPSILON*Math.max(1,r/dr)));
         if(!bins.has(index))bins.set(index,[0,0,0]);
         const bin=bins.get(index);bin[0]+=r;bin[1]+=(src[k]**2+src[k+1]**2)/(w*h)**2;bin[2]++;
         continue;

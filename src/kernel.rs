@@ -132,9 +132,260 @@ pub unsafe extern "C" fn compute(input:*const f64,n:usize,out:*mut f64,count:usi
     cancel.load(Ordering::Relaxed)
 }
 
+// 无矩阵批量正演、伴随与列范数平方核。复用 sensitivity 的规则网格头与边界积分。
+// mode: 0 = G*v ([batch,c,cells] -> [batch,c,n_obs])
+//       1 = G^T*v ([batch,c,n_obs] -> [batch,c,cells])
+//       2 = diag(G^T*G) ([c,cells], 忽略 input 与 batch)
+// channel: 0 = grav, 1 = mag, 2 = both (planar: 通道 0 为 grav，通道 1 为 mag)
+#[no_mangle]
+pub unsafe extern "C" fn matrix_free(
+    grid: *const f64,
+    grid_len: usize,
+    mode: i32,
+    channel: i32,
+    batch: usize,
+    input: *const f64,
+    out: *mut f64,
+    cancel: &AtomicI32,
+) -> i32 {
+    if grid.is_null() || out.is_null() || grid_len < 55 || !(0..=2).contains(&mode) || !(0..=2).contains(&channel) {
+        return -1;
+    }
+    if (grid_len - 52) % 3 != 0 {
+        return -2;
+    }
+    let v = slice::from_raw_parts(grid, grid_len);
+    if !v.iter().all(|x| x.is_finite()) {
+        return -1;
+    }
+    let (nx, ny, nz) = (v[0] as usize, v[1] as usize, v[2] as usize);
+    if !(1..=512).contains(&nx) || !(1..=512).contains(&ny) || !(1..=512).contains(&nz) {
+        return -1;
+    }
+    let cells = match nx.checked_mul(ny).and_then(|t| t.checked_mul(nz)) {
+        Some(c) if c > 0 && c <= 262_144 => c,
+        _ => return -1,
+    };
+    let n_obs = (grid_len - 52) / 3;
+    if n_obs == 0 || n_obs > 100_000 {
+        return -2;
+    }
+    let b = if mode == 2 { 1 } else { batch };
+    if b == 0 || b > 128 {
+        return -1;
+    }
+    let n_ch = if channel == 2 { 2usize } else { 1usize };
+    let (in_len, out_len) = match mode {
+        0 => (cells, n_obs),
+        1 => (n_obs, cells),
+        _ => (0, cells),
+    };
+    if mode != 2 && input.is_null() {
+        return -1;
+    }
+    let inp = if mode == 2 {
+        &[][..]
+    } else {
+        let total = match b.checked_mul(n_ch).and_then(|t| t.checked_mul(in_len)) {
+            Some(t) => t,
+            None => return -1,
+        };
+        let s = slice::from_raw_parts(input, total);
+        if !s.iter().all(|x| x.is_finite()) {
+            return -1;
+        }
+        s
+    };
+    let out_total = match b.checked_mul(n_ch).and_then(|t| t.checked_mul(out_len)) {
+        Some(t) => t,
+        None => return -1,
+    };
+    let dst = slice::from_raw_parts_mut(out, out_total);
+    let (gx, gy, top, dx, dy, dz, magnet) = (v[3], v[4], v[5], v[6], v[7], v[8], v[9]);
+    let edges = &v[12..52];
+    let threads = thread::available_parallelism().map_or(2, |p| p.get()).min(12);
+    // 并行维度：mode=0 按 (batch, obs) 切块；mode=1/2 按 cell 切块，避免竞争写入。
+    if mode == 0 {
+        let per_batch = n_ch * n_obs;
+        for (bi, batch_out) in dst.chunks_exact_mut(per_batch).enumerate() {
+            let (out_a, out_b) = if n_ch == 2 { batch_out.split_at_mut(n_obs) } else { (batch_out, &mut [][..]) };
+            let in_base = bi * n_ch * cells;
+            let (in_a, in_b) = if n_ch == 2 {
+                (&inp[in_base..in_base + cells], &inp[in_base + cells..in_base + 2 * cells])
+            } else {
+                (&inp[in_base..in_base + cells], &[][..])
+            };
+            let obs_block = n_obs.div_ceil(threads);
+            let mut b_chunks = out_b.chunks_mut(obs_block);
+            thread::scope(|scope| {
+                for (k, part_a) in out_a.chunks_mut(obs_block).enumerate() {
+                    let mut part_b = if n_ch == 2 { b_chunks.next() } else { None };
+                    scope.spawn(move || {
+                        let start_o = k * obs_block;
+                        for off in 0..part_a.len() {
+                            if cancel.load(Ordering::Relaxed) != 0 {
+                                return;
+                            }
+                            let o = start_o + off;
+                            let s = 52 + 3 * o;
+                            let sx = v[s] - gx;
+                            let sy = v[s + 1] - gy;
+                            let sz = v[s + 2] - top;
+                            let (mut sa, mut sb) = (0.0f64, 0.0f64);
+                            for c in 0..cells {
+                                if c % 512 == 0 && cancel.load(Ordering::Relaxed) != 0 {
+                                    return;
+                                }
+                                let x = sx - (c % nx) as f64 * dx;
+                                let y = sy - ((c / nx) % ny) as f64 * dy;
+                                let z = sz + (c / (nx * ny)) as f64 * dz;
+                                let half = if ny == 1 { [0., 0.] } else { [y, dy - y] };
+                                let prism = Unit { edges, magnet, half };
+                                let (g, m) = field(&prism, x, z);
+                                if channel == 0 {
+                                    sa += g * in_a[c];
+                                } else if channel == 1 {
+                                    sa += m * in_a[c];
+                                } else {
+                                    sa += g * in_a[c];
+                                    sb += m * in_b[c];
+                                }
+                            }
+                            part_a[off] = sa;
+                            if let Some(pb) = part_b.as_deref_mut() {
+                                pb[off] = sb;
+                            }
+                        }
+                    });
+                }
+            });
+            if cancel.load(Ordering::Relaxed) != 0 {
+                return cancel.load(Ordering::Relaxed);
+            }
+        }
+    } else {
+        let per_batch = n_ch * cells;
+        for (bi, batch_out) in dst.chunks_exact_mut(per_batch).enumerate() {
+            let (out_a, out_b) = if n_ch == 2 { batch_out.split_at_mut(cells) } else { (batch_out, &mut [][..]) };
+            let (in_a, in_b) = if mode == 2 {
+                (&[][..], &[][..])
+            } else {
+                let in_base = bi * n_ch * n_obs;
+                if n_ch == 2 {
+                    (&inp[in_base..in_base + n_obs], &inp[in_base + n_obs..in_base + 2 * n_obs])
+                } else {
+                    (&inp[in_base..in_base + n_obs], &[][..])
+                }
+            };
+            let cell_block = cells.div_ceil(threads);
+            let mut b_chunks = out_b.chunks_mut(cell_block);
+            thread::scope(|scope| {
+                for (k, part_a) in out_a.chunks_mut(cell_block).enumerate() {
+                    let mut part_b = if n_ch == 2 { b_chunks.next() } else { None };
+                    scope.spawn(move || {
+                        let start_c = k * cell_block;
+                        for off in 0..part_a.len() {
+                            if cancel.load(Ordering::Relaxed) != 0 {
+                                return;
+                            }
+                            let c = start_c + off;
+                            let cx = gx + (c % nx) as f64 * dx;
+                            let cy = gy + ((c / nx) % ny) as f64 * dy;
+                            let cz = top - (c / (nx * ny)) as f64 * dz;
+                            let (mut sa, mut sb) = (0.0f64, 0.0f64);
+                            for o in 0..n_obs {
+                                if o % 512 == 0 && cancel.load(Ordering::Relaxed) != 0 {
+                                    return;
+                                }
+                                let s = 52 + 3 * o;
+                                let x = v[s] - cx;
+                                let y = v[s + 1] - cy;
+                                let z = v[s + 2] - cz;
+                                let half = if ny == 1 { [0., 0.] } else { [y, dy - y] };
+                                let prism = Unit { edges, magnet, half };
+                                let (g, m) = field(&prism, x, z);
+                                if mode == 2 {
+                                    if channel == 0 {
+                                        sa += g * g;
+                                    } else if channel == 1 {
+                                        sa += m * m;
+                                    } else {
+                                        sa += g * g;
+                                        sb += m * m;
+                                    }
+                                } else if channel == 0 {
+                                    sa += g * in_a[o];
+                                } else if channel == 1 {
+                                    sa += m * in_a[o];
+                                } else {
+                                    sa += g * in_a[o];
+                                    sb += m * in_b[o];
+                                }
+                            }
+                            part_a[off] = sa;
+                            if let Some(pb) = part_b.as_deref_mut() {
+                                pb[off] = sb;
+                            }
+                        }
+                    });
+                }
+            });
+            if cancel.load(Ordering::Relaxed) != 0 {
+                return cancel.load(Ordering::Relaxed);
+            }
+        }
+    }
+    cancel.load(Ordering::Relaxed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matrix_free_matches_sensitivity_and_adjoint() {
+        let (nx, ny, nz) = (4usize, 3usize, 2usize);
+        let cells = nx * ny * nz;
+        let n_obs = 5usize;
+        let mut grid = vec![nx as f64, ny as f64, nz as f64, 0., 0., 0., 5., 5., 5., 1.2, 0., 0.];
+        for (x, z, tx, tz) in [(0., -5., 1., 0.), (5., -5., 0., 1.), (5., 0., -1., 0.), (0., 0., 0., -1.)] {
+            grid.extend_from_slice(&[x, z, 5., tx, tz, tx * 0.5, 0.25, 0.15, 0.1, 0.2]);
+        }
+        for i in 0..n_obs {
+            grid.extend_from_slice(&[2.0 + i as f64 * 4.0, 1.5 + i as f64 * 2.5, 4.0 + i as f64]);
+        }
+        let cancel = AtomicI32::new(0);
+        let mut dense = vec![0.0f64; 2 * n_obs * cells];
+        unsafe {
+            assert_eq!(sensitivity(grid.as_ptr(), grid.len(), dense.as_mut_ptr(), n_obs * cells, &cancel), 0);
+        }
+        let (gg, mm) = dense.split_at(n_obs * cells);
+        let model: Vec<f64> = (0..2 * cells).map(|i| ((i as f64 + 1.0) * 0.37).sin()).collect();
+        let residual: Vec<f64> = (0..2 * n_obs).map(|i| ((i as f64 + 2.0) * 0.53).cos()).collect();
+        let mut fwd = vec![0.0f64; 2 * n_obs];
+        let mut adj = vec![0.0f64; 2 * cells];
+        let mut col2 = vec![0.0f64; 2 * cells];
+        unsafe {
+            assert_eq!(matrix_free(grid.as_ptr(), grid.len(), 0, 2, 1, model.as_ptr(), fwd.as_mut_ptr(), &cancel), 0);
+            assert_eq!(matrix_free(grid.as_ptr(), grid.len(), 1, 2, 1, residual.as_ptr(), adj.as_mut_ptr(), &cancel), 0);
+            assert_eq!(matrix_free(grid.as_ptr(), grid.len(), 2, 2, 1, std::ptr::null(), col2.as_mut_ptr(), &cancel), 0);
+        }
+        for o in 0..n_obs {
+            let eg: f64 = (0..cells).map(|c| gg[o * cells + c] * model[c]).sum();
+            let em: f64 = (0..cells).map(|c| mm[o * cells + c] * model[cells + c]).sum();
+            assert!((fwd[o] - eg).abs() < 1e-12);
+            assert!((fwd[n_obs + o] - em).abs() < 1e-12);
+        }
+        let lhs: f64 = fwd.iter().zip(&residual).map(|(a, b)| a * b).sum();
+        let rhs: f64 = model.iter().zip(&adj).map(|(a, b)| a * b).sum();
+        assert!((lhs - rhs).abs() < 1e-12, "adjoint mismatch: {} vs {}", lhs, rhs);
+        for c in 0..cells {
+            let cg: f64 = (0..n_obs).map(|o| gg[o * cells + c].powi(2)).sum();
+            let cm: f64 = (0..n_obs).map(|o| mm[o * cells + c].powi(2)).sum();
+            assert!((col2[c] - cg).abs() < 1e-12);
+            assert!((col2[cells + c] - cm).abs() < 1e-12);
+        }
+    }
 
     #[test]
     fn end_face_matches_mean_of_limits() {

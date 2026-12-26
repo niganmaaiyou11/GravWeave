@@ -94,7 +94,11 @@ function decodeParts(parts){
     used.add(part);
     const arr=new Float64Array(parts[part].slice().buffer);
     valid(arr.every(Number.isFinite));
-    if(width===1)return Array.from(arr);
+    if(width===1){
+      const values=new Array(length);
+      for(let i=0;i<length;i++)values[i]=arr[i];
+      return values;
+    }
     return Array.from({length},(_,i)=>{
       const row=new Array(width);
       for(let j=0;j<width;j++)row[j]=arr[j*length+i];
@@ -112,13 +116,13 @@ function decodeParts(parts){
       line.survey3d=decode(rows,columns.length,20000).map(r=>Object.fromEntries(columns.map((k,i)=>[k,r[i]])));
     }
     if(line.dem3d)line.dem3d.values=decode(line.dem3d.values,1,1000000);
-    if(line.plane)line.plane.values=decode(line.plane.values,1,2048*2048);
+    if(line.plane)line.plane.values=decode(line.plane.values,1,4096*4096);
     if(line.imaging?.vectorPrior)line.imaging.vectorPrior=line.imaging.vectorPrior.map(a=>decode(a,1,100000));
     if(line.imaging?.cfg.mvi)line.imaging.components=line.imaging.components.map(a=>decode(a,1,100000));
     if(line.imaging)for(const k of line.imaging.cfg.channels){
       valid(k==="grav"||k==="mag");
       line.imaging.values[k]=decode(line.imaging.values[k],1,4000000);
-      if(line.imaging.uncertainty)line.imaging.uncertainty[k]=decode(line.imaging.uncertainty[k],1,32768);
+      if(line.imaging.uncertainty)line.imaging.uncertainty[k]=decode(line.imaging.uncertainty[k],1,65536);
       if(line.imaging.prior)line.imaging.prior[k]=decode(line.imaging.prior[k],1,4000000);
       if(line.imaging.doi)line.imaging.doi[k]=decode(line.imaging.doi[k],1,4000000);
       if(line.imaging.coverage)line.imaging.coverage[k]=decode(line.imaging.coverage[k],1,4000000);
@@ -128,10 +132,16 @@ function decodeParts(parts){
   return meta.workspace;
 }
 let transferPending=null,backupTimer=0,firstChange=0,backupRevision=0;
-async function transferArchive(action,parts,name){
+async function transferArchive(action,parts,name,isCancelled){
   while(transferPending)await transferPending.catch(()=>{});
+  if(isCancelled?.())throw Error("已停止平面计算");
   const run=async()=>{
     const {buf,ticket}=await send("allocate",{size:parts.size});
+    if(isCancelled?.()){
+      native.releaseBuffer(buf);
+      await send("abandon",{ticket});
+      throw Error("已停止平面计算");
+    }
     try{parts.write(buf);}
     catch(e){await send("abandon",{ticket});throw e;}
     finally{native.releaseBuffer(buf);}
@@ -210,7 +220,10 @@ async function saveArchive(backup=false){
 function scheduleBackup(dirty){
   clearTimeout(backupTimer);
   const revision=++backupRevision;
-  if(!native||!dirty){firstChange=0;baseBackup=null;return;}
+  const intervalSec=typeof gwLoadSettings==="function"?gwLoadSettings().autosaveSec:60;
+  if(!native||!dirty||intervalSec===0){firstChange=0;baseBackup=null;return;}
+  const maxWait=Math.max(1000,intervalSec*1000);
+  const idleWait=Math.min(12000,maxWait);
   firstChange||=Date.now();
   backupTimer=setTimeout(async()=>{
     firstChange=0;
@@ -218,7 +231,7 @@ function scheduleBackup(dirty){
       await saveArchive(true);
       if(revision===backupRevision)$("state").textContent="恢复副本已更新　"+new Date().toLocaleTimeString();
     }catch(e){toast("自动恢复副本写入失败："+e.message);}
-  },Math.min(12000,Math.max(0,60000-(Date.now()-firstChange))));
+  },Math.min(idleWait,Math.max(0,maxWait-(Date.now()-firstChange))));
 }
 const dbPageSize=4194304;
 async function writeDatabase(){

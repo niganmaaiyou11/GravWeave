@@ -17,9 +17,9 @@
     "three": "^0.180.0"
   },
   "name": "gravweave",
-  "version": "0.1.0-beta.1",
+  "version": "0.2.0-beta",
   "private": true,
   "scripts": {
-    "build": "pwsh -NoProfile -File build.ps1"
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1"
   }
 }

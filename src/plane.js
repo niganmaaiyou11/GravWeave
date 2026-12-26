@@ -1,14 +1,15 @@
 "use strict";
-const planeMethods={curvature:"Briggs 最小曲率　多级 SOR",bidirE:"Bi-dir　东西测线",bidirN:"Bi-dir　南北测线",local:"局部反距离加权　KD 树",tps:"最小弯曲能量　薄板样条",kriging:"普通克里金　指数模型",spline:"双向自然三次样条",level:"等效源曲化平",iterative:"分块曲化平　CGLS"};
+const planeMethods={curvature:"Briggs 最小曲率　V 循环与 SOR",bidirE:"Bi-dir　东西测线",bidirN:"Bi-dir　南北测线",local:"局部反距离加权　KD 树",tps:"最小弯曲能量　薄板样条",kriging:"普通克里金　指数模型",spline:"双向自然三次样条",level:"等效源曲化平",iterative:"分块曲化平　CGLS"};
 const planeOps={shallow:"匹配滤波　浅层",deep:"匹配滤波　深层",micro:"微调平　定向去条纹",band:"余弦带通",direction:"方向余弦保留",reject:"方向余弦抑制",up:"向上延拓",down:"稳定向下延拓",rtp:"稳定化极",lowRtp:"低纬化极　幅度倾角",pseudo:"假重力　泊松转换",vdr:"垂向一阶导数",thdr:"水平导数模",asa:"解析信号振幅",tilt:"倾斜角 Tilt",power:"径向平均功率谱"};
 let planeTask=null,planeDisplay="grid",planeRelief=true,planeLines=true;
 function restorePlaneView(){
+  activePlaneStore=null;
   planeDisplay=p.plane?.power?"power":p.plane?"grid":"raw";
   const select=$("surveyLayer");
   if(select)select.value=Number.isFinite(p.survey3d?.[0]?.grav)?"obs-grav":"pred-grav";
 }
 function validatePlane(g){
-  check([g.nx,g.ny].every(n=>Number.isInteger(n)&&n>=4&&n<=2048)&&
+  check([g.nx,g.ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096)&&
     [g.x0,g.y0,g.dx,g.dy].every(Number.isFinite)&&g.dx>0&&g.dy>0&&
     g.x0+g.dx>g.x0&&g.y0+g.dy>g.y0&&
     Array.isArray(g.values)&&g.values.length===g.nx*g.ny&&g.values.every(Number.isFinite)&&
@@ -22,24 +23,40 @@ function stopPlane(){
   planeTask?.terminate();planeTask=null;
   if($("stopPlane"))$("stopPlane").hidden=true;
 }
+function planeBudget(nx,ny,fft,available){
+  const padded=n=>2**Math.ceil(Math.log2(2*(n-1)));
+  // Input, result, temporary copies and two complex half spectra plus reserve.
+  const need=nx*ny*64+(fft?16*padded(nx)*padded(ny):nx*ny*64)+512*1024**2;
+  if(need>available)throw Error("网格计算预计需要 "+Math.ceil(need/1024**2)+" MiB，可用 "+Math.floor(available/1024**2)+" MiB。请缩小网格或释放内存");
+  return need;
+}
 function runPlane(data,finish){
   stopPlane();
   const {grid:g,cfg}=data;
-  const method=["up","down","vdr","shallow","deep"].indexOf(cfg.op);
+  const method=["up","down","vdr","shallow","deep","band","direction","reject","micro","rtp","lowRtp","pseudo","thdr","asa","tilt","power"].indexOf(cfg.op);
   const briggs=cfg.method==="curvature";
-  if(briggs)check([cfg.nx,cfg.ny].every(n=>Number.isInteger(n)&&n>=4&&n<=2048),"每轴 4–2048 节点");
-  const compiled=native&&(briggs||g&&method>=0&&(cfg.op!=="down"||cfg.selection==="manual"));
+  if(briggs)check([cfg.nx,cfg.ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096),"每轴 4–4096 节点");
+  const autoDown=method===1&&["gcv","curve"].includes(cfg.selection);
+  const compiled=native&&(briggs||g&&method>=0);
+  const dims=g||cfg;
+  const large=dims.nx>=2048||dims.ny>=2048;
+  check(!large||compiled,"达到或超过 2048 节点请使用原生 Briggs 或二维 FFT；Euler 和接触带需先缩小网格");
   const source=p,worker=compiled?{
     terminate(){native.postMessage({action:"cancelPlane"});},
     async postMessage(){
       try{
+        if(large){
+          const available=await send("memoryBudget",{});
+          if(worker!==planeTask)return;
+          planeBudget(dims.nx,dims.ny,!briggs,available);
+        }
         if(briggs){
           const {rows}=data,{nx,ny}=cfg;
           const [x0,x1]=limits(rows.map(r=>r[0])),[y0,y1]=limits(rows.map(r=>r[1]));
           const values=await transferArchive("briggs",{size:(6+rows.length*3)*8,write(buf){
             const a=new Float64Array(buf);a.set([nx,ny,x0,y0,x1-x0,y1-y0]);
             rows.forEach(([x,y,z],i)=>a.set([x,y,z],6+3*i));
-          }},"Briggs");
+          }},"Briggs",()=>worker!==planeTask);
           const delta=values.pop(),steps=values.pop();
           worker.onmessage({data:{result:{nx,ny,x0,y0,dx:(x1-x0)/(nx-1),dy:(y1-y0)/(ny-1),values,relax:{delta,iter:Math.abs(steps),converged:steps>0}}}});
           return;
@@ -47,10 +64,19 @@ function runPlane(data,finish){
         const count=g.nx*g.ny;
         const result=await transferArchive("planeFft",{size:(count+10)*8,write(buf){
           const a=new Float64Array(buf);
-          a.set([g.nx,g.ny,g.dx,g.dy,method,method<2?cfg.value:1,method===1?cfg.alpha:1,...cfg.match]);
+          const args=[cfg.value??1,1,0,0,0];
+          if(method===1)args[1]=autoDown?(cfg.selection==="gcv"?-1:-2):cfg.alpha;
+          if(method===3||method===4)args.splice(2,3,...cfg.match);
+          if(method===5)args.splice(1,4,...cfg.band);
+          if(method===6||method===7)args.splice(1,2,cfg.azimuth,cfg.exponent);
+          if(method===8)args.splice(1,3,cfg.azimuth,...cfg.band);
+          if(method>=9&&method<=11)args.splice(1,4,...cfg.field,cfg.amplitude,cfg.densityRatio);
+          a.set([g.nx,g.ny,g.dx,g.dy,method,...args]);
           a.set(g.values,10);
-        }},"FFT");
-        worker.onmessage({data:{result,diagnostic:{alpha:cfg.alpha}}});
+        }},"FFT",()=>worker!==planeTask);
+        const diagnostic=autoDown?{fallback:!!result.pop(),alpha:result.pop()}:{alpha:cfg.alpha};
+        const output=method===15?Array.from({length:result[0]},(_,i)=>result.slice(1+3*i,4+3*i)):result;
+        worker.onmessage({data:{result:output,diagnostic}});
       }catch(e){worker.onmessage({data:{error:e.message}});}
     }
   }:new Worker("plane.bundle.js");
@@ -109,7 +135,7 @@ function planeWizard(example=false,supplied=null){
   check(e1>e0&&n1>n0,"测点需要覆盖东西和南北两个方向");
   const cols=new Set(rows.map(r=>r[0])).size,lines=new Set(rows.map(r=>r[1])).size;
   const complete=cols*lines===rows.length;
-  const keep=complete&&!example&&cols>=4&&lines>=4&&cols<=2048&&lines<=2048;
+  const keep=complete&&!example&&cols>=4&&lines>=4&&cols<=4096&&lines<=4096;
   const z=rows[0].length===4?limits(rows.map(r=>r[3])):null;
   const varying=z&&z[1]-z[0]>1e-6;
   const choices=Object.entries(planeMethods).filter(([k])=>z||!["level","iterative"].includes(k));
@@ -251,7 +277,7 @@ function spectrumSelection(node,canvas,g,box,probe){
   };
   canvas.ondblclick=()=>{spectralFits.delete(g);redrawAux();};
 }
-if(typeof module!=="undefined")module.exports={planeWindow,derivativeUnit,spectrumFit};
+if(typeof module!=="undefined")module.exports={planeWindow,derivativeUnit,spectrumFit,planeBudget};
 const fullPlane={zoom:1,u:0,v:0};
 function installPlaneNavigation(node,canvas,box,probe){
   const {L,T,W,H}=box;
@@ -365,6 +391,7 @@ function planeExport(){
   if(g.power)options.push(["spectrum","径向谱 CSV"]);
   if(spectralFits.has(g))options.push(["fit","选段拟合 CSV"]);
   fieldsDialog("平面成果导出",[["输出内容",planeDisplay==="power"&&g.power?"spectrum":"grd",options]],([type])=>{
+    if(g.values.length>4194304&&["grd","dat","csv","json"].includes(type))throw Error("大网格请用 Ctrl+S 保存完整 GMPZ 工区，避免文本超限");
     if(type==="svg"||type==="pdf")return planeVector(g,type).catch(reportFailure);
     let ext=type,data;
     if(type==="png"){
@@ -406,6 +433,7 @@ function planeText(g,type){
 }
 
 function planeView(node,canvas,ctx,w,h){
+  if(activePlaneStore&&activePlaneStore.source!==p.plane?.values)activePlaneStore=null;
   const g=p.plane,select=$("planeDisplay"),panel=node.querySelector(".planeControls");
   select.hidden=!g;
   if(!g)planeDisplay="raw";
@@ -436,7 +464,33 @@ function planeView(node,canvas,ctx,w,h){
   canvas.onpointerleave=()=>{$("planeReadout").textContent="";};
   return true;
 }
+let activePlaneStore=null;
+function planeTiles(g){
+  if(activePlaneStore?.source===g.values&&activePlaneStore.store.nx===g.nx&&activePlaneStore.store.ny===g.ny)
+    return activePlaneStore;
+  const {nx,ny,values}=g,tileSize=128;
+  const store=new PagedTileStore({nx,ny,tileSize,maxBytes:16*1024*1024,loadTile(tx,ty){
+    const x=tx*tileSize,y=ty*tileSize,w=Math.min(tileSize,nx-x),h=Math.min(tileSize,ny-y);
+    const tile=new Float64Array(w*h);
+    for(let j=0;j<h;j++)for(let i=0;i<w;i++)tile[j*w+i]=values[(y+j)*nx+x+i];
+    return tile;
+  }});
+  return activePlaneStore={source:values,store,range:limits(values)};
+}
 function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
+  const raw=g;
+  if(!power&&g.nx*g.ny>1500000){
+    const {u,v,zoom}=viewport;
+    const nx=Math.min(g.nx,Math.max(4,Math.ceil(w*zoom)),Math.max(4,Math.ceil(1024*zoom)));
+    const ny=Math.min(g.ny,Math.max(4,Math.ceil(h*zoom)),Math.max(4,Math.ceil(1024*zoom)));
+    // Restrict the preview to the visible window; cursor values always use the source.
+    const cols=Math.max(4,Math.min(1024,Math.ceil(nx/zoom))),rows=Math.max(4,Math.min(1024,Math.ceil(ny/zoom)));
+    const x=u*(g.nx-1),y=(1-v-1/zoom)*(g.ny-1);
+    const sx=(g.nx-1)/zoom/(cols-1),sy=(g.ny-1)/zoom/(rows-1);
+    const preview=planeTiles(g).store.sampleWindow(x,y,sx,sy,cols,rows);
+    g={...g,nx:cols,ny:rows,x0:g.x0+x*g.dx,y0:g.y0+y*g.dy,dx:sx*g.dx,dy:sy*g.dy,values:preview};
+    viewport=fullPlane;
+  }
   const {x0,y0,dx,dy,nx,ny,values,unit}=g;
   const name=power?"径向平均功率谱　"+g.steps.at(-1):g.steps.at(-1);
   const ink=ctx.dark?"#dae6ee":"#182733";
@@ -445,7 +499,7 @@ function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
   ctx.save();
   ctx.beginPath();ctx.rect(0,top,w,55);ctx.clip();
   label((g.contact&&!power?"SPI / Tilt-Depth (m)　"+g.contact.rows.length+" 点　":g.euler&&!power?"Euler　SI "+g.euler.index+"　"+g.euler.clusters.length+" 簇 / "+g.euler.accepted+" 解 / "+g.euler.count+" 窗　":"")+name,16,top+13,"left",true,14);
-  label(g.name+"　"+nx+" × "+ny+"　"+unit+"　"+g.crs,16,top+35);
+  label(g.name+"　"+raw.nx+" × "+raw.ny+(g===raw?"":"　抽样显示")+"　"+unit+"　"+g.crs,16,top+35);
   ctx.restore();
   const bottom=h-68,upper=top+(power?90:66);
   if(power){
@@ -483,13 +537,15 @@ function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
   const {u,v:vertical,zoom}=viewport;
   const west=x0+u*spanX,south=y0+(1-vertical-1/zoom)*spanY;
   const X=i=>L+(i*dx*scale-u*W)*zoom,Y=j=>T+((1-vertical)*H-j*dy*scale)*zoom;
-  const [lo,hi]=limits(values),limit=Math.max(Math.abs(lo),Math.abs(hi))||1;
+  const [lo,hi]=activePlaneStore?.source===raw.values?activePlaneStore.range:limits(raw.values),limit=Math.max(Math.abs(lo),Math.abs(hi))||1;
   const raster=document.createElement("canvas");raster.width=nx;raster.height=ny;
   const c=raster.getContext("2d"),image=c.createImageData(nx,ny);
-  const colors=(ctx.dark?nightPalette:palette).map(s=>[1,3,5].map(k=>parseInt(s.slice(k,k+2),16)));
+  const stops=typeof getPaletteStops==="function"?getPaletteStops(p?.palette||"diverging-rdbu",!!ctx.dark,p?.cbMode||"none"):(ctx.dark?nightPalette:palette);
+  const colors=stops.map(s=>[1,3,5].map(k=>parseInt(s.slice(k,k+2),16)));
+  const cSpan=colors.length-1;
   const at=(i,j)=>values[j*nx+i];
   for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
-    const pos=4+4*at(i,j)/limit,m=Math.min(7,Math.floor(pos)),q=pos-m;
+    const pos=Math.max(0,Math.min(cSpan,(0.5+0.5*at(i,j)/limit)*cSpan)),m=Math.min(cSpan-1,Math.floor(pos)),q=pos-m;
     const off=4*((ny-1-j)*nx+i);
     let shade=1;
     if(planeRelief){
@@ -566,17 +622,26 @@ function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
       }
     }
   }
+  if(!print&&typeof drawQcOverlay==="function"&&(!g.crs||!p.crs||g.crs===p.crs))
+    drawQcOverlay(ctx,e=>X((e-x0)/dx),n=>Y((n-y0)/dy));
   ctx.restore();ctx.strokeStyle=ink;ctx.lineWidth=1;ctx.strokeRect(L,T,W,H);
+  if(ctx.cartography?.showAxes!==false){
   for(const t of ticks(west,west+spanX/zoom,Math.max(1,Math.floor(W/95))))label(fmt(t,3),X((t-x0)/dx),T+H+16,"center");
   for(const t of ticks(south,south+spanY/zoom,Math.max(1,Math.floor(H/50))))label(fmt(t,3),L-7,Y((t-y0)/dy),"right");
-  label("东坐标 / m",L+W/2,T+H+38,"center");label("北 / m",L-8,T-14,"right");
+  const en=ctx.cartography?.lang==="en";
+  label(en?"Easting / m":"东坐标 / m",L+W/2,T+H+38,"center");label(en?"N / m":"北 / m",L-8,T-14,"right");
+  }
+  if(ctx.cartography?.showColorbar!==false){
   const bx=L+W+20;
   ctx.fillStyle=scaleGradient(ctx,upper,bottom);ctx.fillRect(bx,upper,11,bottom-upper);
   for(const v of [-1,-.5,0,.5,1])label(+(v*limit).toPrecision(3),bx+16,upper+(bottom-upper)*(1-v)/2);
   label(unit,bx,upper-14);
+  }
   return (x,y)=>{
     if(x<L||x>L+W||y<T||y>T+H)return "";
     const i=Math.round((u+(x-L)/W/zoom)*(nx-1)),j=Math.round((1-vertical-(y-T)/H/zoom)*(ny-1));
-    return "节点 E "+fmt(x0+i*dx)+"　N "+fmt(y0+j*dy)+" m　"+at(i,j).toPrecision(6)+" "+unit;
+    const col=Math.round((x0-raw.x0+(x-L)/W*spanX/zoom+u*spanX)/raw.dx);
+    const row=Math.round((y0-raw.y0+(1-vertical-(y-T)/H/zoom)*spanY)/raw.dy);
+    return "节点 E "+fmt(raw.x0+col*raw.dx)+"　N "+fmt(raw.y0+row*raw.dy)+" m　"+raw.values[row*raw.nx+col].toPrecision(6)+" "+unit;
   };
 }

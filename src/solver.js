@@ -20,6 +20,7 @@ function edgesFor(body, field, kind) {
   const u = Math.cos(inc * rad) * Math.cos((dec - azimuth) * rad);
   const v = -Math.sin(inc * rad);
   const w = Math.cos(inc*rad)*Math.sin((dec-azimuth)*rad);
+  if(kind==="chi"&&(body.demag||0)>0&&body.demagTensor)throw Error("不可同时设置标量退磁因子与退磁张量");
   const induced = kind === "M" ? body.M*400*Math.PI : body.chi*strength/(1+(body.demag||0)*body.chi);
   const mr = (body.Mr||0)*400*Math.PI, ir=(body.Ir||0)*rad, dr=((body.Dr||0)-azimuth)*rad;
   let mx=u*induced+mr*Math.cos(ir)*Math.cos(dr);
@@ -100,7 +101,65 @@ function solveModel(p, xs, zs, grid=false, cache=false) {
   return {grav, mag};
 }
 
-if (typeof document === "undefined") {
+function demagEigen(t){
+  if(!Array.isArray(t)||t.length!==6||!t.every(Number.isFinite))throw Error("退磁张量需六个数值");
+  const [xx,yy,zz,xy,xz,yz]=t;
+  const A=[[xx,xy,xz],[xy,yy,yz],[xz,yz,zz]];
+  const V=[[1,0,0],[0,1,0],[0,0,1]];
+  for(let iter=0;iter<40;iter++){
+    let p=0,q=1,mx=Math.abs(A[0][1]);
+    if(Math.abs(A[0][2])>mx){p=0;q=2;mx=Math.abs(A[0][2]);}
+    if(Math.abs(A[1][2])>mx){p=1;q=2;mx=Math.abs(A[1][2]);}
+    if(mx<1e-13)break;
+    const phi=0.5*Math.atan2(2*A[p][q],A[q][q]-A[p][p]),c=Math.cos(phi),s=Math.sin(phi);
+    const app=A[p][p],aqq=A[q][q],apq=A[p][q];
+    A[p][p]=c*c*app-2*s*c*apq+s*s*aqq;
+    A[q][q]=s*s*app+2*s*c*apq+c*c*aqq;
+    A[p][q]=A[q][p]=0;
+    for(let r=0;r<3;r++)if(r!==p&&r!==q){
+      const arp=A[r][p],arq=A[r][q];
+      A[r][p]=A[p][r]=c*arp-s*arq;A[r][q]=A[q][r]=s*arp+c*arq;
+    }
+    for(let r=0;r<3;r++){
+      const vrp=V[r][p],vrq=V[r][q];
+      V[r][p]=c*vrp-s*vrq;V[r][q]=s*vrp+c*vrq;
+    }
+  }
+  const pairs=[0,1,2].map(i=>({val:A[i][i],vec:[V[0][i],V[1][i],V[2][i]]})).sort((a,b)=>b.val-a.val);
+  const trace=xx+yy+zz,minEig=pairs[2].val;
+  return {values:pairs.map(p=>p.val),vectors:pairs.map(p=>p.vec),trace,valid:Math.abs(trace-1)<=1e-6&&minEig>=-1e-10};
+}
+// Rotate symmetric 3x3 demagnetization tensor around vertical z-axis by azimuthDeg (clockwise from N).
+function rotateDemagTensor(t,azimuthDeg){
+  if(!Array.isArray(t)||t.length!==6||!t.every(Number.isFinite)||!Number.isFinite(azimuthDeg))throw Error("退磁张量或方位角无效");
+  const rad=azimuthDeg*Math.PI/180,c=Math.cos(rad),s=Math.sin(rad);
+  const [xx,yy,zz,xy,xz,yz]=t;
+  const N=[[xx,xy,xz],[xy,yy,yz],[xz,yz,zz]];
+  const R=[[c,s,0],[-s,c,0],[0,0,1]];
+  const T=[[0,0,0],[0,0,0],[0,0,0]],O=[[0,0,0],[0,0,0],[0,0,0]];
+  for(let i=0;i<3;i++)for(let j=0;j<3;j++)for(let k=0;k<3;k++)T[i][j]+=R[i][k]*N[k][j];
+  for(let i=0;i<3;i++)for(let j=0;j<3;j++)for(let k=0;k<3;k++)O[i][j]+=T[i][k]*R[j][k];
+  return [O[0][0],O[1][1],O[2][2],0.5*(O[0][1]+O[1][0]),0.5*(O[0][2]+O[2][0]),0.5*(O[1][2]+O[2][1])];
+}
+function validateLayeredBackground(layers,extent,minTerrain=Infinity){
+  if(!Array.isArray(layers))throw Error("背景层列表无效");
+  if(!layers.length)return [];
+  const [a,b]=extent;
+  if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a)throw Error("测线范围无效");
+  const norm=layers.map((ly,i)=>{
+    const [top,bottom,rho,M,chi]=ly;
+    if(![top,bottom,rho,M,chi].every(Number.isFinite)||top<=bottom)throw Error("第 "+(i+1)+" 层数值或厚度无效");
+    if(Number.isFinite(minTerrain)&&top>=minTerrain)throw Error("第 "+(i+1)+" 层顶面 ("+top+") 须低于最低地形 ("+minTerrain+")");
+    return {top,bottom,rho,M,chi};
+  }).sort((x,y)=>y.top-x.top);
+  for(let i=1;i<norm.length;i++){
+    if(norm[i].top>norm[i-1].bottom)throw Error("背景层之间存在重叠（"+norm[i].top+" > "+norm[i-1].bottom+"）");
+  }
+  return norm;
+}
+if (typeof module !== "undefined") {
+  module.exports = {demagVector,demagEigen,rotateDemagTensor,validateLayeredBackground,edgesFor,solveModel};
+} else if (typeof document === "undefined") {
   self.onmessage = ({data}) => {
     try {
       const {grav, mag} = solveModel(data.p, data.xs, data.zs, true);

@@ -184,13 +184,13 @@ function platformUpdate(){
       const params=mkButton((step.name||operations[step.op][0])+(step.key==="mag"?"　磁":"　重"),()=>editStep(i));
       if(step.enabled&&step.op==="levelLine"){
         const info=processed[step.key].diagnostics[p.pipeline.slice(0,i).filter(s=>s.key===step.key&&s.enabled).length];
-        params.title="目标高程 "+step.value+" m，拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[step.key]+"，迭代 "+info.iteration+" 次"+(info.converged?"":"（达到上限）");
+        params.title="目标高程 "+step.value+" m，拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[step.key]+"，"+info.sources+" 个源，"+(info.solver==="Cholesky"?"Cholesky 直接求解":"CGLS 迭代 "+info.iteration+" 次")+(info.converged?"":"（未收敛）");
         params.append("　"+step.value+" m");
       }
       if(step.enabled&&step.surface==="drape"){
         const info=processed[step.key].diagnostics[p.pipeline.slice(0,i).filter(s=>s.key===step.key&&s.enabled).length];
         params.append("　沿地形 "+step.value+" m"+(info.converged?"":"　未收敛"));
-        params.title="沿观测面延拓，拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[step.key]+"，迭代 "+info.iteration+" 次"+(info.converged?"":"（达到上限）");
+        params.title="沿观测面延拓，拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[step.key]+"，"+info.sources+" 个源，"+(info.solver==="Cholesky"?"Cholesky 直接求解":"CGLS 迭代 "+info.iteration+" 次")+(info.converged?"":"（未收敛）");
       }else if(step.enabled&&step.op==="down"){
         const info=processed[step.key].diagnostics[p.pipeline.slice(0,i).filter(s=>s.key===step.key&&s.enabled).length];
         const limit=step.selection&&step.selection!=="manual"&&(info.alpha<=1e-8||info.alpha>=1);
@@ -235,24 +235,73 @@ function tensorSettings(){
         if(enabled==="on"){b.demagTensor=tensor;b.demag=0;}else delete b.demagTensor;
       },"已更新张量退磁");
     });
-  $("dialogBody").insertAdjacentHTML("beforeend","<p>x 沿剖面，y 为方位顺时针转 90°，z 向上。张量半正定，迹为 1。启用时清零标量因子。基于均匀磁化近似。</p>");
+  const box=document.createElement("div");
+  box.innerHTML='<canvas id="demagCanvas" width="320" height="120" style="width:100%;max-width:360px;border:1px solid #cbd5e1;border-radius:4px;margin:6px 0"></canvas><p id="demagDiag" style="font-size:12px;margin:4px 0"></p><div style="display:flex;gap:6px;align-items:center"><label>方位旋转(°)<input id="demagRot" type="number" value="'+(p.field?.[3]||0)+'" style="width:80px"></label></div><p style="font-size:12px">x 沿剖面，y 为方位顺时针转 90°，z 向上。张量半正定，迹为 1。启用时清零标量因子。基于均匀磁化近似。</p>';
+  $("dialogBody").append(box);
+  const inputs=[...$("dialogBody").querySelectorAll("input[type=number]")].slice(0,6);
+  const diag=$("demagDiag"),cv=$("demagCanvas"),ctx=cv.getContext("2d");
+  const drawDiag=()=>{
+    try{
+      const t=inputs.map(x=>+x.value),eg=demagEigen(t);
+      const chi=body.chi||0,keff=eg.values.map(l=>chi/(1+Math.max(0,l)*chi));
+      diag.textContent="迹 tr(N)="+eg.trace.toFixed(6)+" · 特征值 λ=["+eg.values.map(v=>v.toFixed(4)).join(", ")+"] · "+(eg.valid?"通过 (PSD, tr=1)":"无效：须半正定且迹为 1")+" · κ_eff=["+keff.map(v=>v.toPrecision(3)).join(", ")+"] SI";
+      ctx.clearRect(0,0,cv.width,cv.height);ctx.fillStyle="#f8fafc";ctx.fillRect(0,0,cv.width,cv.height);
+      const drawEll=(cx,cy,[a,d,off],title)=>{
+        ctx.strokeStyle="#94a3b8";ctx.beginPath();ctx.moveTo(cx-48,cy);ctx.lineTo(cx+48,cy);ctx.moveTo(cx,cy-42);ctx.lineTo(cx,cy+42);ctx.stroke();
+        const mid=0.5*(a+d),rad=Math.hypot(0.5*(a-d),off);
+        const l1=mid+rad,l2=mid-rad;
+        const rot=(Math.abs(off)>1e-12||Math.abs(a-d)>1e-12)?0.5*Math.atan2(2*off,a-d):0;
+        ctx.strokeStyle=eg.valid?"#0f766e":"#b91c1c";ctx.lineWidth=2;
+        ctx.beginPath();ctx.ellipse(cx,cy,Math.max(4,Math.sqrt(Math.max(0,l1))*44),Math.max(4,Math.sqrt(Math.max(0,l2))*44),-rot,0,Math.PI*2);ctx.stroke();
+        ctx.fillStyle="#334155";ctx.font="11px sans-serif";ctx.fillText(title,cx-48,16);
+      };
+      drawEll(80,68,[t[0],t[1],t[3]],"XY 主平面");
+      drawEll(240,68,[t[0],t[2],t[4]],"XZ 剖面");
+    }catch(e){diag.textContent="张量检查失败："+e.message;}
+  };
+  inputs.forEach(i=>i.addEventListener("input",drawDiag));drawDiag();
+  $("actions").prepend(mkButton("按方位角旋转",()=>{
+    try{
+      const r=rotateDemagTensor(inputs.map(x=>+x.value),+$("demagRot").value);
+      r.forEach((v,i)=>inputs[i].value=Number(v.toPrecision(7)));drawDiag();
+    }catch(e){diag.textContent="旋转失败："+e.message;}
+  }));
 }
 function backgroundLayers(){
   check(!p.topology||p.topology==="warn","叠加背景层需将重叠策略设为警告并叠加");
+  const minZ=Math.min(...(p.terrain||[[0,0]]).map(r=>r[1]));
   const rows=p.bodies.filter(b=>b.background).map(b=>[b.points[2][1],b.points[0][1],b.rho,b.M,b.chi].join(","));
-  dialog("层状背景　水平层","<p>每行五列，依次为顶面高程、底面高程、密度差 kg/m³、磁化强度 A/m、磁化率 SI。横向覆盖当前测线，顶面须低于最低地形。异常体按相对所在层的物性差叠加。清空可移除背景层。</p><textarea id='layerRows' rows='7' style='width:100%' placeholder='-10,-50,100,0.02,0.001'></textarea>","应用背景",()=>{
+  dialog("层状背景　水平层（D03）","<p>每行五列：顶面高程, 底面高程, 密度差 kg/m³, 磁化强度 A/m, 磁化率 SI。顶面须低于最低地形 ("+minZ.toFixed(2)+" m)。异常体按相对所在层物性差叠加。</p><canvas id='bgCanvas' width='420' height='120' style='width:100%;border:1px solid #cbd5e1;border-radius:4px;margin-bottom:6px'></canvas><textarea id='layerRows' rows='6' style='width:100%' placeholder='-10,-50,100,0.02,0.001'></textarea><p id='bgDiag' style='font-size:12px'></p>","应用背景",()=>{
     const text=$("layerRows").value.trim();
-    const layers=text?text.split(/\r?\n/).map((line,i)=>{
-      const r=line.trim().split(/[,;\s]+/).map(Number);
-      const [top,bottom,rho,M,chi]=r,[a,b]=extent;
-      check(r.length===5&&r.every(Number.isFinite)&&top>bottom,"第 "+(i+1)+" 层数值或厚度无效");
-      return {name:"背景层 "+(i+1),points:[[a,bottom],[b,bottom],[b,top],[a,top]],rho,M,chi,active:true,background:true,lockProp:true,lockGeom:true};
-    }):[];
-    layers.sort((a,b)=>b.points[2][1]-a.points[2][1]);
-    check(layers.every((b,i)=>!i||b.points[2][1]<=layers[i-1].points[0][1]),"背景层之间不能重叠");
+    const raw=text?text.split(/\r?\n/).map(line=>line.trim().split(/[,;\s]+/).map(Number)):[];
+    const layers=validateLayeredBackground(raw,extent,minZ).map((ly,i)=>{
+      const [a,b]=extent;
+      return {name:"背景层 "+(i+1),points:[[a,ly.bottom],[b,ly.bottom],[b,ly.top],[a,ly.top]],rho:ly.rho,M:ly.M,chi:ly.chi,active:true,background:true,lockProp:true,lockGeom:true};
+    });
     change(q=>q.bodies=[...layers,...q.bodies.filter(b=>!b.background)],"已更新层状背景");
   });
-  $("layerRows").value=rows.join("\n");
+  const ta=$("layerRows"),dg=$("bgDiag"),cv=$("bgCanvas"),ctx=cv.getContext("2d");
+  ta.value=rows.join("\n");
+  const drawBg=()=>{
+    ctx.clearRect(0,0,cv.width,cv.height);ctx.fillStyle="#f8fafc";ctx.fillRect(0,0,cv.width,cv.height);
+    try{
+      const text=ta.value.trim();
+      const raw=text?text.split(/\r?\n/).map(line=>line.trim().split(/[,;\s]+/).map(Number)):[];
+      const norm=validateLayeredBackground(raw,extent,minZ);
+      dg.textContent=norm.length?"校验通过："+norm.length+" 层 · 不重叠且均低于地形 ("+minZ.toFixed(1)+" m)":"空背景（将移除所有背景层）";
+      if(!norm.length)return;
+      const top=Math.max(minZ,...norm.map(l=>l.top)),bot=Math.min(...norm.map(l=>l.bottom));
+      const y=z=>12+(top-z)/(top-bot||1)*(cv.height-24);
+      ctx.strokeStyle="#0284c7";ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(0,y(minZ));ctx.lineTo(cv.width,y(minZ));ctx.stroke();ctx.setLineDash([]);
+      norm.forEach((l,i)=>{
+        const col=l.rho>0?"rgba(180,83,9,.32)":l.rho<0?"rgba(14,116,144,.32)":"rgba(100,116,139,.25)";
+        ctx.fillStyle=col;ctx.fillRect(8,y(l.top),cv.width-16,Math.max(2,y(l.bottom)-y(l.top)));
+        ctx.strokeStyle="#475569";ctx.strokeRect(8,y(l.top),cv.width-16,Math.max(2,y(l.bottom)-y(l.top)));
+        ctx.fillStyle="#0f172a";ctx.font="11px sans-serif";ctx.fillText("L"+(i+1)+" ["+l.top+"~"+l.bottom+"m] ρ="+l.rho+" M="+l.M+" χ="+l.chi,14,y(l.top)+12);
+      });
+    }catch(e){dg.textContent="校验未通过："+e.message;}
+  };
+  ta.addEventListener("input",drawBg);drawBg();
 }
 function workspaceSettings(){
   fieldsDialog("工区属性",[
@@ -303,11 +352,31 @@ function settingsField(){
   },"计算并应用");
 }
 const dampingChoices=[["manual","手动"],["curve","L 曲线"],["gcv","广义交叉验证 GCV"]];
+let lineTask;
+function prepareLine(probe,apply){
+  const source=p,controller=new AbortController();
+  const label=document.createElement("span"),stop=mkButton("取消",()=>controller.abort());
+  let update;
+  const pending=Continuation.prepare(probe,controller.signal,n=>{
+    label.textContent="正在求解等效源 "+n+"%";update?.(n,"等效源");
+  },work=>appJobQueue.submit("长剖面延拓",64,controller,ctx=>{update=ctx.progress;return work();}));
+  if(!pending)return apply();
+  lineTask?.abort();lineTask=controller;
+  const bar=document.createElement("div");
+  bar.className="lineProgress";label.textContent="准备长剖面…";bar.append(label,stop);document.body.append(bar);
+  pending.then(()=>{
+    if(controller.signal.aborted)return;
+    if(source!==p)return toast("工区已修改，未应用延拓结果");
+    apply();
+  }).catch(e=>{if(!controller.signal.aborted)toast(e.message);})
+    .finally(()=>{bar.remove();if(lineTask===controller)lineTask=null;});
+}
 function continuationDialog(op,support,index){
   const editing=index!==undefined,old=editing?p.pipeline[index]:{},down=op==="down";
   const [name,param,value]=operations[op];
   const defs=[["处理对象",old.key||keys().find(k=>support.includes(k))||support[0],support.map(k=>[k,seriesNames[k]])],[param,old.value??value]];
-  if(down)defs.push(["阻尼选择",old.selection||"manual",dampingChoices],["手动 α（1e-8 至 1）",old.alpha??.0025]);
+  const gs=typeof gwLoadSettings==="function"?gwLoadSettings():null;
+  if(down)defs.push(["阻尼选择",old.selection||gs?.defaultDownMode||"gcv",dampingChoices],["手动 α（1e-8 至 1）",old.alpha??gs?.defaultDownAlpha??.0025]);
   const surfaceIndex=defs.length;
   const surfaces=[["drape","沿地形　各观测点相对移动"],["fft","水平 FFT　当前面直接延拓"]];
   if(!editing)surfaces.push(["level","先归算至水平面，再做 FFT"]);
@@ -321,19 +390,24 @@ function continuationDialog(op,support,index){
     const selection=surface==="drape"?"manual":args[2];
     check(value>0,"延拓距离应为正");
     const step={op,key,value,surface:surface==="level"?"fft":surface,enabled:old.enabled??true,...(down?{selection,alpha}:{})};
-    change(q=>{
+    const update=q=>{
       if(editing)q.pipeline.splice(index,1);
       if(surface==="level")q.pipeline.splice(at,0,{op:"levelLine",key,value:args[surfaceIndex+1],alpha:.0001,enabled:true},step);
       else q.pipeline.splice(at,0,step);
-    },"更新步骤　"+name);
+    };
+    const next={...p,pipeline:p.pipeline.slice(),obs:{[key]:p.obs[key]}};
+    update(next);
+    prepareLine(()=>{if(surface!=="fft")processData(next);},()=>{
+    change(update,"更新步骤　"+name);
     mode=key==="grav"?"g":"m";buildPanel();setStage(1);
     if(step.enabled&&surface==="drape"){
       const info=processed[key].diagnostics[p.pipeline.slice(0,at).filter(s=>s.key===key&&s.enabled).length];
-      toast((info.converged?"沿地形延拓完成":"达到迭代上限，未收敛")+"　拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[key]);
+      toast((info.converged?"沿地形延拓完成":"残差未达标，请检查阻尼")+"　拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[key]);
     }else if(down&&step.enabled){
       const diag=processed[key].diagnostics[p.pipeline.slice(0,at+(surface==="level"?1:0)).filter(s=>s.key===key&&s.enabled).length];
       if(selection!=="manual"&&(diag.alpha<=1e-8||diag.alpha>=1))toast("自动阻尼触及搜索边界，建议对比手动 α 并检查噪声放大");
     }
+    });
   });
   const note=document.createElement("p");$("dialogBody").append(note);
   const surface=$("arg"+surfaceIndex),base=$("arg"+(surfaceIndex+1));
@@ -348,7 +422,7 @@ function continuationDialog(op,support,index){
       const peak=Math.max(...rows.map(r=>Math.abs(r[1])));
       const hasStep=layer.diagnostics.some(d=>["up","down","levelLine"].includes(d.op));
       if(priorKey!==key&&!editing){
-        surface.value=!hasStep&&relief>1e-6&&rows.length<=256?"drape":"fft";
+        surface.value=!hasStep&&relief>1e-6&&rows.length<=Continuation.maxStations?"drape":"fft";
         base.value=Math.ceil(hi);
       }
       priorKey=key;
@@ -361,7 +435,8 @@ function continuationDialog(op,support,index){
       const delta=down?-dist:dist,warnings=[];
       if(down&&dist>2*dx)warnings.push("下延超过两倍点距，可能显著放大噪声");
       if(Math.max(Math.abs(rows[0][1]),Math.abs(rows.at(-1)[1]))>.1*peak)warnings.push("端点幅值超过峰值的 10%，注意边界效应");
-      if(draped&&rows.length>256)warnings.push("沿地形最多 256 点，请先重采样");
+      if((draped||level)&&rows.length>Continuation.maxStations)warnings.push("超过 "+Continuation.maxStations+" 点，请先重采样");
+      else if((draped||level)&&rows.length>384)warnings.push("保留全部测点，使用 384 个等效源，短波分辨率受限");
       if(hasStep&&(draped||level))warnings.push("请先旁路之前的归算或延拓");
       if(level&&Number(base.value)<hi)warnings.push("基准面低于最高测点");
       if(!level&&!draped&&relief>1e-6)warnings.push("直接 FFT 忽略起伏，建议改用沿地形或先归算");
@@ -382,13 +457,18 @@ function levelDialog(support,index){
   if(old)defs.push(["执行次序（从 1 开始）",index+1]);
   fieldsDialog(operations.levelLine[0],defs,([key,value,alpha,order])=>{
     check(!old||Number.isInteger(order)&&order>=1&&order<=p.pipeline.length,"执行次序超出范围");
-    change(q=>{
+    const update=q=>{
       if(old)q.pipeline.splice(index,1);
       q.pipeline.splice(old?order-1:q.pipeline.length,0,{key,value,alpha,op:"levelLine",enabled:old?.enabled??true});
-    },"已更新曲面归算");
+    };
+    const next={...p,pipeline:p.pipeline.slice(),obs:{[key]:p.obs[key]}};
+    update(next);
+    prepareLine(()=>processData(next),()=>{
+    change(update,"已更新曲面归算");
     mode=key==="grav"?"g":"m";buildPanel();setStage(1);
     const d=processed[key].diagnostics.find(s=>s.op==="levelLine");
-    if(d)toast("拟合 RMSE "+d.rmse.toPrecision(4)+" "+units[key]+(d.converged?"":"　达到迭代上限"));
+    if(d)toast("拟合 RMSE "+d.rmse.toPrecision(4)+" "+units[key]+(d.converged?"":"　未收敛"));
+    });
   });
   const note=document.createElement("p");
   $("arg0").onchange=()=>{
@@ -505,10 +585,52 @@ function addAnnotation(){
   });
   $("marks").value=(p.annotations||[]).map(a=>a.name+" | "+a.points.map(row=>row.join(" ")).join(", ")).join("\n");
 }
-function exportText(name,data,ext="csv"){
-  return send("save",{ext,name:name+"."+ext,data}).then(result=>{if(result)toast("已保存 "+result);});
+function exportText(name,data,ext="csv",paper){
+  return send("save",{ext,name:name+"."+ext,data,paper}).then(result=>{if(result)toast("已保存 "+result);});
+}
+function buildContPayload(){
+  check(p,"请先打开工区或测线");
+  const available=layerKeys();
+  check(available.length,"请先导入重力或磁力观测值");
+  const series={};
+  for(const k of available){
+    const rows=p.obs[k].rows.map(r=>[r[0],r[1]]);
+    const heights=rows.map(([x])=>observationZ(p,k,x));
+    series[k]={rows,heights,unit:units[k],label:seriesNames[k],symbol:symbols[k]};
+  }
+  const defaultChannel=keys().find(k=>available.includes(k))||available[0];
+  return {lineId:p.id,lineName:p.lineName,defaultChannel,defaultDist:50,defaultAlpha:.0025,dpi:p.dpi||300,series};
+}
+function syncContinuationWindow(){
+  try{
+    send("contOpen",{payload:buildContPayload()}).catch(reportFailure);
+  }catch(e){reportFailure(e);}
+}
+function applyContinuationFromWindow(msg){
+  try{
+    check(p&&msg&&typeof msg==="object","主窗口未打开有效测线");
+    const {lineId,key,op,value,alpha}=msg;
+    check(lineId===p.id,"主窗口测线已切换，请先点击「同步测线」");
+    check(["grav","mag"].includes(key)&&Object.hasOwn(p.obs,key)&&p.obs[key],"通道无效或缺少观测值");
+    check(["up","down"].includes(op)&&Number.isFinite(value)&&value>0,"延拓参数无效");
+    if(op==="down")check(Number.isFinite(alpha)&&alpha>=1e-8&&alpha<=1,"下延阻尼须在 1e-8 至 1 之间");
+    const hasPriorSteps=(p.pipeline||[]).some(s=>s.enabled&&s.key===key);
+    const surface=msg.surface??"drape";
+    check(["drape","fft"].includes(surface),"不支持的延拓方式");
+    const step={op,key,value,surface,enabled:true,...(op==="down"?{selection:"manual",alpha}:{})};
+    const next={...p,pipeline:[...(p.pipeline||[]),step],obs:{[key]:p.obs[key]}};
+    prepareLine(()=>processData(next),()=>{
+      change(q=>q.pipeline.push(step),"已应用"+(surface==="fft"?"水平 FFT":"沿地形")+(op==="up"?"上延":"下延")+" "+value+" m");
+      mode=key==="grav"?"g":"m";displayLayer=true;buildPanel();setStage(1);
+      if(hasPriorSteps)toast("提示：流水线已有前置启用步骤，主窗口结果与独立窗口原场对比可能存在差异");
+    });
+  }catch(e){reportFailure(e);}
 }
 function drapeFigure(){
+  if(native){
+    syncContinuationWindow();
+    return;
+  }
   const available=layerKeys();
   check(available.length,"请先导入重力或磁力观测值");
   const key=keys().find(k=>available.includes(k))||available[0];
@@ -517,8 +639,10 @@ function drapeFigure(){
     ["双向距离 / m",50],["下延阻尼 α",.0025]
   ],([k,value,alpha])=>{
     check(value>0,"请输入正距离");
-    const layers=["up","down"].map(op=>processData({...p,obs:{[k]:p.obs[k]},
+    const compute=()=>["up","down"].map(op=>processData({...p,obs:{[k]:p.obs[k]},
       pipeline:[{op,key:k,surface:"drape",enabled:true,value,alpha}]})[k]);
+    prepareLine(compute,()=>{
+    const layers=compute();
     check(layers.every(l=>l.diagnostics[0].converged),"等效源求解达到上限，请检查点距和阻尼");
     const rows=[p.obs[k].rows,...layers.map(l=>l.rows)];
     const dpi=p.dpi||300,canvas=document.createElement("canvas");
@@ -563,6 +687,7 @@ function drapeFigure(){
       for(const [x,y] of curve)marker(X(x),Y(y));
     });
     exportText(seriesNames[k]+"沿地形延拓对比",pngWithResolution(canvas,dpi),"png").catch(reportFailure);
+    });
   },"导出 PNG");
   const note=document.createElement("p");
   note.textContent="从导入的原场分别计算两条曲线，忽略已有处理步骤，不改变工区。下延可能放大噪声或穿过异常源。";
@@ -660,6 +785,25 @@ function resultReport(paper){
     for(const [i,b] of p.bodies.entries())if(b.Mr||b.demag)
       reportElement(next,"p",(i+1)+" 号体　剩磁 "+(b.Mr||0)+" A/m，倾角 "+(b.Ir||0)+"°，偏角 "+(b.Dr||0)+"°，退磁因子 "+(b.demag||0)+"。");
     if(overlaps.length)reportElement(next,"p","存在重叠单元，叠加计算的单元对为 "+overlaps.map(pair=>pair.map(i=>i+1).join("/")).join("、"));
+    if(typeof buildScientificReport==="function"){
+      const conv=typeof imagingConvergenceSummary==="function"?imagingConvergenceSummary(p.imaging):"仅正演模拟";
+      const reportErrors=keys().filter(k=>profile.delta[k]).map(k=>({channel:seriesNames[k],rmse:Number(profile.delta[k].rmse.toPrecision(4)),unit:units[k]}));
+      const sr=buildScientificReport({
+        title:p.name+"　"+p.lineName,
+        crs:p.crs||"本地直角坐标",
+        convergence:conv,
+        errors:reportErrors,
+        params:{height:p.height||0,kind:p.kind,bodyCount:p.bodies.length,grid:grid.xs.length+"×"+grid.zs.length,imaging:p.imaging?.cfg?.channels||null},
+        sources:keys().map(k=>p.obs[k]?seriesNames[k]+": "+p.obs[k].name+" ("+p.obs[k].rows.length+" 点)":seriesNames[k]+": 无外部观测"),
+      });
+      reportElement(next,"h3","核心公式与局限");
+      for(const f of sr.formulas)reportElement(next,"p",f);
+      reportElement(next,"p","收敛状态："+sr.convergence);
+      for(const e of sr.errors)reportElement(next,"p","拟合误差　"+e.channel+" RMSE = "+e.rmse+(e.unit?" "+e.unit:""));
+      for(const l of sr.limitations)reportElement(next,"p","局限："+l);
+      reportElement(next,"h3","参考文献");
+      for(const r of sr.references)reportElement(next,"p","["+r.id+"] "+r.citation);
+    }
   }finally{visible.model=showModel;displayLayer=layer;}
 }
 async function exportVector(type){
@@ -729,6 +873,7 @@ function renderSheet(){
       body.innerHTML='<table><thead><tr><th>距离 m</th><th>高程 m</th><th>Δg / mGal</th><th>ΔT / nT</th><th>重力目标 / '+(processed.grav?.unit||"mGal")+'</th><th>磁力目标 / '+(processed.mag?.unit||"nT")+'</th></tr></thead><tbody>'+
         rows.slice(page*size,(page+1)*size).map(([x,z,i])=>'<tr data-index="'+i+'"><td>'+fmt(x,6)+'</td><td>'+fmt(z,6)+'</td><td>'+fmt(profile.grav[i],6)+'</td><td>'+fmt(profile.mag[i],5)+'</td>'+
           sourceMaps.map((m,j)=>m.has(x)?'<td><input data-x="'+x+'" data-k="'+(j?"mag":"grav")+'" value="'+m.get(x)+'"></td>':"<td>—</td>").join("")+"</tr>").join("")+"</tbody></table>";
+      if(typeof gwTranslateDom==="function"&&typeof gwLoadSettings==="function"&&gwLoadSettings().lang==="en-US")gwTranslateDom("en-US",body);
     };
     search.oninput=()=>{filter=search.value;page=0;renderRows();};
     bar.append(search,mkButton("距离排序",()=>{sortOrder*=-1;page=0;renderRows();}),back,pageInfo,forward);
@@ -825,6 +970,29 @@ async function importSpatial(file){
     check(annotations.length,"未找到二维线段");
     return commitSpatial(q=>q.annotations=annotations,"已导入 DXF 约束线");
   }else{
+    const header=/^\s*DSAA\s+(\d+)\s+(\d+)\s+/i.exec(f.text);
+    if(header&&Number(header[1])*Number(header[2])>1000000){
+      const nx=Number(header[1]),ny=Number(header[2]);
+      check(nx>=4&&ny>=4&&nx<=4096&&ny<=4096,"大网格每轴 4–4096 个节点");
+      planeBudget(nx,ny,false,await send("memoryBudget",{}));
+      const token=/\S+/g;token.lastIndex=header[0].length;
+      const next=()=>Number(token.exec(f.text)?.[0]);
+      const x0=next(),x1=next(),y0=next(),y1=next();
+      check([x0,x1,y0,y1].every(Number.isFinite)&&x1>x0&&y1>y0,"DSAA 网格坐标范围无效");
+      next();next();
+      const values=new Array(nx*ny);
+      for(let i=0;i<values.length;i++){
+        const z=next();
+        check(Number.isFinite(z)&&z<1e37,"DSAA 长度不足或含空白节点，请先填补缺失值");
+        values[i]=z;
+      }
+      check(!token.exec(f.text),"DSAA 数据超过网格尺寸");
+      fieldsDialog("导入规则网格 "+nx+" × "+ny,[["数据通道","grav",[["grav","重力 / mGal"],["mag","磁力 / nT"],["other","其他标量"]]]],([key])=>{
+        commitSpatial(q=>{q.plane={nx,ny,x0,y0,dx:(x1-x0)/(nx-1),dy:(y1-y0)/(ny-1),values,key,unit:units[key]||"原单位",name:f.name,crs:q.crs||"本地直角坐标",steps:["DSAA 直接载入"]};},"已导入完整网格");
+        restorePlaneView();switchView("map");redrawAux();
+      });
+      return;
+    }
     const lines=f.text.trim().split(/\r?\n/);
     if(lines[0].trim()==="DSAA"){
       const [nx,ny,x1,x2,y1,y2,,,...vals]=lines.slice(1).join(" ").trim().split(/\s+/).map(Number);
@@ -919,7 +1087,12 @@ function renderAux(id,node){
       renderVolume??=libs.volumeView(node,selectBody,(z,nz)=>{
         const slice=$("slice");
         if(slice){slice.max=nz-1;slice.value=z;redrawAux();}
-      },rows=>change(q=>{q.holes=rows;},"已更新测线直孔"));
+      },rows=>change(q=>{q.holes=rows;},"已更新测线直孔"),(source,bi,vi,delta)=>{
+        check(source===p&&!p.polyOwner&&p.polyModel?.[bi],"工区已切换或当前为共享副本");
+        const updated=p.polyModel.map((b,i)=>i===bi?editPolyVertex(b,vi,delta):b);
+        validatePolyModel(updated);
+        change(q=>{q.polyModel=updated;},"已移动三维顶点并同步共享测线");
+      },recordVolumeMeasurement);
       renderVolume(p,propertyKeys()[0],selected);
     }catch(e){node.textContent="三维视图需要 WebGL 2。"+e.message;}
     return;
@@ -989,9 +1162,12 @@ function renderAux(id,node){
       const [low,high]=limits(map.rows.map(r=>r[2]));
       const maxAbs=Math.max(Math.abs(low),Math.abs(high))||1;
       const size=Math.max(3,Math.min(18,.75*Math.sqrt(w*h/map.rows.length)));
+      const stops=typeof getPaletteStops==="function"?getPaletteStops(p?.palette||"diverging-rdbu",!!ctx.dark,p?.cbMode||"none"):(ctx.dark?nightPalette:palette);
+      const maxIdx=stops.length-1;
       for(const [x,y,z] of map.rows){
-        const colorIndex=p.mapData.survey?4+4*z/maxAbs:8*(z-low)/(high-low||1);
-        ctx.fillStyle=(ctx.dark?nightPalette:palette)[Math.round(colorIndex)];ctx.fillRect(X(x)-size/2,Y(y)-size/2,size,size);
+        const frac=p.mapData.survey?0.5+0.5*z/maxAbs:(z-low)/(high-low||1);
+        const colorIndex=Math.max(0,Math.min(maxIdx,Math.round(frac*maxIdx)));
+        ctx.fillStyle=stops[colorIndex];ctx.fillRect(X(x)-size/2,Y(y)-size/2,size,size);
       }
       caption(ctx,fmt(low)+" ~ "+fmt(high),w-18,24+offset,"#52647a",11,"right");
     }
@@ -1011,6 +1187,7 @@ function renderAux(id,node){
         hits.push([X(x),Y(y),()=>{if(s!==p)activateLine(s.id);else switchView("profile");requestAnimationFrame(()=>track(s.terrain[i][0]));},s===p?s.terrain[i][0]:null]);
       }
     }
+    drawQcOverlay(ctx,X,Y);
   }else{
     path(ctx,points,X,Y);ctx.strokeStyle="#305bdd";ctx.lineWidth=2;ctx.stroke();
   }
@@ -1049,7 +1226,8 @@ function createRasterEngine(){
   const fragment=`precision highp float;
     uniform highp sampler2D tex;
     uniform float scale,lines;
-    uniform vec3 colors[9],contourColor;
+    uniform int stopCount;
+    uniform vec3 colors[16],contourColor;
     uniform vec4 region;
     uniform vec2 resolution;
     out vec4 result;
@@ -1062,8 +1240,9 @@ function createRasterEngine(){
       vec2 t=fract(p);
       float v=mix(mix(texelFetch(tex,a,0).r,texelFetch(tex,ivec2(b.x,a.y),0).r,t.x),
                   mix(texelFetch(tex,ivec2(a.x,b.y),0).r,texelFetch(tex,b,0).r,t.x),t.y)/scale;
-      float pos=clamp(v*4.+4.,0.,8.);
-      int i=min(7,int(pos));
+      float span=float(max(1,stopCount-1));
+      float pos=clamp((v*.5+.5)*span,0.,span);
+      int i=min(max(0,stopCount-2),int(pos));
       vec3 color=mix(colors[i],colors[i+1],pos-float(i));
       float level=v*5.;
       float width=fwidth(level);
@@ -1105,7 +1284,14 @@ function gpuRaster(key,limit,dark,region,width,height,lines){
   gl.uniform1f(location("lines"),Number(lines));
   gl.uniform2f(location("resolution"),width,height);
   gl.uniform4fv(location("region"),region);
-  gl.uniform3fv(location("colors[0]"),(dark?nightPalette:palette).flatMap(hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255)));
+  const stops=(typeof getPaletteStops==="function"?getPaletteStops(p?.palette||"diverging-rdbu",!!dark,p?.cbMode||"none"):(dark?nightPalette:palette)).slice(0,16);
+  const packed=new Float32Array(48);
+  stops.forEach((hex,idx)=>{
+    const [r,g,b]=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
+    packed[idx*3]=r;packed[idx*3+1]=g;packed[idx*3+2]=b;
+  });
+  gl.uniform1i(location("stopCount"),stops.length);
+  gl.uniform3fv(location("colors[0]"),packed);
   gl.drawArrays(gl.TRIANGLES,0,3);
   if(gl.getError()!==gl.NO_ERROR)return null;
   return canvas;
@@ -1354,13 +1540,19 @@ function commandPalette(query="",onlyOps=false){
   input.oninput();input.focus();
 }
 function configureColors(){
+  const palOpts=typeof uiPaletteOptions==="function"?uiPaletteOptions():[["diverging-rdbu","红蓝发散（默认）"]];
+  const cbOpts=typeof uiCvdOptions!=="undefined"?uiCvdOptions:[["none","正常视力"]];
   fieldsDialog("色标与图幅",[
     ["重力对称上限（0 自动）",customLimits.grav||0],["磁力对称上限（0 自动）",customLimits.mag||0],
-    ["全剖面拉伸",gridStretch(),Object.entries(stretchLabels)],["图幅标题",p.name,"text"],["PNG 分辨率",String(p.dpi||300),[["300","300 dpi"],["600","600 dpi"]]]
-  ],([g,m,stretch,name,dpi])=>{
+    ["全剖面拉伸",gridStretch(),Object.entries(stretchLabels)],
+    ["配色方案",p.palette||"diverging-rdbu",palOpts],
+    ["色盲预览",p.cbMode||"none",cbOpts],
+    ["图幅标题",p.name,"text"],["PNG 分辨率",String(p.dpi||300),[["300","300 dpi"],["600","600 dpi"]]]
+  ],([g,m,stretch,paletteId,cbMode,name,dpi])=>{
     check(g>=0&&m>=0,"色标上限必须非负");
     // 图幅设置不改变正演输入，保留正在显示的原生网格与纹理。
-    const settings={name,dpi:Number(dpi),stretch,colorLimits:{grav:g,mag:m}};
+    if(g===(customLimits.grav||0)&&m===(customLimits.mag||0)&&stretch===gridStretch()&&paletteId===(p.palette||"diverging-rdbu")&&cbMode===(p.cbMode||"none")&&name===p.name&&Number(dpi)===(p.dpi||300)){toast("图幅设置未变化");return;}
+    const settings={name,dpi:Number(dpi),stretch,palette:paletteId,cbMode,colorLimits:{grav:g,mag:m}};
     validate({...p,...settings});
     undo.push({...p,lines:[]});
     if(undo.length>35)undo.shift();
@@ -1368,7 +1560,7 @@ function configureColors(){
     Object.assign(p,settings);
     customLimits=p.colorLimits;
     $("undo").disabled=false;$("redo").disabled=true;
-    updateDirty();refresh();
+    updateDirty();refresh();redrawAux();
   });
 }
 function cloneUnit(){
@@ -1423,7 +1615,7 @@ const menus=[
     ["联合剖面",()=>switchView("profile")],["平面测网",()=>switchView("map")],["交会图",()=>switchView("scatter")],["三维模型",()=>switchView("volume")],
     ["测点表",()=>toggleSheet("data",true)],["专注画布",focusMode,"F11"],["适应测线",()=>$("fit").click(),"Home"],
     ["真倾角 1:1",()=>$("lockRatio").click(),"L"],["框选放大",()=>toolByName("box"),"Z"],
-    ["图层设置",()=>$("layers").click()],["日间 / 夜间",()=>$("theme").click()]
+    ["图层设置",()=>$("layers").click()],["配色与色盲预览",()=>openPaletteDialog(),"","palette colorblind"],["三维距离与面积测量",()=>measure3DDialog(),"","measure distance area"],["日间 / 夜间",()=>$("theme").click()]
   ]],
   ["数据",[
     ["重力参考值",()=>openData("grav"),"","zlckz gravity"],["磁力参考值",()=>openData("mag"),"","clckz magnetic"],
@@ -1431,8 +1623,8 @@ const menus=[
     ["地震与地质剖面底图",()=>importSurveyFile("section").catch(reportFailure),"","SEG-Y PNG JPG"],["GeoTIFF 影像底图",()=>importSurveyFile("photo").catch(reportFailure)],
     ["移除配准底图",()=>change(q=>{delete q.sectionPhoto;delete q.mapPhoto;},"已移除底图")],
     ["LAS 直孔曲线",()=>importSurveyFile("las").catch(reportFailure)],["ASEG-GDF2 导入",()=>importSurveyFile("aseg").catch(reportFailure)],
-    ["平面测网导入",importSpatial,"","xyz grd dem tiff dxf shp"],["投影转换",projection],["平面重磁测点",loadSurvey],["三维地形 DEM",()=>loadDem().catch(reportFailure)],["DEM 坐标系",demCrs],
-    ["野外重磁改正",()=>fieldWizard().catch(reportFailure),"","field"],["野外改正明细",()=>exportField().catch(reportFailure)],["外部改正表",correctionFile],["地形改正",terrainCorrection],["测线航迹",editRoute,"","track route 折线"],["交点网络平差",networkWizard],["多批平差对比",networkBatches],["移除平差批次",removeNetwork],["单线交点调平",levelCrossings],...opItems(physicalOps)
+    ["平面测网导入",importSpatial,"","xyz grd dem tiff dxf shp"],["视口空间索引检视",()=>streamingInspectorDialog(),"","streaming spatial index"],["投影转换",projection],["平面重磁测点",loadSurvey],["三维地形 DEM",()=>loadDem().catch(reportFailure)],["DEM 坐标系",demCrs],
+    ["野外重磁改正",()=>fieldWizard().catch(reportFailure),"","field"],["航迹质控与模板库",()=>qcToolsDialog(),"","qc flight track template"],["野外改正明细",()=>exportField().catch(reportFailure)],["外部改正表",correctionFile],["地形改正",terrainCorrection],["测线航迹",editRoute,"","track route 折线"],["交点网络平差",networkWizard],["多批平差对比",networkBatches],["移除平差批次",removeNetwork],["单线交点调平",levelCrossings],...opItems(physicalOps)
   ]],
   ["位场处理",[["开始录制处理宏",startMacro],["保存处理宏",()=>saveMacro().catch(reportFailure)],["重放处理宏",replayMacro],["取消录制",()=>{macroRecording=null;toast("录制已取消");}],["平面网格化",()=>planeWizard()],["二维 FFT",planeProcess],["SPI 与 Tilt-Depth",planeContact],["平面成果导出",planeExport],["平面示例",()=>planeWizard(true)],...opItems(Object.keys(operations).filter(op=>!physicalOps.includes(op)&&!["adjust","table","terrain","tie"].includes(op))),
     ["二维欧拉反褶积",euler,"","euler"],
@@ -1446,7 +1638,7 @@ const menus=[
     ["独立贡献",()=>{visible.single=!visible.single;view="profile";refresh();}]
   ]],
   ["反演与解释",[
-    ["重力梯度联合反演",()=>tensorWizard().catch(reportFailure),"","FTG"],
+    ["重力梯度联合反演",()=>tensorWizard().catch(reportFailure),"","FTG"],["重力梯度体元反演",()=>tensorVolumeWizard().catch(reportFailure),"","FTG CGLS"],
     ["几何反演",fitBoundary],["单界面反演",parker,"","parker oldenburg"],
     ["二维物性反演",()=>imageWizard(false),"","pcg gcv doi lbfgsb 二维成像 有界"],["三维体元反演",()=>imageWizard(true),"","pcg gcv doi lbfgsb 三维成像 有界"],["磁化矢量反演",mviWizard,"","MVI"],["深度学习反演",()=>send("dlOpen",{}).catch(reportFailure),"","dl unet pinn nn"],
     ["成像诊断",imageDiagnostics],["成像切片",()=>switchView("imaging")],
@@ -1456,15 +1648,34 @@ const menus=[
     ["残差统计",()=>toggleSheet("stats",true)],["残差视图",()=>document.querySelector('[data-view="res"]').click()]
   ]],
   ["成图与报告",[
-    ["图幅设置",configureColors],["导出中心",()=>$("export").click(),"Ctrl+E","dczx export"],
+    ["图幅设置",configureColors],["纸张与双语制图规范",()=>cartographySpecDialog(),"","paper i18n bilingual"],["导出中心",()=>$("export").click(),"Ctrl+E","dczx export"],
     ["矢量图 SVG",()=>exportVector("svg")],["剖面 PDF",()=>exportVector("pdf")],
-    ["图件排版",composeMap],["技术报告",()=>exportVector("report")],["模型 DXF",exportDxf],["成果包 ZIP",()=>save("zip")],
-    ["多测线批量出图",batchLines]
+    ["进入出图编辑（PPT 式）",()=>composeFromCurrentView(),"","composer ppt layout edit 出图编辑 色柱"],
+    ["图件排版",()=>composeMap()],["技术报告",()=>exportVector("report")],["模型 DXF",exportDxf],["成果包 ZIP",()=>save("zip")],
+    ["多测线批量出图",batchLines],["批量图册缺图检查",()=>atlasCheckDialog(),"","atlas check"]
   ]],
   ["工具与帮助",[
-    ["全局命令",()=>commandPalette(),"Ctrl+K"],["地磁场计算器",settingsField,"","wmm dccjsq"],["单位换算",convert],["使用说明",()=>$("help").click(),"F1"]
+    ["全局命令",()=>commandPalette(),"Ctrl+K"],["设置…",()=>send("settingsOpen",{}),"Ctrl+,", "settings preferences 设置 语言 主题"],["后台任务与脱敏诊断",()=>opsCenterDialog(),"","ops queue log diagnostic"],["地磁场计算器",settingsField,"","wmm dccjsq"],["单位换算",convert],["使用说明",()=>$("help").click(),"F1"]
   ]]
 ];
+function translateAppChrome(lang){
+  if(typeof gwTranslateDom==="function")gwTranslateDom(lang,document.body);
+  document.querySelectorAll("#dock .dv-default-tab-content").forEach(el=>{
+    if(el.dataset.gwZh===undefined)el.dataset.gwZh=el.textContent;
+    el.textContent=lang==="en-US"?gwTr(el.dataset.gwZh,"en-US"):el.dataset.gwZh;
+  });
+}
+function applyAppSettings(patch={},fromHost=false){
+  if(typeof gwSaveSettings!=="function")return;
+  const s=gwSaveSettings(patch);
+  document.body.classList.toggle("night",s.theme==="dark");
+  document.documentElement.style.setProperty("--gw-ui-font",s.fontSize+"px");
+  visible.patterns=!!s.showPatterns;
+  visible.crosshair=!!s.showCrosshair;
+  translateAppChrome(s.lang);
+  if(p){draw();redrawAux();if(Object.hasOwn(patch,"autosaveSec"))updateDirty();}
+  if(!fromHost&&native)native.postMessage({action:"settingsChanged",settings:s});
+}
 function initializeWorkbench(){
   $("file").hidden=$("import").hidden=true;
   for(const [title,items] of menus){
@@ -1478,14 +1689,25 @@ function initializeWorkbench(){
     b.lastChild.textContent=["数据","处理","建模","反演","成图"][i];
     b.className="stage"+(i===2?" on":"");$("flow").append(b);
   });
-  $("flow").append(Object.assign(document.createElement("span"),{className:"grow"}),$("theme"));
+  const settingsBtn=mkButton("",()=>send("settingsOpen",{}),"settings");
+  settingsBtn.id="settingsBtn";
+  settingsBtn.title="设置　Ctrl+,";
+  settingsBtn.setAttribute("aria-label","设置");
+  $("flow").append(Object.assign(document.createElement("span"),{className:"grow"}),settingsBtn,$("theme"));
   const nav=document.querySelector("nav");
   nav.prepend($("save"));
   nav.append($("export"));
   $("stretch").onclick=configureColors;
   $("search").onclick=()=>commandPalette();
-  $("theme").onclick=()=>{document.body.classList.toggle("night");if(p){draw();redrawAux();}localStorage.setItem("scheme",document.body.classList.contains("night")?"night":"day");native?.postMessage({action:"theme",night:document.body.classList.contains("night")});};
-  if(localStorage.getItem("scheme")==="night")document.body.classList.add("night");
+  $("theme").onclick=()=>applyAppSettings({theme:document.body.classList.contains("night")?"light":"dark"});
+  const initialSettings=typeof gwLoadSettings==="function"?gwLoadSettings():null;
+  if(initialSettings){
+    document.body.classList.toggle("night",initialSettings.theme==="dark");
+    document.documentElement.style.setProperty("--gw-ui-font",initialSettings.fontSize+"px");
+    visible.patterns=!!initialSettings.showPatterns;
+    visible.crosshair=!!initialSettings.showCrosshair;
+    native?.postMessage({action:"settingsChanged",settings:initialSettings});
+  }else if(localStorage.getItem("scheme")==="night")document.body.classList.add("night");
   $("lockRatio").onclick=()=>{lockRatio=!lockRatio;zScale={};refresh();};
   $("boxZoom").onclick=()=>setTool("box");
   $("expand").onclick=focusMode;
@@ -1514,8 +1736,10 @@ function initializeWorkbench(){
   for(const label of ["物性反演","暂停 / 继续","停止迭代","采纳结果"])actions.append(mkButton(label,()=>runCommand(label)));
   auxViews.monitor.append(actions);
   libs.setup($("dock"),{profile:$("profilePane"),...auxViews},select=>{switchView=select;});
+  if(initialSettings)translateAppChrome(initialSettings.lang);
 }
 document.addEventListener("keydown",e=>{
+  if(p&&e.ctrlKey&&e.key===","&&!$("dialog").open){e.preventDefault();send("settingsOpen",{});return;}
   if(!p||$("dialog").open||e.target.matches("input,textarea,select"))return;
   const k=e.key.toLowerCase();
   if(k===" "){spacePan=true;e.preventDefault();return;}
