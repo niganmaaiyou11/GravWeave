@@ -168,34 +168,77 @@ sealed class StartupView : Control {
         fade.Tick+=(s,e)=>{alpha=Math.Max(0,alpha-27);Invalidate();if(alpha==0){fade.Stop();Hide();}};
     }
     public void SetNight(bool dark){
-        night=dark;BackColor=night?Color.FromArgb(21,25,31):Color.FromArgb(246,248,251);
-        ForeColor=night?Color.WhiteSmoke:Color.FromArgb(19,34,51);
+        night=dark;BackColor=night?Color.FromArgb(24,26,28):Color.FromArgb(244,242,236);
+        ForeColor=night?Color.FromArgb(230,228,222):Color.FromArgb(29,31,33);
     }
     public void Stage(int n,string message){progress=n;label=message;Invalidate();}
     public void Finish(){if(progress==4)return;Stage(4,"已就绪");fade.Start();}
     protected override void Dispose(bool disposing){if(disposing)fade.Dispose();base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e){
+        if(alpha<=0)return;
         var g=e.Graphics;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
         g.TranslateTransform(Width/2f,Height/2f);
         g.ScaleTransform(g.DpiX/96f,g.DpiY/96f);
-        var accent=Color.FromArgb(alpha,night?Color.FromArgb(94,185,253):Color.FromArgb(15,92,167));
-        using(var ink=new SolidBrush(Color.FromArgb(alpha,ForeColor)))
-        using(var bar=new SolidBrush(accent))
-        using(var track=new SolidBrush(Color.FromArgb(alpha/5,ForeColor)))
-        using(var pen=new Pen(accent,3))
-        using(var title=new Font("Microsoft YaHei UI",18,FontStyle.Bold,GraphicsUnit.Pixel))
-        using(var small=new Font("Microsoft YaHei UI",13,GraphicsUnit.Pixel)){
-            for(int i=0;i<4;i++){
-                int y=-40+i*8;
-                g.DrawBezier(pen,-143,y,-124,y-35+i*4,-113,y+25,-92,y-12);
+        var accent=Color.FromArgb(alpha,night?Color.FromArgb(109,169,184):Color.FromArgb(27,77,92));
+        var muted=Color.FromArgb((int)(alpha*0.66f),night?Color.FromArgb(182,188,194):Color.FromArgb(72,78,84));
+        var gCol=Color.FromArgb(alpha,ForeColor);
+        var wRed=Color.FromArgb(alpha,night?Color.FromArgb(217,117,94):Color.FromArgb(200,94,71));
+        var wMid=Color.FromArgb(alpha,night?Color.FromArgb(156,166,174):Color.FromArgb(118,128,136));
+        var wBlu=Color.FromArgb(alpha,night?Color.FromArgb(107,168,199):Color.FromArgb(49,115,148));
+        var datumCol=Color.FromArgb((int)(alpha*0.18f),ForeColor);
+        var saved=g.Save();
+        g.TranslateTransform(-144f,-66f);
+        using(var datumPen=new Pen(datumCol,1.2f)){
+            datumPen.StartCap=System.Drawing.Drawing2D.LineCap.Round;
+            datumPen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+            g.DrawLine(datumPen,1.5f,41.5f,54.5f,41.5f);
+        }
+        using(var wBrush=new System.Drawing.Drawing2D.LinearGradientBrush(
+            new PointF(13f,46f),new PointF(53f,21f),wRed,wBlu)){
+            var blend=new System.Drawing.Drawing2D.ColorBlend(4){
+                Colors=new[]{wRed,wMid,wBlu,wBlu},
+                Positions=new[]{0f,0.40f,0.82f,1f}
+            };
+            wBrush.InterpolationColors=blend;
+            using(var wPath=new System.Drawing.Drawing2D.GraphicsPath())
+            using(var wPen=new Pen(wBrush,5.2f))
+            using(var gPen=new Pen(gCol,6.2f)){
+                wPath.AddBezier(19.5f,43.2f,21.8f,43.6f,23.2f,38.8f,25.3f,33.2f);
+                wPath.AddBezier(25.3f,33.2f,27.4f,27.5f,30.5f,27.5f,32.9f,34.4f);
+                wPath.AddBezier(32.9f,34.4f,35.8f,44.4f,39.4f,44.4f,46.8f,25.8f);
+                wPen.StartCap=System.Drawing.Drawing2D.LineCap.Round;
+                wPen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+                wPen.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
+                gPen.StartCap=System.Drawing.Drawing2D.LineCap.Round;
+                gPen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+                g.DrawPath(wPen,wPath);
+                g.DrawArc(gPen,8f,10.5f,34f,33.6f,109f,205f);
             }
-            g.DrawString("GravWeave beta v0.2",title,ink,-75,-51);
-            g.FillRectangle(track,-143,16,286,3);
-            g.FillRectangle(bar,-143,16,286*progress/4f,3);
-            g.DrawString(label,small,ink,-145,32);
-            g.DrawString(progress+" / 4",small,ink,109,32);
+        }
+        using(var lb=new SolidBrush(wBlu))
+        using(var rb=new SolidBrush(wRed)){
+            const float dx=29f,dy=21.2f;
+            g.FillPolygon(lb,new[]{new PointF(dx-5.2f,dy),new PointF(dx,dy-2.5f),new PointF(dx,dy+2.5f)});
+            g.FillPolygon(rb,new[]{new PointF(dx+5.2f,dy),new PointF(dx,dy-2.5f),new PointF(dx,dy+2.5f)});
+        }
+        g.Restore(saved);
+        using(var ink=new SolidBrush(gCol))
+        using(var subInk=new SolidBrush(muted))
+        using(var bar=new SolidBrush(accent))
+        using(var track=new SolidBrush(Color.FromArgb(alpha/6,ForeColor)))
+        using(var title=new Font("Microsoft YaHei UI",19,FontStyle.Bold,GraphicsUnit.Pixel))
+        using(var sub=new Font("Microsoft YaHei UI",12,GraphicsUnit.Pixel))
+        using(var small=new Font("Microsoft YaHei UI",12.5f,GraphicsUnit.Pixel))
+        using(var rightFmt=new StringFormat{Alignment=StringAlignment.Far}){
+            g.DrawString("GravWeave beta v0.2",title,ink,-75f,-55f);
+            g.DrawString("重磁全流程解释平台",sub,subInk,-74f,-29f);
+            g.FillRectangle(track,-143f,18f,286f,3f);
+            g.FillRectangle(bar,-143f,18f,286f*progress/4f,3f);
+            g.DrawString(label,small,subInk,-144f,32f);
+            g.DrawString(progress+" / 4",small,subInk,143f,32f,rightFmt);
         }
     }
 }

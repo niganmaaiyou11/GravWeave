@@ -487,10 +487,8 @@ kbd {
 }
 
 .about-card img {
-  width: 48px;
-  height: 48px;
-  border-radius: 8px;
-  border: 1px solid var(--line-soft);
+  width: 52px;
+  height: 52px;
 }
 
 .about-meta h2 {

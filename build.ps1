@@ -42,38 +42,33 @@ if ($webviewFiles | Where-Object { !(Test-Path -LiteralPath (Join-Path $wv $_)) 
 }
 Add-Type -AssemblyName System.Drawing
 $icon = Join-Path $cache 'profile.ico'
-# 用相同的矢量路径逐档绘制重磁曲线，避免小图标二次缩放。
-$steel = [Drawing.ColorTranslator]::FromHtml('#194C72')
-$teal = [Drawing.ColorTranslator]::FromHtml('#63DCD1')
+$appPng = Join-Path $base 'app.png'
+if (!(Test-Path -LiteralPath $appPng)) { throw 'Missing src/app.png icon master' }
 $sizes = @(16,24,32,48,64,128,256)
-$images = foreach ($size in $sizes) {
-    $bmp = [Drawing.Bitmap]::new($size,$size)
-    $bmp.SetResolution(96,96)
-    $ctx = [Drawing.Graphics]::FromImage($bmp)
-    $ctx.SmoothingMode='AntiAlias'
-    $ctx.Clear($steel)
-    $ctx.ScaleTransform($size/32.0,$size/32.0)
-    $gPen=[Drawing.Pen]::new([Drawing.Color]::White,2.6)
-    $mPen=[Drawing.Pen]::new($teal,2.6)
-    $path=[Drawing.Drawing2D.GraphicsPath]::new()
-    $path.AddBezier(3,16,12,16,8,1,16,9)
-    $path.AddBezier(16,9,19,12,19,16,29,16)
-    $ctx.DrawPath($gPen,$path)
-    $path.Reset()
-    $path.AddBezier(3,21,14,21,12,13,18,22)
-    $path.AddBezier(18,22,24,31,23,21,29,21)
-    $ctx.DrawPath($mPen,$path)
-    $path.Dispose()
-    $gPen.Dispose()
-    $mPen.Dispose()
-    if($size -eq 256){$bmp.Save("$base\app.png",[Drawing.Imaging.ImageFormat]::Png)}
-    $buffer = [IO.MemoryStream]::new()
-    $bmp.Save($buffer,[Drawing.Imaging.ImageFormat]::Png)
-    Write-Output -NoEnumerate ($buffer.ToArray())
-    $ctx.Dispose()
-    $bmp.Dispose()
-    $buffer.Dispose()
-}
+$master = [Drawing.Bitmap]::new($appPng)
+try {
+    $images = foreach ($size in $sizes) {
+        $bmp = [Drawing.Bitmap]::new($size,$size,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $bmp.SetResolution(96,96)
+        $ctx = [Drawing.Graphics]::FromImage($bmp)
+        $ctx.Clear([Drawing.Color]::Transparent)
+        $ctx.CompositingMode = 'SourceCopy'
+        $ctx.CompositingQuality = 'HighQuality'
+        $ctx.InterpolationMode = 'HighQualityBicubic'
+        $ctx.SmoothingMode = 'AntiAlias'
+        $ctx.PixelOffsetMode = 'HighQuality'
+        $wrap = [Drawing.Imaging.ImageAttributes]::new()
+        $wrap.SetWrapMode([Drawing.Drawing2D.WrapMode]::TileFlipXY)
+        $ctx.DrawImage($master,[Drawing.Rectangle]::new(0,0,$size,$size),0,0,$master.Width,$master.Height,[Drawing.GraphicsUnit]::Pixel,$wrap)
+        $wrap.Dispose()
+        $buffer = [IO.MemoryStream]::new()
+        $bmp.Save($buffer,[Drawing.Imaging.ImageFormat]::Png)
+        Write-Output -NoEnumerate ($buffer.ToArray())
+        $ctx.Dispose()
+        $bmp.Dispose()
+        $buffer.Dispose()
+    }
+} finally { $master.Dispose() }
 
 $writer=[IO.BinaryWriter]::new([IO.File]::Create($icon))
 $writer.Write([int16]0)

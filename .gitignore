@@ -22,7 +22,6 @@ __pycache__/
 *.npy
 *.npz
 *.env
-/src/app.png
 /src/workbench.js
 /src/workbench.css
 /src/plane.bundle.js
