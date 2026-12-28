@@ -4,7 +4,9 @@
 
 GravWeave 在本地工区中管理测线、测网和地质模型。可以从实测数据开始做改正、延拓、反演和制图，也可以先搭建合成模型，对照原场、预测场与残差。
 
-[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.0-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.0-beta/GravWeave-beta-v0.2-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
+[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.2-beta 修订便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.2-beta/GravWeave-beta-v0.2.2-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
+
+[发布说明与构建提交](https://github.com/niganmaaiyou11/GravWeave/releases/tag/v0.2.2-beta)　原标签保留首次提交。复现修订便携包时，请使用发布说明列出的构建提交。
 
 ## 快速开始
 
@@ -89,7 +91,7 @@ python -m venv .venv
 
 **只授权已审阅且可信的本地源码与安装包。** 授权会在当前用户权限下运行 Python，独立进程仍可访问文件和网络。工作台先展示文件/入口、版本声明、解释器及 SHA-256，确认后用合成张量测试。关闭工作台或执行「取消验证并撤销授权」可清除会话授权。重新打开外部方案时，需要重新验证相应插件。应用不会自动安装插件依赖。
 
-本地验证环境为 Windows x64、Python 3.13.9 + PyTorch 2.6.0+cu124，以及 Python 3.12.10 + PyTorch 2.13.0+cpu。插件仅支持单工区 PyTorch FP32。内置网络可按环境使用 AMP 和 ONNX（仅在最终预测评估阶段临时禁用 TF32 以匹配 ONNX Runtime），需另外安装导出和推理依赖。自定义算子的 ONNX 导出与插件 AMP 尚未开放。
+插件支持范围为 `torch>=2.6,<3`。未覆盖的版本与设备组合会提示警告，仍须通过插件清单、前向与梯度校验。本地验证环境为 Windows x64、Python 3.13.9 + PyTorch 2.6.0+cu124，以及 Python 3.12.10 + PyTorch 2.13.0+cpu。插件仅支持单工区 PyTorch FP32。内置网络可按环境使用 AMP 和 ONNX（仅在最终预测评估阶段临时禁用 TF32 以匹配 ONNX Runtime），需另外安装导出和推理依赖。自定义算子的 ONNX 导出与插件 AMP 尚未开放。
 
 ## 图件与本地文件
 
@@ -108,6 +110,10 @@ rustup toolchain install stable-x86_64-pc-windows-gnu
 npm run build
 .\scripts\package.ps1
 ~~~
+
+构建后运行 `./scripts/verify.ps1`。公开克隆缺少本地 `tests/` 时，脚本会提示跳过本地集成测试，继续执行公开检查。显式指定 `-Desktop`、`-Learning`、`-Large` 或 `-ExtendedDesktop` 需要完整本地测试目录。
+
+使用 `scripts/validate-survey.py` 时，`peakShiftMetres` 表示同一组网格范围内的留出测点中，实测与预测最大值所在位置的平面距离。邻域扩大可能改变预测峰的排名。结合 `predictedPeakMargin`（前两名预测差值）和 `predictedAtObservedMax`（实测最大值位置的预测值）判断局部平滑程度。
 
 程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.2.2-win-x64.zip`。
 
