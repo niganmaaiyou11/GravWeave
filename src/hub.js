@@ -3,7 +3,7 @@ const regionalField=[50.551887,-2.834159,52038.842,0];
 function blankWorkspace(){
   if(!mayDiscard())return;
   const s=typeof gwLoadSettings==="function"?gwLoadSettings():null;
-  const ws={version:1,name:"未命名工区",terrain:[[0,0],[1000,0]],field:regionalField.slice(),kind:"M",bodies:[],obs:{},guide:false};
+  const ws={version:1,name:"未命名工区",terrainPlaceholder:true,terrain:[[0,0],[1000,0]],field:regionalField.slice(),kind:"M",bodies:[],obs:{},guide:false};
   if(s){
     ws.palette=s.defaultPalette;
     ws.cbMode=s.defaultCbMode;
@@ -36,6 +36,7 @@ function openExample(observed=false){
 async function closeWorkspace(){
   if(!mayDiscard())return;
   if(transferPending){toast("文件正在传输，请完成后再关闭");return;}
+  GWWorkspaceView.reset();GWSurveyBatch.reset();GWSurveyFlow.invalidate(true);
   appJobQueue.setWorkspaceEpoch(appJobQueue.workspaceEpoch+1);
   lineTask?.abort();Continuation.clear();activePlaneStore=null;
   stopImage();stopPlane();if(job){job.terminate();job=null;}
@@ -59,7 +60,7 @@ function hubAction(fn){
 async function startHub(){
   if(p)return;
   const hub=$("hub");document.body.classList.add("atHub");
-  hub.innerHTML='<div class="hubBar"><img src="app.png" alt=""><strong>GravWeave beta v0.2</strong><span class="grow"></span></div>'+
+  hub.innerHTML='<div class="hubBar"><img src="app.png" alt=""><strong>GravWeave beta v0.2.2</strong><span class="grow"></span></div>'+
     '<div class="hubBody"><div class="hubTitle"><h1>工区</h1><p>打开本地工区，或从测线与测网开始。</p></div>'+
     '<div id="hubNotice" role="status"></div><div id="hubRecovery"></div><div class="hubColumns"><div><h2>开始</h2><div id="hubActions"></div></div>'+
     '<div><h2>最近工区</h2><div id="hubRecent"></div></div></div></div>';

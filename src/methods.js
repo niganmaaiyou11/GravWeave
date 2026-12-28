@@ -94,7 +94,7 @@ async function correctionFile(){
     ([key,name,sign])=>{
       const corrections=rows.map(([x,y])=>[x,y*Number(sign)]);
       change(q=>q.pipeline.push({op:"table",key,name:name+"　"+file.name,enabled:true,value:0,corrections}),"按测点距离插值改正");
-      setStage(1);
+      showProcessingResults();
     });
 }
 function planarPoint(line,x){
@@ -129,7 +129,7 @@ function terrainCorrection(){
       return [x,6.67430e-6*rho*sum];
     });
     change(q=>q.pipeline.push({op:"terrain",key:"grav",name:"地形 "+inner+"–"+outer+" m",enabled:true,value:rho,corrections}),"已计算 DEM 地形改正");
-    setStage(1);
+    showProcessingResults();
   });
 }
 function levelCrossings(){
@@ -154,7 +154,7 @@ function levelCrossings(){
     check(corrections.length>0,"没有具有同类数据的有效交点");
     const mean=corrections.reduce((a,b)=>a+b)/corrections.length;
     change(q=>q.pipeline.push({op:"tie",key,name:corrections.length+" 个交点调平",enabled:true,value:mean,corrections:extent.map(x=>[x,mean])}),"已按交点均差调平");
-    setStage(1);
+    showProcessingResults();
   });
 }
 
@@ -568,7 +568,7 @@ function applyNetwork(patches,key,message){
   }
   p={...updated[0],lines:updated.slice(1)};
   mode=key==="grav"?"g":"m";
-  recalc(message);setStage(1);
+  recalc(message);showProcessingResults();
 }
 function removeNetwork(){
   const lines=[p,...p.lines],groups=new Map();
@@ -619,7 +619,7 @@ function replayMacro(){
   const owner=p;
   dialog("重放测线处理宏",'<input id="macroFile" type="file" accept=".json"><p>追加至当前测线。逐步校验后一次应用，可整体撤销。</p><ol id="macroSteps"></ol>',"追加步骤",()=>{
     check(owner===p&&steps,"请先选择有效宏，并保持当前测线");
-    change(q=>q.pipeline.push(...steps),"已重放处理宏");setStage(1);
+    change(q=>q.pipeline.push(...steps),"已重放处理宏");showProcessingResults();
   });
   let steps=null;
   const file=$("macroFile");

@@ -2,7 +2,7 @@
 // F01-F04: Background job queue, crash/sanitized diagnostics, offline version/update/rollback planner,
 // and release package whitelist + perf baseline checks. Pure JS (WebView2 & Node compatible).
 
-const OPS_VERSION = "0.2.0-beta";
+const OPS_VERSION = "0.2.2-beta";
 
 // ---- F01: Background job queue with concurrency/memory budgets, cancellation, retries, recovery & epoch guard ----
 class BackgroundJobQueue {
@@ -86,7 +86,11 @@ class BackgroundJobQueue {
         else if(status==="failed")reject(Error(error));
         else {controller.abort();reject(controller.signal.reason);}
       };
-      id=this.enqueue({label,memMiB,settle,run:async ctx=>{out=await run(ctx);}});
+      id=this.enqueue({label,memMiB,settle,run:async ctx=>{
+        const stop=()=>controller.abort();
+        ctx.signal.addEventListener("abort",stop,{once:true});
+        try{out=await run(ctx)}finally{ctx.signal.removeEventListener("abort",stop)}
+      }});
       controller.signal.addEventListener("abort",cancel,{once:true});
       if(controller.signal.aborted)cancel();
     });
@@ -133,7 +137,8 @@ class BackgroundJobQueue {
     if (job.status === "completed" || job.status === "failed" || job.status === "cancelled" || job.status === "stale") {
       return false;
     }
-    job.status = "cancelled";
+    if(job.status==="stopping")return false;
+    job.status = this.running.has(id)?"stopping":"cancelled";
     job.error = "用户已取消";
     job.updatedAt = new Date().toISOString();
     this._clearRetryTimer(id);
@@ -152,7 +157,7 @@ class BackgroundJobQueue {
     let affected = 0;
     for (const job of this.jobs.values()) {
       if (job.workspaceEpoch === newEpoch) continue;
-      if (job.status === "queued" || job.status === "running") {
+      if (job.status === "queued" || job.status === "running" || job.status==="stopping") {
         job.status = "stale";
         job.error = "工区已切换，任务已隔离";
         job.updatedAt = new Date().toISOString();
@@ -205,7 +210,7 @@ class BackgroundJobQueue {
       workspaceEpoch: this.workspaceEpoch,
       jobs: this.list().map(j => ({
         ...j,
-        status: j.status === "running" ? "interrupted" : j.status,
+        status: ["running","stopping"].includes(j.status) ? "interrupted" : j.status,
       })),
     });
   }
@@ -350,6 +355,9 @@ class BackgroundJobQueue {
   }
 
   _release(job) {
+    if(job.status==="stopping"){
+      job.status="cancelled";job.updatedAt=Date.now();this._emit(job);
+    }
     if (this.running.has(job.id)) {
       this.running.delete(job.id);
       this.usedMemoryMiB = Math.max(0, this.usedMemoryMiB - job.memMiB);
@@ -487,7 +495,7 @@ function buildDiagnosticBundle(ctx = {}) {
   const logger = ctx.logger instanceof DiagnosticLogger ? ctx.logger : null;
   return {
     schemaVersion: 1,
-    software: sanitizeText(String(ctx.software || `GravWeave beta v0.2 (${OPS_VERSION})`)),
+    software: sanitizeText(String(ctx.software || `GravWeave beta v0.2.2 (${OPS_VERSION})`)),
     createdAt: new Date().toISOString(),
     sanitized: true,
     excluded: ["原始测点/观测数组", "工区文件内容", "用户目录名", "密钥/令牌/邮箱"],

@@ -57,6 +57,7 @@ native?.addEventListener("message",({data})=>{
   if(data.dlRequest)return learningRequest(data.dlRequest);
   if(data.contSync)return syncContinuationWindow();
   if(data.contApply){try{applyContinuationFromWindow(data.contApply);}catch(e){reportFailure(e);}return;}
+  if(data.preferencesError){toast("settings.json 无法读取，原文件已保留，本次设置仅在会话内有效");return;}
   if(data.settingsSync){
     if(typeof gwLoadSettings==="function")native?.postMessage({action:"settingsChanged",settings:gwLoadSettings()});
     return;
@@ -108,6 +109,7 @@ function dialog(title, body, ok, callback, wide=false) {
   if(!dlg.open)dlg.showModal();
 }
 function menu(anchor,items) {
+  GWCommandUI.close();
   const panel=$("menu");
   panel.replaceChildren();
   for(const item of items) {
@@ -386,7 +388,8 @@ function updateDirty() {
   native?.postMessage({action:"dirty",value:dirty});
   scheduleBackup(dirty);
 }
-function change(fn, label="已更新") {
+const resultLineEdits=new WeakMap();
+function change(fn, label="已更新",addedResultId=null) {
   const {mapData,dem3d,survey3d,lines,imaging,plane,...editable}=p;
   let next={...clone(editable),mapData,dem3d,survey3d,lines:lines.slice(),imaging,plane};
   fn(next);
@@ -418,6 +421,14 @@ function change(fn, label="已更新") {
     return;
   }
   if(next.lines.length!==p.lines.length){
+    if(addedResultId){
+      const added=next.lines.find(l=>l.id===addedResultId);
+      check(added&&!p.lines.some(l=>l.id===added.id),"结果测线编号无效");
+      const snapshot={...p,lines:[]};
+      resultLineEdits.set(snapshot,{op:"remove",line:added});undo.push(snapshot);
+      if(undo.length>35)undo.shift();
+      redo=[];
+    }
     p=next;
     recalc(label);
     return;
@@ -431,14 +442,27 @@ function change(fn, label="已更新") {
 }
 function historyStep(source,dest) {
   if(!source.length) return;
-  dest.push({...p,lines:[]});
-  const previous=p.plane;
-  const restored=syncPolyModels({...source.at(-1),lines:p.lines});source.pop();p=restored;
+  const entry=source.at(-1),edit=resultLineEdits.get(entry),inverse={...p,lines:[]};
+  let lines=p.lines;
+  if(edit){
+    const existing=lines.find(l=>l.id===edit.line.id);
+    if(edit.op==="remove"){
+      if(existing&&projectState({...existing,lines:[]})!==projectState({...edit.line,lines:[]}))return toast("结果测线已修改，请先保留修改或撤销对应编辑");
+      lines=lines.filter(l=>l.id!==edit.line.id);
+    }else{
+      if(existing)return toast("同编号测线已存在，未执行重做");
+      lines=[...lines,edit.line];
+    }
+    resultLineEdits.set(inverse,{op:edit.op==="remove"?"add":"remove",line:edit.line});
+  }
+  const previous=p.plane,restored=syncPolyModels({...entry,lines});
+  dest.push(inverse);source.pop();p=restored;
   if(previous!==p.plane)restorePlaneView();
   if(p.terrain[0][0]!==extent[0]||p.terrain.at(-1)[0]!==extent[1]) {ref=null;domain=null;}
   recalc("已更新工程");
 }
 function load(data) {
+  GWWorkspaceView.reset();GWSurveyBatch.reset();GWSurveyFlow.invalidate(true);
   lineTask?.abort();Continuation.clear();
   data=migrate(data);
   if(data.version===1&&Array.isArray(data.bodies)){
@@ -463,6 +487,7 @@ function load(data) {
   recalc("工程已加载");
 }
 function recalc(message) {
+  GWSurveyFlow.invalidate();
   if(planeTask)stopPlane();
   if(imageProcess)stopImage();
   if(typeof lineTask!=="undefined"&&lineTask){lineTask.abort();lineTask=null;}
@@ -998,7 +1023,7 @@ function draw(canvas=$("chart"),requested=view){
     if(!model&&gridView&&grid)stats=stretchLabels[gridStretch()]+"   "+stats;
     if(!model&&profile.delta[key]&&!gridView)stats="RMSE  "+profile.delta[key].rmse.toPrecision(4)+" "+unit+"    "+stats;
     if(!model&&!gridView&&!residual&&ref)stats="┄ 基准    "+stats;
-    if(!model&&!gridView&&!residual&&p.obs[key]&&visible.observed)stats="○ 参考    "+stats;
+    if(!model&&!gridView&&!residual&&p.obs[key]&&visible.observed)stats=(document.documentElement.lang==="en"&&!exporting?"○ Observed    ":"○ 参考    ")+stats;
     if(layer)stats=layer.previous?"虚线　前一步   实线　处理结果":"原始观测层";
     if(!model&&!gridView&&!residual&&contribution&&!layer)stats="选中体 "+(selected+1)+"　"+stats;
     if(!model&&narrow&&!layer)stats=profile.delta[key]&&!gridView?"RMSE "+profile.delta[key].rmse.toPrecision(4):fmt(min,3)+" ~ "+fmt(max,3)+" "+unit;
@@ -1073,7 +1098,7 @@ function draw(canvas=$("chart"),requested=view){
     const [I,D,F,A]=p.field;
     caption(ctx,p.name,16,h-36,"#1b354b",16,"left",true);
     if(mode!=="g")caption(ctx,"I = "+fmt(I)+"°    D = "+fmt(D)+"°    F = "+fmt(F)+" nT    测线方位 "+A+"°",w-20,h-36,"#374d64",16,"right");
-    caption(ctx,(typeof OPS_VERSION!=="undefined"?"GravWeave beta v0.2 ("+OPS_VERSION+")":"GravWeave beta v0.2")+"　高程向上为正　Δg 向下为正",16,h-14,"#53667d",16);
+    caption(ctx,(typeof OPS_VERSION!=="undefined"?"GravWeave beta v0.2.2 ("+OPS_VERSION+")":"GravWeave beta v0.2.2")+"　高程向上为正　Δg 向下为正",16,h-14,"#53667d",16);
   } else {
     panels=list;
     placeSashes();
@@ -1262,7 +1287,7 @@ function parseTable(file,kind){
         validate(next);
         if(!mayDiscard())return;
         load(next);saved="";updateDirty();setTool("new");
-        if(field){mode=field==="grav"?"g":"m";buildPanel();setStage(1);}
+        if(field){mode=field==="grav"?"g":"m";buildPanel();showProcessingResults();}
       }else change(q=>{
         q.obs[kind]={name:file.name,rows:data};
         if($("obsZ")?.value){
@@ -1422,15 +1447,7 @@ async function save(ext,residual=false){
 }
 $("save").onclick=()=>saveArchive();
 $("save").title="保存分片工区 .gmpz  Ctrl+S";
-$("export").onclick=()=>{
-  const options=[["download","当前图 PNG","",()=>save("png")],
-    ["table",view==="grid"?"全剖面 DAT":"正演测点 DAT",view==="grid"?((p.mesh?.nx||361)*(p.mesh?.nz||159))+" 行":p.terrain.length+" 行",()=>save("dat")],
-    ["wave","正演地形线 CSV",profile.x.length+" 行",()=>save("csv")]];
-  options.push(["table","导出处理结果","单通道",exportProcess],["wave","沿地形延拓对比图","PNG",drapeFigure],["map","进入出图编辑","PPT 式",()=>composeFromCurrentView()]);
-  if(keys().some(k=>profile.delta[k]))options.push(["bars","残差 CSV","",()=>save("csv",true)]);
-  options.push(null,["folder","打包导出 ZIP","",()=>save("zip")]);
-  menu($("export"),[...options,...deliveryItems()]);
-};
+$("export").onclick=()=>GWSurveyBatch.open("auto");
 $("help").onclick=async()=>{
   const [manual,license,third]=await Promise.all(["README.md","WebView2-LICENSE.txt","THIRD-PARTY.txt"].map(f=>fetch(f).then(r=>r.text())));
   const help=manual.split(/^## /m).map((block,i)=>{
@@ -1442,7 +1459,7 @@ $("help").onclick=async()=>{
 };
 document.addEventListener("keydown",e=>{
   if(!p||$("dialog").open)return;
-  if(e.defaultPrevented)return;
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.target.closest("#menu"))return;
   if(e.key==="Escape"){$("menu").hidden=true;setTool("read");return;}
   if(e.key==="F1"){e.preventDefault();$("help").click();return;}
   if(e.key==="F11"){e.preventDefault();$("expand").click();return;}
@@ -1450,7 +1467,7 @@ document.addEventListener("keydown",e=>{
   if(e.key==="Enter"&&tool==="new"){finishBody();return;}
   if(!e.ctrlKey)return;
   const key=e.key.toLowerCase();
-  if(e.target.matches("input,textarea")&&["z","y"].includes(key))return;
+  if(e.target.matches("input,textarea,select,[contenteditable=true]"))return;
   const action={s:()=>saveArchive(),o:()=>openData("gmp"),e:()=>$("export").click(),
                 z:()=>$("undo").click(),y:()=>$("redo").click()}[key];
   if(action){e.preventDefault();e.target.blur();action();}

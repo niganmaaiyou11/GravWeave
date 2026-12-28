@@ -571,3 +571,5 @@ body.night #paper {
   header {gap:4px 5px}
   header .bar-right #undoBtn {margin-left:auto}
 }
+
+#inputState{padding:4px 12px;font:12px/1.5 "Microsoft YaHei UI",sans-serif;background:var(--bar);border-bottom:1px solid var(--border);overflow-wrap:anywhere}#inputState.stale{background:#fff0d7;color:#804307}

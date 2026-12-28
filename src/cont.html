@@ -12,6 +12,7 @@
     <label class="field">通道
       <select id="channel"></select>
     </label>
+    <label class="field">输入<select id="inputSource"><option value="raw">原始观测</option><option value="processed">当前处理链</option></select></label>
     <label class="field">观测面<select id="surface"><option value="drape">沿地形</option><option value="fft">水平 FFT</option></select></label>
     <label class="field">距离(m)
       <input id="dist" type="number" step="any" min="0.001" value="50">
@@ -64,6 +65,7 @@
     <button id="exportPng" type="button" class="primary" title="导出全览对比图 PNG (Ctrl+S)">导出 PNG</button>
   </div>
 </header>
+<div id="inputState" role="status"></div>
 <div id="workspace">
   <main>
     <div id="desk">

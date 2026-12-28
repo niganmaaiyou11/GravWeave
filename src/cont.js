@@ -22,17 +22,18 @@ function check(ok,message){if(!ok)throw Error(message);}
 
   function defaultAutoLabels(comp) {
     const dTxt = fmtNum(comp.dist, 6);
+    const origin=comp.source==="processed"?"处理场":"原场";
     if(comp.surface==="fft")return {
-      title:comp.label+"原场与上、下延拓 "+dTxt+" m 对比（水平 FFT"+(comp.knownSurface?"":" 近似")+"）",
+      title:comp.label+origin+"与上、下延拓 "+dTxt+" m 对比（水平 FFT"+(comp.knownSurface?"":" 近似")+"）",
       xlabel:"测线距离 x (m)",ylabel:comp.label+" "+comp.symbol+" ("+comp.unit+")",
-      items:{raw:"原场",up:"上延 "+dTxt+" m",down:"下延 "+dTxt+" m"}
+      items:{raw:origin,up:"上延 "+dTxt+" m",down:"下延 "+dTxt+" m"}
     };
     return {
-      title: `${comp.label}原场与上、下延拓 ${dTxt} m 对比（相对原测点）`,
+      title: `${comp.label}${origin}与上、下延拓 ${dTxt} m 对比（相对原测点）`,
       xlabel: "测线距离 x (m)",
       ylabel: `${comp.label} ${comp.symbol} (${comp.unit})`,
       items: {
-        raw: "原场（沿地形）",
+        raw: origin+"（沿地形）",
         up: `上延 ${dTxt} m（d - ${dTxt} m）`,
         down: `下延 ${dTxt} m（d + ${dTxt} m）`
       }
@@ -1019,7 +1020,7 @@ function check(ok,message){if(!ok)throw Error(message);}
       const uVals = c.up.map(r => r[1]);
       const dVals = c.down.map(r => r[1]);
       add("", c.lineName);
-      add("原场 ", `[${fmtNum(Math.min(...rVals), 4)}, ${fmtNum(Math.max(...rVals), 4)}]`);
+      add(c.source==="processed"?"处理场 ":"原场 ", `[${fmtNum(Math.min(...rVals), 4)}, ${fmtNum(Math.max(...rVals), 4)}]`);
       add("上延 ", `[${fmtNum(Math.min(...uVals), 4)}, ${fmtNum(Math.max(...uVals), 4)}]`, "", state.doc.legend.items.up.color);
       add("下延 ", `[${fmtNum(Math.min(...dVals), 4)}, ${fmtNum(Math.max(...dVals), 4)}] ${c.unit}`, "", state.doc.legend.items.down.color);
       add("", "左键框选 · 滚轮缩放 · 右键拖动 · 双击重置", "", "#6c7b8a");
@@ -1029,7 +1030,7 @@ function check(ok,message){if(!ok)throw Error(message);}
     const h = c.heights[idx];
     add("x ", `${fmtNum(x, 6)} m`);
     add("高程 h ", `${fmtNum(h, 5)} m`, ` (d ${fmtNum(-h, 5)} m)`);
-    add("原场 ", fmtNum(c.raw[idx][1], 5));
+    add(c.source==="processed"?"处理场 ":"原场 ", fmtNum(c.raw[idx][1], 5));
     add("上延 ", fmtNum(c.up[idx][1], 5), "", state.doc.legend.items.up.color);
     if(c.reference)add("参考 ",fmtNum(c.reference[idx][1],5),"",state.doc.legend.items.reference.color);
     add("下延 ", fmtNum(c.down[idx][1], 5), ` ${c.unit}`, state.doc.legend.items.down.color);
@@ -1490,7 +1491,7 @@ function check(ok,message){if(!ok)throw Error(message);}
 
   function setSolvingUi(busy) {
     if (busy) closeMenus();
-    for (const id of ["exportPng", "dataBtn", "applyBtn", "channel", "surface"]) {
+    for (const id of ["exportPng", "dataBtn", "applyBtn", "channel", "surface", "inputSource", "dist", "alpha"]) {
       const el = $(id);
       if (el) el.disabled = busy;
     }
@@ -1498,11 +1499,57 @@ function check(ok,message){if(!ok)throw Error(message);}
     if (!busy) $("busy").textContent = "后台求解等效源…";
   }
 
+  // Keep unfinished edits separate from the inputs that produced the visible curves.
+  const channelDrafts=new Map();
+  function draftKey(){return JSON.stringify([state.payload?.epoch,state.payload?.lineId,$("channel").value])}
+  function storeInputs(key,value){
+    channelDrafts.delete(key);
+    channelDrafts.set(key,value);
+    if(channelDrafts.size>64)channelDrafts.delete(channelDrafts.keys().next().value);
+  }
+  function rememberDraft(){
+    const key=draftKey();
+    storeInputs(key,{...channelDrafts.get(key),draft:{dist:$("dist").value,alpha:$("alpha").value}});
+    inputNotice("参数有改动，请重算后再应用或导出",true);
+  }
+  async function refreshInput(){
+    const key=draftKey(),slot=channelDrafts.get(key),token=state.payload.token;
+    const record=state.payload.series[$("channel").value],source=$("inputSource");
+    const last=slot?.last?.token===token?slot.last:null;
+    source.options[1].disabled=!record?.count;
+    source.value=record?.count?(last?.source??"processed"):"raw";
+    const plane=record?.processed?.continued&&!record.processed.draped;
+    $("surface").value=last?.surface??(plane?"fft":"drape");
+    $("dist").value=slot?.last?.dist??state.payload.defaultDist??50;
+    $("alpha").value=slot?.last?.alpha??state.payload.defaultAlpha??.0025;
+    await recompute({resetView:true});
+    if(key===draftKey()&&token===state.payload?.token&&slot?.draft&&!state.stale){
+      $("dist").value=slot.draft.dist;$("alpha").value=slot.draft.alpha;
+      rememberDraft();
+    }
+  }
+  function inputNotice(message="",warning=false){
+    const box=$("inputState");
+    box.textContent=message;
+    box.classList.toggle("stale",warning);
+  }
+  function validPreview(){
+    const c=state.computed;
+    if(!c||c.token!==state.payload?.token||state.stale||state.workerAbort||c.channel!==$("channel").value||
+        c.source!==$("inputSource").value||c.surface!==$("surface").value||c.dist!==Number($("dist").value)||c.alpha!==Number($("alpha").value)){
+      toast(state.stale?"预览已过期，请同步测线":"输入或参数已改变，请先重算",true);return false;
+    }
+    return true;
+  }
+
   async function recompute({ preserveView = false, resetView = false } = {}) {
     if (!state.payload?.series) return;
-    const prevChannel = state.channel;
     const ch = $("channel").value || state.channel;
-    const s = state.payload.series[ch];
+    if(state.stale){toast("预览已过期，请先同步测线",true);return}
+    const base = state.payload.series[ch];
+    const source=$("inputSource").value;
+    const s=source==="processed"?base?.processed:base;
+    const token=state.payload.token;
     if (!s) {
       state.computed = null;
       redraw();
@@ -1510,11 +1557,14 @@ function check(ok,message){if(!ok)throw Error(message);}
     }
     let dist, alpha;
     try {
+      if(s.invalid)throw Error(s.invalid);
+      if(s.changedUnit)throw Error("处理链改变了场值单位，请改选原始观测");
+      if(s.draped)throw Error("处理链已经沿地形延拓，请改选原始观测");
+      if($("surface").value==="drape"&&(!s.hasZ||s.continued))throw Error(s.continued?"当前场已归算或延拓，请选水平 FFT 或原始观测":"缺少高程，不能沿地形延拓");
       dist = parseDist($("dist").value);
       alpha = parseAlpha($("alpha").value);
     } catch (err) {
-      $("surface").value=state.computed?.surface||"drape";
-      if (prevChannel && $("channel").value !== prevChannel) $("channel").value = prevChannel;
+      inputNotice(err.message+"　已保留上一次预览。",true);
       toast(err.message, true);
       return;
     }
@@ -1552,20 +1602,22 @@ function check(ok,message){if(!ok)throw Error(message);}
         result = runSync();
       }
       if (abort.signal.aborted) return;
+      if(token!==state.payload?.token||state.stale)return;
       state.channel = ch;
+      storeInputs(draftKey(),{last:{dist,alpha,source,surface,token}});
       state.dist = dist;
       state.alpha = alpha;
       state.computed = {
         channel: ch,
         lineId: state.payload.lineId,
         lineName: state.payload.lineName || "当前测线",
-        unit: s.unit,
-        label: s.label,
-        symbol: s.symbol,
+        token,source,separate:source==="raw"&&base.count>0,unit:s.unit,hasZ:s.hasZ&&s.knownSurface,
+        label: base.label,
+        symbol: base.symbol,
         dist,
         alpha,
-        surface,knownSurface:surface==="drape"||heights.every(h=>Math.abs(h-heights[0])<1e-6),
-        reference:s.reference,referenceName:s.referenceName,
+        surface,knownSurface:s.hasZ&&s.knownSurface&&(surface==="drape"||heights.every(h=>Math.abs(h-heights[0])<1e-6)),
+        reference:base.reference?.length===rows.length&&base.reference.every((a,i)=>a[0]===rows[i][0])?base.reference:null,referenceName:base.referenceName,
         raw: rows,
         heights,
         up: result.up,
@@ -1573,7 +1625,14 @@ function check(ok,message){if(!ok)throw Error(message);}
         upInfo: result.upInfo,
         downInfo: result.downInfo
       };
-      $("refClear").disabled=!s.reference;
+      $("refClear").disabled=!base.reference;
+      const separate=state.computed.separate,english=document.documentElement.lang==="en";
+      inputNotice([state.computed.lineName,base.label,s.unit,source==="processed"?(english?"Processed ":"当前处理链 ")+base.count:(english?"Raw":"原始观测"),
+        surface==="fft"?"FFT":(english?"Drape":"沿地形"),dist+" m",separate?(english?"Apply creates a new line":"应用将另建结果测线"):""].filter(Boolean).join("　/　"));
+      for(const b of document.querySelectorAll("[data-apply]")){
+        const up=b.dataset.apply==="up";
+        b.textContent=english?((up?"Upward":"Downward")+(separate?" to new line":" to pipeline")):((up?"上延":"下延")+(separate?"另建结果测线":"追加至处理链"));
+      }
       syncAutoLabels();
       state.fullView = computeFullView(state.computed);
       if (!preserveView || resetView || !state.view) state.view = { ...state.fullView };
@@ -1582,8 +1641,7 @@ function check(ok,message){if(!ok)throw Error(message);}
       if (state.mode === "edit") renderInspector();
     } catch (err) {
       if (abort.signal.aborted) return;
-      $("surface").value=state.computed?.surface||"drape";
-      if (prevChannel && $("channel").value !== prevChannel) $("channel").value = prevChannel;
+      inputNotice(err.message+"　已保留上一次预览。",true);
       toast(err.message || "延拓计算失败", true);
     } finally {
       if (state.workerAbort === abort) {
@@ -1595,7 +1653,6 @@ function check(ok,message){if(!ok)throw Error(message);}
 
   function applyPayload(payload) {
     state.workerAbort?.abort();
-    const firstLoad=!state.computed;
     state.computed=null;state.hoverIdx = null;
     if (!payload || !payload.series) {
       state.payload = null;
@@ -1603,7 +1660,8 @@ function check(ok,message){if(!ok)throw Error(message);}
       redraw();
       return;
     }
-    state.payload = payload;
+    if(payload.epoch!==state.payload?.epoch)channelDrafts.clear();
+    state.payload = payload;state.stale=false;
     const keys = Object.keys(payload.series);
     const sel = $("channel");
     const prev = sel.value;
@@ -1611,16 +1669,14 @@ function check(ok,message){if(!ok)throw Error(message);}
     for (const k of keys) sel.add(new Option(payload.series[k].label, k));
     if (keys.includes(prev)) sel.value = prev;
     else if (payload.defaultChannel && keys.includes(payload.defaultChannel)) sel.value = payload.defaultChannel;
-    if (Number.isFinite(payload.defaultDist) && payload.defaultDist > 0 && firstLoad) $("dist").value = String(payload.defaultDist);
-    if (Number.isFinite(payload.defaultAlpha) && payload.defaultAlpha >= 1e-8 && payload.defaultAlpha <= 1 && firstLoad) $("alpha").value = String(payload.defaultAlpha);
     if (payload.dpi === 600 || payload.dpi === 300) {
       $("dpi").value = String(payload.dpi);
       state.dpi = payload.dpi;
     }
     const isEn = typeof gwLoadSettings === "function" && gwLoadSettings().lang === "en-US";
     if (typeof gwTranslateDom === "function") gwTranslateDom(isEn ? "en-US" : "zh-CN", sel);
-    document.title = `${payload.lineName ? payload.lineName + " · " : ""}${isEn ? "Drape Continuation" : "沿地形延拓对比"}　GravWeave beta v0.2`;
-    recompute({ preserveView: false });
+    document.title = `${payload.lineName ? payload.lineName + " · " : ""}${isEn ? "Drape Continuation" : "沿地形延拓对比"}　GravWeave beta v0.2.2`;
+    refreshInput();
   }
 
   function pngWithResolution(canvas, dpi) {
@@ -1723,8 +1779,9 @@ function check(ok,message){if(!ok)throw Error(message);}
   }
 
   function exportPng(useZoom = false) {
+    if(!validPreview())return;
     const c = state.computed;
-    if (!c) return toast("当前没有可导出的计算结果", true);
+    if(!validPreview())return;
     const dpi = Number($("dpi").value) === 600 ? 600 : 300;
     const scale = dpi / 100;
     const off = document.createElement("canvas");
@@ -1927,7 +1984,7 @@ function check(ok,message){if(!ok)throw Error(message);}
       post({ type: "save", ext: "json", name: `cont_layout_${c ? c.channel : "tpl"}.json`, data: JSON.stringify(state.doc, null, 2) });
       return;
     }
-    if (!c) return toast("当前没有可导出的计算结果", true);
+    if(!validPreview())return;
     if (kind === "png-zoom") return exportPng(true);
     const dStr = fmtNum(c.dist, 6);
     if (kind === "svg") {
@@ -1939,10 +1996,10 @@ function check(ok,message){if(!ok)throw Error(message);}
       const text = !c.knownSurface ? rows.map(([x,v])=>[fmtG15(x),fmtG15(v)].join("\t")).join("\n")+"\n" : rows.map(([x, v], i) => `${fmtG15(x)}\t${fmtG15(-(c.heights[i] + shift))}\t${fmtG15(v)}`).join("\n") + "\n";
       post({ type: "save", ext: "dat", name: `${isUp ? "up" : "dw"}_${c.channel}_${dStr}m.dat`, data: text });
     } else if (kind === "csv") {
-      const header = `测线距离_m,原高程_m,原d_m,原场_${c.unit},上延d_m,上延_${c.unit},下延d_m,下延_${c.unit}`;
+      const header = `测线距离_m,输入高程_m,输入d_m,输入场_${c.unit},上延d_m,上延_${c.unit},下延d_m,下延_${c.unit}`;
       const lines = c.raw.map(([x, rv], i) => {
         const h = c.heights[i];
-        return [x, h, -h, rv, c.knownSurface?-(h+c.dist):null, c.up[i][1], c.knownSurface?-(h-c.dist):null, c.down[i][1]].map(v=>v===null?"":fmtG15(v)).join(",");
+        return [x, c.hasZ?h:null, c.hasZ?-h:null, rv, c.knownSurface?-(h+c.dist):null, c.up[i][1], c.knownSurface?-(h-c.dist):null, c.down[i][1]].map(v=>v===null?"":fmtG15(v)).join(",");
       });
       post({ type: "save", ext: "csv", name: `${c.surface}_${c.channel}_${dStr}m.csv`, data: "\uFEFF" + header + "\r\n" + lines.join("\r\n") + "\r\n" });
     } else if (kind === "json") {
@@ -1951,14 +2008,14 @@ function check(ok,message){if(!ok)throw Error(message);}
         ext: "json",
         name: `${c.surface}_${c.channel}_${dStr}m.json`,
         data: JSON.stringify({
-          lineName: c.lineName,
+          lineName: c.lineName,source:c.source,
           channel: c.channel,
           unit: c.unit,
           method: c.surface==="fft"?"fft-horizontal":"drape-equivalent-source-2d",knownSurface:c.knownSurface,reference:c.reference,
           distance: c.dist,
           downAlpha: c.alpha,
           diagnostics: { up: c.upInfo, down: c.downInfo },
-          rows: c.raw.map(([x, rv], i) => ({ x, h: c.heights[i], d: -c.heights[i], raw: rv, up: c.up[i][1], down: c.down[i][1] }))
+          rows: c.raw.map(([x, rv], i) => ({ x, h:c.hasZ?c.heights[i]:null, d:c.hasZ?-c.heights[i]:null, raw: rv, up: c.up[i][1], down: c.down[i][1] }))
         }, null, 2)
       });
     }
@@ -2017,7 +2074,9 @@ function check(ok,message){if(!ok)throw Error(message);}
       }catch(err){toast(err.message,true);}
     };
     $("recalc").onclick = () => recompute({ preserveView: false });
-    $("channel").onchange = () => recompute({ preserveView: false, resetView: true });
+    $("channel").onchange = refreshInput;
+    $("inputSource").onchange = () => recompute({resetView:true});
+    $("dist").oninput=$("alpha").oninput=rememberDraft;
     $("dist").onkeydown = $("alpha").onkeydown = e => {
       if (e.key === "Enter") { e.preventDefault(); recompute({ preserveView: false }); }
     };
@@ -2060,7 +2119,8 @@ function check(ok,message){if(!ok)throw Error(message);}
       closeMenus();
       const c = state.computed;
       if (!c) return toast("当前没有可应用的结果", true);
-      post({ type: "apply", lineId: c.lineId, key: c.channel, surface:c.surface, op: btn.dataset.apply, value: c.dist, alpha: c.alpha });
+      if(!validPreview())return;
+      post({ type: "apply",token:c.token,source:c.source,destination:c.separate?"new":"append", lineId: c.lineId, key: c.channel, surface:c.surface, op: btn.dataset.apply, value: c.dist, alpha: c.alpha });
     };
     $("addText").onclick = () => addExtra("text");
     $("addArrow").onclick = () => addExtra("arrow");
@@ -2428,6 +2488,9 @@ function check(ok,message){if(!ok)throw Error(message);}
   native?.addEventListener("message", ({ data }) => {
     if (!data) return;
     if (data.event === "settings") { applyContSettings(data.settings); return; }
+    if(data.event==="inputStatus"&&state.payload?.token===data.token){
+      state.stale=true;state.workerAbort?.abort();inputNotice(data.message,true);return;
+    }
     if (data.event === "data") applyPayload(data.payload);
     else if (data.event === "saved") toast(`已保存 ${data.name}`);
     else if (data.event === "error") toast(data.message || "操作失败", true);

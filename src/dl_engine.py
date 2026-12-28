@@ -1,4 +1,5 @@
 """Isolated worker. Inputs are data and an allowlisted graph, never Python expressions."""
+from contextlib import contextmanager
 import ctypes as ct
 import hashlib
 import json
@@ -8,6 +9,10 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+
+from dl_fault import run_fault
+from dl_extensions import trusted_class
+from dl_training import check_training_options, make_optimizer, pointwise_loss
 
 np = None
 
@@ -174,9 +179,15 @@ def estimate_params(plan, dims, in_ch, head_out):
             p, out = conv_p(c_in, w) + conv_p(c_in, w, one), w
         elif k == "merge" and node.get("linear"):
             p, out = conv_p(c_in, w, one), w
+        elif k == "groupnorm":
+            p, out = 2 * c_in, c_in
+        elif k in ("custom","silu") or (k == "add" and node.get("pure")):
+            p, out = 0, c_in
         elif k == "attention":
             p, out = conv_p(c_in, c_in, one), c_in
-        elif k in ("dropout", "pool", "upsample"):
+        elif k == "transpose":
+            p, out = conv_p(c_in, w, 2 ** dims), w
+        elif k in ("dropout", "pool", "upsample", "maxpool", "relu", "gelu", "leakyrelu"):
             p, out = 0, c_in
         elif k == "head":
             p, out = conv_p(c_in, head_out, one), head_out
@@ -347,7 +358,7 @@ def flatten_plan(plan):
 
 
 def validate(plan):
-    allowed = {"input", "features", "conv", "residual", "unet", "attention", "aspp",
+    allowed = {"relu","gelu","leakyrelu","maxpool","transpose","custom", "linearconv", "silu", "groupnorm", "input", "features", "conv", "residual", "unet", "attention", "aspp",
                "cont", "deriv", "patch", "gate",
                "dropout", "mlp", "merge", "add", "pool", "upsample", "head", "loss", "train"}
     nodes = plan["nodes"]
@@ -385,9 +396,8 @@ def validate(plan):
         raise ValueError("heteroscedastic 应为布尔值")
     if not isinstance(plan.get("amp", False), bool):
         raise ValueError("amp 应为布尔值")
-    if plan.get("optimizer", "adamw") not in ("adamw", "adam", "sgd"):
-        raise ValueError("不支持的优化器")
-    if plan.get("scheduler", "none") not in ("none", "cosine", "plateau"):
+    check_training_options(plan)
+    if plan.get("scheduler", "none") not in ("none", "cosine", "plateau", "step", "exponential"):
         raise ValueError("不支持的学习率调度")
     patience = plan.get("patience", 0)
     if type(patience) is not int or not 0 <= patience <= 500:
@@ -701,6 +711,21 @@ def make_native_mvi_forward_fn(torch_mod):
     return NativeMviForward
 
 
+@contextmanager
+def prediction_precision(torch, device):
+    """Keep reported FP32 predictions comparable with CPU ONNX without changing training."""
+    if device.type != "cuda":
+        yield
+        return
+    conv, mat = torch.backends.cudnn, torch.backends.cuda.matmul
+    previous = conv.allow_tf32, mat.allow_tf32
+    try:
+        conv.allow_tf32 = mat.allow_tf32 = False
+        yield
+    finally:
+        conv.allow_tf32, mat.allow_tf32 = previous
+
+
 def network(plan, dims, inputs, outputs, raw_head=False):
     import torch
     from torch import nn
@@ -754,6 +779,20 @@ def network(plan, dims, inputs, outputs, raw_head=False):
             elif k == "gate":
                 self.val = conv(channels, width, size, padding=size // 2)
                 self.gate = conv(channels, width, 1)
+            elif k=="custom":
+                self.width=channels
+                self.op=trusted_class(node.get("plugin"), "layer")(channels, dims)
+            elif k=="linearconv":
+                self.op=conv(channels,width,size,padding=size//2)
+            elif k=="silu" or (k=="add" and node.get("pure")):
+                self.width=channels
+                self.op=nn.SiLU() if k=="silu" else nn.Identity()
+            elif k=="groupnorm":
+                groups=node.get("groups")
+                if type(groups) is not int or groups<=0 or channels%groups:
+                    raise ValueError("分组数必须整除通道数")
+                self.width=channels
+                self.op=nn.GroupNorm(groups,channels)
             elif k=="merge" and node.get("linear"):
                 self.op=conv(channels,width,1)
             elif k=="attention":
@@ -765,6 +804,14 @@ def network(plan, dims, inputs, outputs, raw_head=False):
             elif k=="head":
                 self.width=outputs
                 self.op=conv(channels,outputs,1) if raw_head else nn.Sequential(conv(channels,outputs,1),nn.Tanh())
+            elif k in ("relu","gelu","leakyrelu"):
+                self.width=channels
+                self.op={"relu":nn.ReLU,"gelu":nn.GELU,"leakyrelu":nn.LeakyReLU}[k]()
+            elif k=="maxpool":
+                self.width=channels
+                self.op=(nn.MaxPool3d if dims==3 else nn.MaxPool2d)(2)
+            elif k=="transpose":
+                self.op=(nn.ConvTranspose3d if dims==3 else nn.ConvTranspose2d)(channels,width,2,stride=2)
             elif k in ("pool","upsample"):
                 self.width=channels
                 self.op=pool(2) if k=="pool" else nn.Upsample(scale_factor=2)
@@ -800,7 +847,10 @@ def network(plan, dims, inputs, outputs, raw_head=False):
                 return F.interpolate(self.op(x),size=x.shape[2:],mode="nearest")
             if self.kind=="gate":
                 return F.silu(self.val(x))*torch.sigmoid(self.gate(x))
-            return self.op(x)
+            out = self.op(x)
+            if self.kind=="custom" and out.shape!=x.shape:
+                raise ValueError("自定义层改变了张量尺寸")
+            return out
     class Graph(nn.Module):
         def __init__(self):
             super().__init__()
@@ -828,7 +878,7 @@ def network(plan, dims, inputs, outputs, raw_head=False):
                     if plan.get("prior"):a=[a[0],x[:,2:-2],x[:,-2:-1] if i==0 else x[:,-1:]]
                 elif len(a)>1:
                     a=[a[0]]+[F.interpolate(t,size=a[0].shape[2:],mode="nearest") for t in a[1:]]
-                if node["kind"]=="upsample" and any(s*2>t for s,t in zip(a[0].shape[2:],x.shape[2:])):
+                if node["kind"] in ("upsample","transpose") and any(s*2>t for s,t in zip(a[0].shape[2:],x.shape[2:])):
                     raise ValueError("上采样超过网格大小，请先下采样")
                 y=block(sum(a) if node["kind"]=="add" else torch.cat(a,1))
                 features[node["id"]]=y
@@ -1201,7 +1251,7 @@ def run_multi_survey(job, root, dll):
                     constant = np.concatenate((constant, (prior_s - center_s) / scale_s), 0)
                 return np.concatenate((b, np.repeat(constant[None], len(b), 0)), 1).reshape(len(y_in), -1, *shape_s).astype("float32")
             def infer_phys(y_in):
-                with torch.no_grad():
+                with torch.no_grad(), prediction_precision(torch, device):
                     raw_out = net(torch.as_tensor(feat_s(y_in), device=device, dtype=torch.float32)).cpu().numpy()
                 if output_mode == "interface":
                     col_sh = (ny_s, nx_s) if ny_s > 1 else (nx_s,)
@@ -1313,6 +1363,10 @@ def run_multi_survey(job, root, dll):
 
 
 def run(job,root,dll):
+    if job.get("action")=="fault":
+        plan, _=flatten_plan(job["plan"])
+        validate(plan)
+        return run_fault({**job,"plan":plan},root,emit,network,make_optimizer)
     if job.get("action") in ("hetero_batch","generalize"):
         return run_multi_survey(job,root,dll)
     global np
@@ -1321,6 +1375,11 @@ def run(job,root,dll):
     start=time.monotonic()
     raw_plan=job["plan"]
     plan,preview_map=flatten_plan(raw_plan)
+    has_plugin=bool(plan.get("customLoss")) or any(n["kind"]=="custom" for n in plan["nodes"])
+    if has_plugin and (plan.get("amp") or job["action"] in ("export","onnx")):
+        raise ValueError("自定义插件仅支持 PyTorch FP32，不能使用 AMP 或 ONNX")
+    if plan.get("customLoss") and (plan.get("pinn") or plan.get("heteroscedastic") or job["action"]=="tune"):
+        raise ValueError("带权损失仅适用有标签的监督训练")
     validate(plan)
     output_mode=plan.get("outputMode","scalar")
     ftg_in=bool(plan.get("ftgInput"))
@@ -1502,6 +1561,8 @@ def run(job,root,dll):
               obsHash=hashlib.sha256(obs.tobytes()+mask.tobytes()).hexdigest(),
               priorHash=hashlib.sha256(prior.tobytes()).hexdigest() if plan.get("prior") else None,normalization=plan["norm"],scale=scale_y.tolist(),coordinates="N,E,z-up",field=job["field"],
               units=job["units"],crs=job["crs"],maskHash=hashlib.sha256(mask.tobytes()).hexdigest())
+    if has_plugin:
+        meta["layerPlugins"]=[n.get("plugin") for n in plan["nodes"] if n["kind"]=="custom"]
     if output_mode!="scalar":meta["outputMode"]=output_mode
     if output_mode=="interface":meta["contrast"]=contrast
     if output_mode=="mvi":meta.update(mviComponents=["mn","me","md"],mviUnits="A/m")
@@ -1563,12 +1624,11 @@ def run(job,root,dll):
         def tensor(x):
             return torch.as_tensor(x,device=device,dtype=torch.float32)
         net=network(plan,len(shape),real.shape[1],head_out,raw_head=(hetero or output_mode=="interface")).to(device)
+        custom_loss=trusted_class(plan["customLoss"], "loss")().to(device) if plan.get("customLoss") else None
         params=sum(p.numel() for p in net.parameters())
         emit("status",text=f"{device}　{params} 个参数　生成样本")
         opt_name=plan.get("optimizer","adamw")
-        if opt_name=="adam":opt=torch.optim.Adam(net.parameters(),lr=plan["lr"])
-        elif opt_name=="sgd":opt=torch.optim.SGD(net.parameters(),lr=plan["lr"],momentum=0.9)
-        else:opt=torch.optim.AdamW(net.parameters(),lr=plan["lr"])
+        opt=make_optimizer(torch, net.parameters(), opt_name, plan["lr"])
         sched_name=plan.get("scheduler","none")
         sched=None
         patience=int(plan.get("patience",0))
@@ -1582,6 +1642,10 @@ def run(job,root,dll):
                            samples=plan["samples"],noise=plan["noise"],amp=use_amp,
                            physics=plan["physics"],smooth=plan["smooth"],cross=plan["cross"],
                            pinn=bool(plan.get("pinn")))
+        if custom_loss is not None:
+            resume_config.update(customLoss=plan["customLoss"])
+        if plan.get("dataLoss", "mse") != "mse":
+            resume_config.update(dataLoss=plan["dataLoss"], lossScale=plan.get("lossScale", 1))
         state={}
         epoch=0
         if job["action"] in ("resume","infer","tune","export"):
@@ -1680,6 +1744,10 @@ def run(job,root,dll):
         epochs=5 if job["action"]=="trial" else 0 if job["action"] in ("infer","export") else int(plan["epochs"])
         if sched_name=="cosine" and epochs>0:
             sched=torch.optim.lr_scheduler.CosineAnnealingLR(opt,T_max=max(1,epochs))
+        elif sched_name=="step" and epochs>0:
+            sched=torch.optim.lr_scheduler.StepLR(opt,step_size=10,gamma=0.5)
+        elif sched_name=="exponential" and epochs>0:
+            sched=torch.optim.lr_scheduler.ExponentialLR(opt,gamma=0.95)
         elif sched_name=="plateau" and epochs>0:
             sched=torch.optim.lr_scheduler.ReduceLROnPlateau(opt,patience=max(1,patience//2 if patience else 5),factor=0.5)
         if job["action"]=="resume" and sched and state.get("schedule"):
@@ -1744,12 +1812,17 @@ def run(job,root,dll):
                     data=physics*0
                 else:
                     mu_d,lv_d=split_head_t(raw_data.float())
-                    sq=(mu_d-y_t[batch]).square()
                     if hetero:
+                        sq=(mu_d-y_t[batch]).square()
                         elem=0.5*(torch.exp(-lv_d)*sq+lv_d)
                     else:
-                        elem=sq
-                    if output_mode=="interface":
+                        elem=pointwise_loss(torch, mu_d, y_t[batch], plan)
+                    if custom_loss is not None:
+                        weight=torch.ones_like(mu_d)*data_mask_t
+                        data=custom_loss(mu_d,y_t[batch],weight)
+                        if data.ndim!=0:
+                            raise ValueError("自定义损失必须返回标量")
+                    elif output_mode=="interface":
                         data=elem.mean()
                     else:
                         data=(elem*data_mask_t).sum()/torch.clamp(data_mask_t.sum()*len(batch),min=1.0)
@@ -1832,7 +1905,7 @@ def run(job,root,dll):
             save_progress(checkpoint,last_model)
             recovery.unlink(missing_ok=True)
         net.eval()
-        with torch.no_grad():
+        with torch.no_grad(), prediction_precision(torch, device):
             net.capture=previews
             raw_real=net(real_t).cpu().numpy()
             net.capture=None
@@ -1891,7 +1964,7 @@ def run(job,root,dll):
         ftg_offset=offset;blocks.append(ftg_pred.flatten());offset+=ftg_pred.size
     with_batch=[]
     for sample in extra:
-        with torch.no_grad():
+        with torch.no_grad(), prediction_precision(torch, device):
             model=decode_np(net(tensor(feature(sample[None]))).cpu().numpy())[0]
         response=fwd_np(model[None])[0]
         if not np.isfinite(response).all():raise ValueError("批量预测异常")
@@ -1915,7 +1988,7 @@ def run(job,root,dll):
         except Exception:prev_stale=False
     is_weight_update=job["action"] in ("train","trial","resume","tune")
     model_meta=dict(
-        schemaVersion=2, engineVersion="0.2.0-beta-dl",
+        schemaVersion=2, engineVersion="0.2.2-beta-dl",
         createdAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         action=job["action"], outputMode=output_mode, outputChannels=active_channels,
         ftgInput=ftg_in, heteroscedastic=hetero, normalization=plan["norm"],
@@ -1946,7 +2019,7 @@ def run(job,root,dll):
             model_meta=saved_mm
         except Exception:
             pass
-    done_extra=dict(outputMode=output_mode,outputChannels=active_channels,hasHetero=hetero,
+    done_extra=dict(device=str(device) if job["action"]!="onnx" else "ONNX Runtime",outputMode=output_mode,outputChannels=active_channels,hasHetero=hetero,
                     ftgInput=ftg_in,constraints=dict(count=int(fix_mask.sum()),deduplicated=dedup_count,maxError=max_fix_err),
                     modelMeta=model_meta)
     if mc_offset is not None:done_extra["mcOffset"]=mc_offset

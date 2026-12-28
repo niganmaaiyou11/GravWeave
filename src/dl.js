@@ -1,6 +1,6 @@
 "use strict";
-const $=id=>document.getElementById(id),host=chrome.webview,post=(type,extra={})=>host.postMessage({type,...extra});
-const titles={input:"观测输入",features:"特征提取",cont:"多尺度延拓",deriv:"空间导数",unet:"U-Net 编解码",residual:"残差特征",head:"物性输出",loss:"物理约束",train:"训练器",conv:"卷积",attention:"通道注意力",aspp:"多尺度空洞卷积",patch:"分块令牌",gate:"门控融合",dropout:"随机失活",mlp:"坐标感知机",merge:"拼接融合",add:"相加融合",pool:"平均池化",upsample:"上采样",group:"自定义子图"};
+const $=id=>document.getElementById(id)||toolElement(id),host=chrome.webview,post=(type,extra={})=>host.postMessage({type,...extra});
+const titles={relu:"ReLU",gelu:"GELU",leakyrelu:"Leaky ReLU",maxpool:"最大池化",transpose:"转置卷积",custom:"Python 层",linearconv:"线性卷积",groupnorm:"分组归一化",silu:"SiLU",input:"观测输入",features:"特征提取",cont:"多尺度延拓",deriv:"空间导数",unet:"U-Net 编解码",residual:"残差特征",head:"物性输出",loss:"物理约束",train:"训练器",conv:"卷积",attention:"通道注意力",aspp:"多尺度空洞卷积",patch:"分块令牌",gate:"门控融合",dropout:"随机失活",mlp:"坐标感知机",merge:"拼接融合",add:"相加融合",pool:"平均池化",upsample:"上采样",group:"自定义子图"};
 const portLabels={profile:"1D 剖面",grid:"2D 网格",volume:"3D 体元",mask:"掩膜",operator:"物理算子",loss:"损失/目标"};
 const standardKinds=["input","features","cont","deriv","unet","residual","head","loss","train"];
 const stages=["① 数据输入","② 特征提取","③ 网络主干","④ 输出与约束","⑤ 训练评估"];
@@ -10,7 +10,7 @@ const scenes=["剖面快速反演","三维体元成像","重磁联合反演","�
 const tabs=[];
 let mine=[];
 try{const saved=JSON.parse(localStorage.getItem("gmBlocks")||"[]");if(Array.isArray(saved))mine=saved.filter(n=>n&&typeof n==="object"&&Object.hasOwn(titles,n.kind));}catch{}
-const modelSig=p=>JSON.stringify({...p,nodes:p.nodes.map(({x,y,...rest})=>rest)});
+const modelSig=p=>JSON.stringify({...p,name:undefined},(key,v)=>["x","y"].includes(key)?undefined:v);
 let current,plan,selected,busy=false,info={},baseline=null,envInfo=null,queue=[],searchResults=[],inSearch=false,selectedSet=new Set(),lastErr=null;
 function activeGroup(){
   let list=plan.nodes,grp=null;
@@ -110,13 +110,17 @@ function estimateBudget(){
       if(node.branch)ci-=1+Number(!!plan.prior);
       const w=+node.width||8,ks=+node.kernel||3,kern=ks**dims,cp=(a,b,kk=kern)=>a*b*kk+b;
       let p=0,out=w;
-      if(["residual","unet","aspp"].includes(k)){p=cp(ci,w)+cp(w,w)*2+(k==="unet"?cp(w*2,w,1):0);}
+      if(k==="custom"){p=0;out=ci;}
+      else if(k==="groupnorm"){p=2*ci;out=ci;}
+      else if(k==="silu"||(k==="add"&&node.pure)){p=0;out=ci;}
+      else if(["residual","unet","aspp"].includes(k)){p=cp(ci,w)+cp(w,w)*2+(k==="unet"?cp(w*2,w,1):0);}
       else if(["cont","deriv"].includes(k))p=cp(ci*3,w,1);
       else if(k==="patch")p=cp(ci,w,2**dims);
       else if(k==="gate")p=cp(ci,w)+cp(ci,w,1);
       else if(k==="merge"&&node.linear)p=cp(ci,w,1);
       else if(k==="attention"){p=cp(ci,ci,1);out=ci;}
-      else if(["dropout","pool","upsample"].includes(k))out=ci;
+      else if(k==="transpose")p=cp(ci,w,2**dims);
+      else if(["dropout","pool","upsample","relu","gelu","leakyrelu","maxpool"].includes(k))out=ci;
       else if(k==="head"){p=cp(ci,headOut,1);out=headOut;}
       else if(k==="mlp")p=cp(ci,w,1)+cp(w,w,1);
       else p=cp(ci,w);
@@ -215,7 +219,7 @@ const button=(parent,title,fn)=>el(parent,"button",title,fn);
 const status=text=>{const s=$("status");s.dataset.gwRaw=text;s.textContent=dlTr(text);};
 const find=id=>activeList().find(a=>a.id===id);
 const findGlobal=id=>plan.nodes.find(a=>a.id===id);
-const make=kind=>({kind,id:"b"+crypto.randomUUID().replaceAll("-",""),inputs:[],width:8,kernel:3,drop:.15});
+const make=kind=>({kind,id:"b"+crypto.randomUUID().replaceAll("-",""),inputs:[],width:8,kernel:3,drop:.15,...(kind==="groupnorm"?{groups:1}:{})});
 function create(index){
   const volume=index===1,pinn=index===3;
   const p={name:scenes[index],volume,pinn,prior:false,mask:!volume,target:index===2?"both":info.gravity?"grav":"mag",
@@ -253,23 +257,26 @@ function validateNodeList(nodes,depth=0){
   }
 }
 function addTab(p,slot=crypto.randomUUID()){
-  if(tabs.some(t=>t.slot===slot))throw Error("此方案已打开");
+  if(busy)return;
+  const opened=tabs.find(t=>t.slot===slot);if(opened)return activate(opened);
   if(tabs.length>=12)return status("最多打开 12 个方案");
   if(!p||typeof p!=="object"||typeof p.name!=="string")throw Error("无效的网络方案");
   validateNodeList(p.nodes,0);
   if(p.norm!=null&&!["zscore","minmax","symlog"].includes(p.norm))throw Error("归一化参数无效");
   if(p.outputMode!=null&&!["scalar","mvi","interface"].includes(p.outputMode))throw Error("输出模式无效");
-  if(p.optimizer!=null&&!["adamw","adam","sgd"].includes(p.optimizer))throw Error("优化器参数无效");
-  if(p.scheduler!=null&&!["none","cosine","plateau"].includes(p.scheduler))throw Error("学习率调度参数无效");
+  if(p.optimizer!=null&&!["adamw","adam","sgd","rmsprop","adagrad"].includes(p.optimizer))throw Error("优化器参数无效");
+  if(p.dataLoss!=null&&!Object.hasOwn(options.dataLoss,p.dataLoss))throw Error("不支持的监督损失");
+  if(p.lossScale!=null&&(!Number.isFinite(p.lossScale)||p.lossScale<.001||p.lossScale>100))throw Error("损失阈值超出范围");
+  if(p.scheduler!=null&&!["none","cosine","plateau","step","exponential"].includes(p.scheduler))throw Error("学习率调度参数无效");
   if(p.patience!=null&&(typeof p.patience==="boolean"||p.patience===""||Array.isArray(p.patience)||!Number.isInteger(+p.patience)||+p.patience<0||+p.patience>500))throw Error("早停容忍轮数应为 0–500 的整数");
   if(["nx","ny","nz","depth","contrast","epochs","samples","lr","noise","physics","smooth","cross","mc"].some(k=>p[k]!=null&&(typeof p[k]==="boolean"||p[k]===""||Array.isArray(p[k])||!Number.isFinite(+p[k]))))throw Error("方案数值参数无效");
   if(p.contrast!=null&&+p.contrast===0)throw Error("界面物性差不得为 0");
-  const t={slot,plan:p,undo:[],redo:[],history:[],scope:[]};
+  const t={slot,plan:p,saved:JSON.stringify(p),undo:[],redo:[],history:[],scope:[]};
   tabs.push(t);$("start").close();activate(t);
 }
 function activate(t){
   if(busy)return;
-  current=t;plan=t.plan;current.scope=current.scope||[];selected=null;selectedSet.clear();$("inspector").hidden=true;
+  current=t;comparePair=[];plan=t.plan;applyZoom(t.zoom||1);current.scope=current.scope||[];selected=null;selectedSet.clear();$("inspector").hidden=true;
   $("tabs").replaceChildren();
   tabs.forEach((item,i)=>button($("tabs"),(i+1)+" "+item.plan.name,()=>activate(item)).classList.toggle("selected",item===t));
   render();monitor();status("点击积木查看属性，右键编辑结构，拖动圆点连接端口");
@@ -322,10 +329,15 @@ function graph(){
     parents.forEach(a=>{if(!a||!compatible(a,n))throw Object.assign(Error("端口类型不兼容"),{nodeId:rid,path:npath});visit(a);});
     let [w,...shape]=sizes.get(parents[0])||[inCh,plan.nz,...(plan.volume?[plan.ny]:[]),plan.nx];
     if(n.kind==="add"&&parents.some(a=>sizes.get(a)[0]!==w))throw Object.assign(Error("相加通道不匹配，可点击「一键对齐」"),{nodeId:rid,path:npath,align:true});
-    if(["pool","unet","patch"].includes(n.kind)&&Math.min(...shape)<2)throw Object.assign(Error("下采样或分块尺寸不足"),{nodeId:rid,path:npath});
-    if(n.kind==="pool")shape=shape.map(v=>Math.floor(v/2));
-    if(n.kind==="upsample")shape=shape.map(v=>v*2);
-    if(["features","cont","deriv","conv","mlp","aspp","patch","gate","residual","unet","merge","add"].includes(n.kind))w=n.width;
+    if(["pool","maxpool","unet","patch"].includes(n.kind)&&Math.min(...shape)<2)throw Object.assign(Error("下采样或分块尺寸不足"),{nodeId:rid,path:npath});
+    if(n.kind==="pool"||n.kind==="maxpool")shape=shape.map(v=>Math.floor(v/2));
+    if(n.kind==="upsample"||n.kind==="transpose"){
+      shape=shape.map(v=>v*2);
+      const limit=[plan.nz,...(plan.volume?[plan.ny]:[]),plan.nx];
+      if(shape.some((v,i)=>v>limit[i]))throw Object.assign(Error("上采样前请先下采样"),{nodeId:rid,path:npath});
+    }
+    if(n.kind==="groupnorm"&&(!Number.isInteger(n.groups)||n.groups<1||w%n.groups))throw Object.assign(Error("归一化分组必须整除通道数"),{nodeId:rid,path:npath});
+    if(["features","cont","deriv","conv","linearconv","transpose","mlp","aspp","patch","gate","residual","unet","merge","add"].includes(n.kind)&&!(n.kind==="add"&&n.pure))w=n.width;
     if(n.kind==="head")w=headOut;
     sizes.set(n,[w,...shape]);list.push(n);visiting.delete(n);
   };
@@ -339,36 +351,37 @@ function graph(){
   for(const [node,shp] of sizes){const oid=origin.get(node.id);if(oid)topSizes.set(oid,shp);}
   return {list,sizes:topSizes,origin,originPath};
 }
-const labels={target:"目标",outputMode:"输出模式",ftgInput:"FTG 六分量输入",contrast:"界面物性差",heteroscedastic:"异方差输出 (μ,σ²)",useBoreholes:"直孔硬约束",volume:"三维",nx:"北向 / 剖面",ny:"东向",nz:"垂向",mask:"地形掩膜",depth:"厚度 m",prior:"成像先验",norm:"归一化",width:"通道",kernel:"卷积核",drop:"失活率",physics:"物理权重",smooth:"平滑权重",cross:"交叉梯度",pinn:"无标签",samples:"样本数",lr:"学习率",optimizer:"优化器",scheduler:"学习率调度",amp:"CUDA 混合精度",patience:"早停容忍",epochs:"轮数",noise:"噪声比",mc:"MC 随机推理",freeze:"冻结"};
-const options={target:{grav:"重力",mag:"磁力",both:"重磁"},outputMode:{scalar:"标量物性",mvi:"磁化矢量 (MVI)",interface:"界面深度"},norm:{zscore:"标准化",minmax:"极差",symlog:"对称对数"},optimizer:{adamw:"AdamW",adam:"Adam",sgd:"SGD 动量"},scheduler:{none:"常量",cosine:"余弦退火",plateau:"平台衰减"}};
+const labels={groups:"分组数",target:"目标",outputMode:"输出模式",ftgInput:"FTG 六分量输入",contrast:"界面物性差",heteroscedastic:"异方差输出 (μ,σ²)",useBoreholes:"直孔硬约束",volume:"三维",nx:"北向 / 剖面",ny:"东向",nz:"垂向",mask:"地形掩膜",depth:"厚度 m",prior:"成像先验",norm:"归一化",width:"通道",kernel:"卷积核",drop:"失活率",physics:"物理权重",smooth:"平滑权重",cross:"交叉梯度",pinn:"无标签",samples:"样本数",lr:"学习率",dataLoss:"监督损失",lossScale:"损失阈值 δ / β",optimizer:"优化器",scheduler:"学习率调度",amp:"CUDA 混合精度",patience:"早停容忍",epochs:"轮数",noise:"噪声比",mc:"MC 随机推理",freeze:"冻结"};
+const options={target:{grav:"重力",mag:"磁力",both:"重磁"},outputMode:{scalar:"标量物性",mvi:"磁化矢量 (MVI)",interface:"界面深度"},norm:{zscore:"标准化",minmax:"极差",symlog:"对称对数"},optimizer:{adamw:"AdamW",adam:"Adam",sgd:"SGD 动量",rmsprop:"RMSprop",adagrad:"Adagrad"},dataLoss:{mse:"MSE",mae:"MAE",huber:"Huber",smooth_l1:"Smooth L1"},scheduler:{none:"常量",cosine:"余弦退火",plateau:"平台衰减",step:"StepLR · 10 轮 × 0.5",exponential:"指数衰减 × 0.95"}};
 function field(parent,n,key){
-  const owner=["width","kernel","drop","freeze"].includes(key)?n:plan;
+  const owner=["width","kernel","drop","freeze","groups"].includes(key)?n:plan;
   const label=el(parent,"label",labels[key]);
   const input=el(label,options[key]?"select":"input");
   if(options[key]){
     for(const [value,text] of Object.entries(options[key]))el(input,"option",text).value=value;
-    input.value=owner[key]??(key==="outputMode"?"scalar":key==="optimizer"?"adamw":key==="scheduler"?"none":"");
+    input.value=owner[key]??(key==="outputMode"?"scalar":key==="dataLoss"?"mse":key==="optimizer"?"adamw":key==="scheduler"?"none":"");
   }else if(typeof owner[key]==="boolean"||["freeze","ftgInput","heteroscedastic","useBoreholes","amp"].includes(key)){
     input.type="checkbox";input.checked=!!owner[key];
   }else{
-    input.type="number";input.step="any";input.value=owner[key]??(key==="contrast"?400:0);
+    input.type="number";input.step="any";input.value=owner[key]??(key==="lossScale"?1:key==="contrast"?400:0);
     input.onwheel=e=>{if(e.shiftKey){e.preventDefault();input.value=+(+input.value-Math.sign(e.deltaY)*(["lr","drop","physics","smooth","cross","noise"].includes(key)?.001:1)).toFixed(6);}};
     input.onkeydown=e=>{if(e.key==="Enter")input.blur();};
     input.onblur=()=>{if(input.isConnected&&+input.value!==owner[key])input.onchange();};
   }
   input.disabled=busy;
-  input.onchange=()=>edit(()=>owner[key]=options[key]?input.value:input.type==="checkbox"?input.checked:+input.value);
+  input.onchange=()=>edit(()=>{owner[key]=options[key]?input.value:input.type==="checkbox"?input.checked:+input.value;if(key==="dataLoss")delete plan.customLoss});
 }
 function params(n){
-  return ({input:["target","volume","ftgInput","useBoreholes","mask","nx","ny","nz","depth","prior"],features:["width","norm","kernel","freeze"],cont:["width","freeze"],deriv:["width","freeze"],patch:["width","freeze"],gate:["width","kernel","freeze"],group:[],head:["outputMode","heteroscedastic","mc","contrast","freeze"],loss:["physics","smooth","cross","pinn"],train:["epochs","lr","optimizer","scheduler","amp","patience","samples","noise"],dropout:["drop"],pool:[],upsample:[],attention:["freeze"],mlp:["width","freeze"]})[n.kind]||["width","kernel","freeze"];
+  return ({maxpool:[],relu:[],gelu:[],leakyrelu:[],transpose:["width","freeze"],custom:["freeze"],groupnorm:["groups","freeze"],silu:[],input:["target","volume","ftgInput","useBoreholes","mask","nx","ny","nz","depth","prior"],features:["width","norm","kernel","freeze"],cont:["width","freeze"],deriv:["width","freeze"],patch:["width","freeze"],gate:["width","kernel","freeze"],group:[],head:["outputMode","heteroscedastic","mc","contrast","freeze"],loss:["dataLoss","lossScale","physics","smooth","cross","pinn"],train:["epochs","lr","optimizer","scheduler","amp","patience","samples","noise"],dropout:["drop"],pool:[],upsample:[],attention:["freeze"],mlp:["width","freeze"]})[n.kind]||["width","kernel","freeze"];
 }
 function preview(n){
-  inspect(n);
+  selected=n.id;
+  openTool("properties");inspect(n);
   const result=current.result;
   const slice=result?.meta.slices?.[n.id];
   if(!slice||current.signature!==modelSig(plan)){
     status("先在当前方案试跑或执行 PyTorch 推理，可预览输入和网络特征。约束及训练器请看监控。");
-    $("monitor").hidden=false;return;
+    openTool("results");return;
   }
   const [start,h,w]=slice,pixels=result.values.subarray(start,start+w*h);
   const canvas=el($("inspector"),"canvas");canvas.width=w;canvas.height=h;
@@ -394,9 +407,8 @@ function unfold(n){
 }
 function inspect(n){
   selected=n?.id;const area=$("inspector");area.hidden=false;area.replaceChildren();
-  button(area,"收起 →",()=>{area.hidden=true;render();});
   el(area,"b",n?(n.label||titles[n.kind]):"方案参数");
-  const keys=n?params(n):Object.keys(labels).filter(k=>!["freeze","width","kernel","drop"].includes(k));
+  const keys=n?params(n):Object.keys(labels).filter(k=>!["freeze","width","kernel","drop","groups"].includes(k));
   keys.slice(0,4).forEach(k=>field(area,n,k));
   if(keys.length>4){
     const details=el(area,"details");el(details,"summary","高级参数");
@@ -480,7 +492,7 @@ function openGroupDialog(ids){
       try{localStorage.setItem("gmBlocks",JSON.stringify(mine));}catch{}
       library();
     }
-    status("已打包为「"+label+"」，双击进入嵌套编辑");
+    status("已打包为「"+label+"」，右键进入子图编辑");
   };
 }
 function context(n,x,y){
@@ -488,7 +500,20 @@ function context(n,x,y){
   menuAt(x,y,area=>{
     el(area,"b",n.label||titles[n.kind]);
     params(n).slice(0,3).forEach(k=>field(area,n,k));
-    button(area,"展开全部参数",()=>{inspect(n);render();});
+    button(area,"展开全部参数",()=>openTool("properties"));
+    if(n.kind==="group"){
+      for(const other of mine.filter(m=>m.kind==="group"&&m.inNames?.length===n.inputs.length&&(!m.layout||m.layout===(plan.volume?"NCDHW":"NCHW")))){
+        button(area,"替换为 "+other.label,()=>{
+          try{
+            moduleIO.pack({...other,id:n.id});
+            const list=activeList(),i=list.indexOf(n);
+            if(i>=0)edit(()=>{list[i]={...structuredClone(other),id:n.id,inputs:n.inputs,x:n.x,y:n.y}});
+          }catch(e){status(e.message)}
+        });
+      }
+      button(area,"导出组合子图…",()=>{try{post("saveModule",{doc:moduleIO.pack(n)})}catch(e){status(e.message)}});
+      button(area,"展开为独立节点",()=>moduleIO.expand(n));
+    }
     if(n.kind==="group")button(area,"进入子图编辑",()=>{current.scope.push(n.id);selected=null;selectedSet.clear();render();});
     if(n.kind==="add")button(area,"自动对齐　1×1 卷积",()=>alignNode(n));
     if(lane(n.kind)===2&&n.kind!=="group"){
@@ -497,7 +522,7 @@ function context(n,x,y){
     }
     if(selectedSet.size>1||(!["input","head","loss","train"].includes(n.kind)))
       button(area,"打包为子图…",()=>openGroupDialog(selectedSet.has(n.id)&&selectedSet.size>1?[...selectedSet]:[n.id]));
-    button(area,"复制副本",()=>add(n));
+    button(area,"复制副本",()=>placeModule(n));
     button(area,"保存为我的模块",()=>{
       const {id,x,y,...tpl}=structuredClone(n);mine.push({...tpl,inputs:[]});
       try{localStorage.setItem("gmBlocks",JSON.stringify(mine));}catch{status("保存至本地存储失败");}
@@ -506,34 +531,10 @@ function context(n,x,y){
     button(area,"删除",()=>edit(()=>remove(n)));
   });
 }
-function add(n){
-  edit(()=>{
-    const list=activeList();
-    if(list.length>=32)return;
-    const shift=(list.length%6)*22;
-    list.push({...structuredClone(n),id:make(n.kind).id,inputs:[],x:35+shift,y:240+shift});
-  });
-}
-function library(){
-  $("library").replaceChildren();
-  const i=$("level").selectedIndex;
-  const items=i===2?mine:Object.keys(titles).filter(k=>k!=="group"&&(i? !standardKinds.includes(k):standardKinds.includes(k))).map(make);
-  for(const n of items){
-    const label=n.label||titles[n.kind];
-    if((label+n.kind).includes($("search").value)){
-      const b=button($("library"),label,()=>add(n));
-      if(i===2)b.oncontextmenu=e=>{
-        e.preventDefault();
-        menuAt(e.clientX,e.clientY,area=>button(area,"删除此模块",()=>{
-          const idx=mine.indexOf(n);if(idx>=0){mine.splice(idx,1);try{localStorage.setItem("gmBlocks",JSON.stringify(mine));}catch{}library();}
-        }));
-      };
-    }
-  }
-  if(typeof gwTranslateDom==="function")gwTranslateDom(dlLang(),$("library"));
-}
+function library(){renderCatalog();}
 function render(){
   if(!current)return;
+  syncToolWindows();
   const grp=activeGroup(),list=activeList();
   const crumbs=$("crumbs");crumbs.replaceChildren();
   crumbs.hidden=!(current.scope?.length);
@@ -548,8 +549,8 @@ function render(){
       walk=g.sub.nodes;
     });
   }
-  const board=$("board"),w=Math.max(960,board.parentElement.clientWidth),counts=[0,0,0,0,0],positions=new Map();
-  $("lanes").style.minWidth=board.style.minWidth=w===960?"960px":"";
+  const board=$("board"),w=Math.max(960,board.parentElement.clientWidth,...list.map(n=>(n.x||0)+NODE_W+24)),counts=[0,0,0,0,0],positions=new Map();
+  $("lanes").style.minWidth=board.style.minWidth=w+"px";
   $("nodes").replaceChildren();$("wires").replaceChildren();
   let sizes,issue="";lastErr=null;
   try{sizes=graph().sizes;}catch(e){issue=e.message;lastErr=e;}
@@ -561,7 +562,11 @@ function render(){
   $("alignFix").hidden=!(lastErr?.align&&findGlobal(lastErr.nodeId));
   renderBudgetBar();
   document.querySelectorAll("[data-run],#new,#clone,#load,#save,#more").forEach(a=>a.disabled=busy);
-  $("stop").disabled=!busy;$("push").disabled=busy||!current.result||current.signature!==modelSig(plan);
+  $("organize").disabled=busy;
+  $("acceptTrial").hidden=$("discardTrial").hidden=!current.trial;
+  $("planMenu").disabled=busy;
+  $("save").disabled=busy||!!current.trial;
+  $("stop").disabled=!busy;$("push").disabled=busy||!!current.trial||!current.result||current.signature!==modelSig(plan);
   if(grp){
     (grp.inNames||["特征输入"]).forEach((nm,i)=>{
       const id="__in"+i,box=el($("nodes"),"div"),y=36+i*120;
@@ -582,7 +587,7 @@ function render(){
     const dims=grp?"子图内部":sizes?.get(n.id)?.join(" × ")||"待连线";
     button(box,"◎",()=>preview(n));
     el(box,"b",n.label||(n.branch?(n.branch==="grav"?"重力特征":"磁力特征"):titles[n.kind]));
-    el(box,"small",n.kind==="train"?(options.optimizer[plan.optimizer||"adamw"]+" · "+(plan.scheduler||"none")):n.kind==="loss"?"FP32　物理残差":n.kind==="group"?((n.sub?.nodes?.length||0)+" 层 · 双击编辑"):dims);
+    el(box,"small",n.kind==="train"?(options.optimizer[plan.optimizer||"adamw"]+" · "+(plan.scheduler||"none")):n.kind==="loss"?(plan.pinn?"物理残差":plan.heteroscedastic?"Gaussian NLL":plan.customLoss?"Python · "+plan.customLoss.slice(0,8):options.dataLoss[plan.dataLoss||"mse"]):n.kind==="group"?((n.sub?.nodes?.length||0)+" 层 · 双击编辑"):dims);
     params(n).slice(0,2).forEach(k=>field(box,n,k));
     if(n.kind!=="input"){
       const pt=portType(n,"in"),dot=el(box,"i");dot.className="in";dot.dataset.port=pt;
@@ -594,8 +599,7 @@ function render(){
     }
     box.ondblclick=e=>{
       if(e.target.closest("input,button"))return;
-      if(n.kind==="unet")unfold(n);
-      else if(n.kind==="group"){current.scope.push(n.id);selected=null;selectedSet.clear();render();}
+      selected=n.id;openTool("properties");
     };
     box.oncontextmenu=e=>{if(e.target.matches("input,select"))return;e.preventDefault();context(n,e.clientX,e.clientY);};
     box.onpointerdown=e=>{
@@ -613,17 +617,17 @@ function render(){
       }
       document.onpointermove=v=>{
         if(from){
-          const rect=board.getBoundingClientRect(),ax=x+NODE_W,ay=y+46,bx=v.clientX-rect.left,by=v.clientY-rect.top;
+          const rect=board.getBoundingClientRect(),ax=x+NODE_W,ay=y+46,bx=(v.clientX-rect.left)/(current.zoom||1),by=(v.clientY-rect.top)/(current.zoom||1);
           ghost?.setAttribute("d","M"+ax+" "+ay+" C"+(ax+38)+" "+ay+" "+(bx-38)+" "+by+" "+bx+" "+by);
           return;
         }
-        box.style.left=Math.max(8,x+v.clientX-sx)+"px";box.style.top=Math.max(0,y+v.clientY-sy)+"px";
+        box.style.left=Math.max(8,x+(v.clientX-sx)/(current.zoom||1))+"px";box.style.top=Math.max(0,y+(v.clientY-sy)/(current.zoom||1))+"px";
       };
       document.onpointerup=v=>{
         document.onpointermove=document.onpointerup=null;board.classList.remove("linking");ghost?.remove();
         if(from){
           const dest=find(v.target.closest(".node")?.dataset.id);
-          if(compatible(n,dest))edit(()=>dest.inputs=["merge","add"].includes(dest.kind)?[...new Set([...dest.inputs,n.id])]:[n.id]);
+          if(compatible(n,dest))edit(()=>dest.inputs=(["merge","add"].includes(dest.kind)||dest.kind==="group"&&dest.inNames?.length>1)?[...new Set([...dest.inputs,n.id])].slice(0,dest.inNames?.length??4):[n.id]);
           else render();
         }else if(Math.abs(v.clientX-sx)+Math.abs(v.clientY-sy)>3)edit(()=>{n.x=box.offsetLeft;n.y=box.offsetTop;});
         else {inspect(n);box.focus({preventScroll:true});}
@@ -637,7 +641,11 @@ function render(){
       const a=positions.get(id);if(!a)continue;
       const path=document.createElementNS("http://www.w3.org/2000/svg","path");
       const x=a.x+NODE_W,y=a.y+46,z=b.y+46;
-      path.setAttribute("d","M"+x+" "+y+" C"+(x+38)+" "+y+" "+(b.x-38)+" "+z+" "+b.x+" "+z);
+      const bend=y<z?z-66:y+98;
+      const d=b.x>x+12?"M"+x+" "+y+" C"+(x+38)+" "+y+" "+(b.x-38)+" "+z+" "+b.x+" "+z:
+        "M"+x+" "+y+" h13 V"+bend+" H"+(b.x-13)+" V"+z+" h13";
+      path.setAttribute("d",d);
+      path.dataset.from=id;path.dataset.to=n.id;
       const pt=portType(find(id),"out");
       if(pt)path.setAttribute("title",portLabels[pt]);
       path.oncontextmenu=e=>{
@@ -660,23 +668,28 @@ function monitor(){
   const history=current.history.slice(-5000),plot=$("plot");plot.replaceChildren();
   const fields=["loss","data","physics","cross","val"],colors=["#327ca8","#528776","#c58336","#a55e85","#8686c7"];
   $("metrics").replaceChildren();
-  const log=v=>Math.log10(Math.max(v,1e-10));
-  const vals=history.flatMap(h=>fields.filter(k=>h[k]>0).map(k=>log(h[k])));
+  const raw=history.flatMap(h=>fields.map(k=>h[k]).filter(Number.isFinite));
+  const linear=raw.some(v=>v<=0);
+  $("scaleLabel").textContent=linear?toolText("损失　线性轴","Loss   linear"):toolText("损失　对数轴","Loss   log10");
+  const log=v=>linear?v:Math.log10(v);
+  const vals=raw.map(log);
   const lo=Math.min(...vals,0),hi=Math.max(...vals,0);
   fields.forEach((k,i)=>{
     el($("metrics"),"span",["总损失  ","模型  ","物理  ","交叉  ","验证  "][i]).style.color=colors[i];
     const line=document.createElementNS("http://www.w3.org/2000/svg","polyline");
     line.style.cssText="stroke:"+colors[i]+";stroke-width:2;fill:none";
-    line.setAttribute("points",history.map((r,j)=>[j*490/Math.max(1,history.length-1),130-124*(log(r[k])-lo)/(hi-lo||1)].join(",")).join(" "));
-    if(history.some(r=>r[k]>0))plot.append(line);
+    line.setAttribute("points",history.flatMap((r,j)=>!Number.isFinite(r[k])?[]:[j*490/Math.max(1,history.length-1),130-124*(log(r[k])-lo)/(hi-lo||1)].join(",")).join(" "));
+    if(history.some(r=>Number.isFinite(r[k])))plot.append(line);
     if(i===0&&history.length){
-      for(const [y,text] of [[15,hi.toFixed(1)],[128,lo.toFixed(1)],[150,"轮次 "+history[0].epoch+" – "+history.at(-1).epoch]]){
+      for(const [y,text] of [[15,hi.toPrecision(3)],[128,lo.toPrecision(3)],[150,"轮次 "+history[0].epoch+" – "+history.at(-1).epoch]]){
         const t=document.createElementNS("http://www.w3.org/2000/svg","text");
         t.setAttribute("x",y===150?180:-45);t.setAttribute("y",y);t.setAttribute("fill","currentColor");t.textContent=text;plot.append(t);
       }
     }
   });
   $("compare").replaceChildren();
+  if(current.fault)drawFault(current.fault);
+  if(!current.fault&&!baseline&&!tabs.some(t=>t.result))el($("compare"),"p",toolText("训练或推理后显示物性分布","Run training or inference to see results"));
   const calBox=$("calBox"),cal=current.result?.meta?.calibration;
   calBox.replaceChildren();calBox.hidden=!cal;
   if(cal){
@@ -700,7 +713,7 @@ function monitor(){
     pix.forEach((v,j)=>{ctx.fillStyle="hsl("+(v>0?12:210)+" 65% "+(97-55*Math.abs(v)/peak)+"%)";ctx.fillRect(j%baseline.nx,Math.floor(j/baseline.nx),1,1);});
     el(bArea,"small","RMSE: "+(baseline.errors||[]).map(v=>v.toPrecision(3)).join(" / "));
   }
-  const ptTab=tabs.find(t=>t.result&&t.result.kind!=="onnx")||(current.ptResult?{grid:current.grid,result:current.ptResult}:null);
+  const ptTab=current.ptResult?{grid:current.ptGrid,result:current.ptResult}:tabs.find(t=>t.result&&t.result.kind!=="onnx");
   const oxTab=tabs.find(t=>t.result&&t.result.kind==="onnx");
   if(current.ptResult&&current.result?.kind==="onnx"){
     const pa=el($("compare"),"div"),pm=current.ptResult.meta;
@@ -708,21 +721,21 @@ function monitor(){
     if(pm.modelMeta?.weightsSha256)el(pa,"small","PT "+pm.modelMeta.weightsSha256.slice(0,8)+" · ep "+pm.epoch);
     el(pa,"small","RMSE: "+pm.errors.map(v=>v.toPrecision(3)).join("/"));
   }
-  for(const t of tabs)if(t.result){
+  for(const t of reviewRuns())if(t.result){
     const area=el($("compare"),"div"),{meta,values,config}=t.result;
     const kindLbl=t.result.kind==="onnx"?"[ONNX] ":"[PyTorch] ";
     const tag=(meta.outputMode==="mvi"?" · MVI TMI RMSE "+meta.errors[0].toPrecision(3):"")+(meta.constraints?.count?(" · 固定"+meta.constraints.count+"格(误差"+meta.constraints.maxError.toExponential(0)+")"):"");
-    el(area,"b",kindLbl+config.name+"　"+meta.seconds.toFixed(1)+" s"+tag);
+    el(area,"b",kindLbl+config.name+"　"+(t.grid.lineName||"")+"　"+meta.seconds.toFixed(1)+" s"+tag);
     if(meta.modelMeta?.weightsSha256||meta.modelMeta?.onnxSha256){
       const hs=meta.modelMeta.onnxSha256?"ONNX "+meta.modelMeta.onnxSha256.slice(0,8):"PT "+meta.modelMeta.weightsSha256.slice(0,8);
       el(area,"small",hs+" · ep "+meta.epoch+(meta.stoppedEarly?" (早停@"+meta.bestEpoch+")":""));
     }
-    if(baseline?.errors?.length&&meta.errors?.length&&t.grid.channels.length===baseline.errors.length){
+    if(baseline?.fingerprint&&baseline.fingerprint===t.grid.fingerprint&&baseline.errors?.length&&meta.errors?.length&&t.grid.channels.length===baseline.errors.length){
       const delta=meta.errors.map((e,i)=>(e-baseline.errors[i]).toPrecision(2)).join("/");
       el(area,"small","较传统 RMSE Δ: "+delta);
     }
     const chEq=JSON.stringify(ptTab?.result?.meta?.outputChannels||ptTab?.grid?.channels)===JSON.stringify(meta.outputChannels||t.grid.channels);
-    if(t===oxTab&&ptTab&&ptTab.grid.m===t.grid.m&&ptTab.grid.n===t.grid.n&&chEq&&ptTab.result.meta.outputMode===meta.outputMode){
+    if(t===oxTab&&gridMatches(ptTab,t)&&ptTab.grid.m===t.grid.m&&ptTab.grid.n===t.grid.n&&chEq&&ptTab.result.meta.outputMode===meta.outputMode){
       const len=(meta.outputChannels||t.grid.channels).length*t.grid.m;
       let md=0;for(let j=0;j<len;j++)md=Math.max(md,Math.abs(values[j]-ptTab.result.values[j]));
       el(area,"small","PyTorch↔ONNX 最大差: "+md.toExponential(2));
@@ -730,8 +743,9 @@ function monitor(){
     const {nx,ny,nz}=config,volume=config.volume,sy=volume?ny:nz,m=nx*sy*(volume?nz:1);
     const outChs=meta.outputChannels||t.grid.channels,c=outChs.length;
     const canvas=el(area,"canvas");canvas.width=nx;canvas.height=sy;
+    const legend=el(area,"div");legend.className="scaleBar";
     const ctx=canvas.getContext("2d"),select=el(area,"select"),views=[];
-    outChs.forEach((k,i)=>views.push({label:k+(meta.outputMode==="mvi"?" (A/m)":" RMSE "+meta.errors[i].toPrecision(3)),base:i*m,isVol:volume}));
+    outChs.forEach((k,i)=>views.push({label:k+(meta.outputMode==="mvi"?" (A/m)":" RMSE "+meta.errors[i].toPrecision(3)+(k==="grav"?" mGal":" nT")),base:i*m,isVol:volume}));
     if(meta.uncertainty&&meta.mcOffset!=null)outChs.forEach((k,i)=>views.push({label:k+" MC Dropout 认知标准差",base:meta.mcOffset+i*m,isVol:volume}));
     else if(meta.uncertainty)outChs.forEach((k,i)=>views.push({label:k+" MC Dropout 认知标准差",base:c*(m+t.grid.n)+i*m,isVol:volume}));
     if(meta.hasHetero&&meta.aleatoricOffset!=null){
@@ -742,6 +756,10 @@ function monitor(){
     views.forEach(v=>el(select,"option",v.label));
     if(meta.ftgRms?.length)el(area,"small","FTG RMS(E): "+meta.ftgRms.map(v=>v.toPrecision(2)).join("/"));
     const slider=el(area,"input");slider.type="range";slider.min=0;slider.max=nz-1;slider.value=0;slider.hidden=!volume;
+    const cursor=el(area,"small");
+    const scale=el(area,"input");scale.type="range";scale.min=1;scale.max=4;scale.step=.25;scale.value=1;scale.title="显示倍率";
+    const wrap=el(area,"div");wrap.className="sliceFrame";area.insertBefore(wrap,legend);wrap.append(canvas);
+    scale.oninput=()=>canvas.style.width=scale.value*100+"%";
     function draw(){
       const v=views[select.selectedIndex]||views[0];
       const h=v.isSurf?(volume?ny:1):sy;
@@ -752,16 +770,29 @@ function monitor(){
         ctx.fillStyle="hsl("+(val>0?12:210)+" 65% "+(97-55*Math.abs(val)/max)+"%)";ctx.fillRect(j%nx,Math.floor(j/nx),1,1);
       });
       slider.hidden=!v.isVol;
+      cursor.textContent="移动指针查看网格坐标与数值";
+      canvas.onpointermove=e=>{
+        const box=canvas.getBoundingClientRect();
+        const ix=Math.floor((e.clientX-box.left)*nx/box.width),iy=Math.floor((e.clientY-box.top)*h/box.height);
+        const [x,y,top]=t.grid.origin||[0,0,0],[dx,dy,dz]=t.grid.grid;
+        const where=["X "+(x+(ix+.5)*dx).toFixed(2)];
+        if(volume)where.push("Y "+(y+(iy+.5)*dy).toFixed(2));
+        if(!v.isSurf)where.push("Z "+(top-((v.isVol?Number(slider.value):iy)+.5)*dz).toFixed(2));
+        cursor.textContent=where.join("　")+" m　"+pixels[iy*nx+ix]?.toPrecision(6);
+      };
+      legend.textContent="−"+max.toPrecision(3)+"     /     0     /     +"+max.toPrecision(3)+(v.isVol?"　Z "+(+slider.value+1)+"/"+nz:"");
       canvas.title=(v.isVol?"切片 "+(+slider.value+1)+"　":"")+"色阶 ±"+max.toPrecision(4);
     }
     select.onchange=slider.oninput=draw;draw();
   }
   if(searchResults.length){
     const tbl=el($("compare"),"table");tbl.className="cmpTable";
-    const hdr=el(tbl,"tr");["参数组合","学习率","物理","平滑","优化器","调度","RMSE","耗时"].forEach(h=>el(hdr,"th",h));
+    tbl.classList.add("scanTable");
+    const hdr=el(tbl,"tr");["参数组合","学习率","物理","平滑","优化器","调度","RMSE","耗时","操作"].forEach(h=>el(hdr,"th",h));
     for(const r of [...searchResults].sort((a,b)=>(a.rmse??1e9)-(b.rmse??1e9))){
       const tr=el(tbl,"tr");
-      [r.name,r.lr,r.physics,r.smooth,r.optimizer,r.scheduler,r.rmse!=null?r.rmse.toPrecision(3):"—",r.seconds.toFixed(1)+"s"].forEach(v=>el(tr,"td",String(v)));
+      [r.name,r.lr,r.physics,r.smooth,r.optimizer,r.scheduler,r.rmse!=null?r.rmse.toPrecision(3)+(r.scheme.grid.channels[0]==="grav"?" mGal":" nT"):"—",r.seconds.toFixed(1)+"s"].forEach(v=>el(tr,"td",String(v)));
+      button(el(tr,"td"),"打开为方案",()=>openScanned(r)).disabled=busy;
     }
   }
 }
@@ -781,55 +812,87 @@ function openSearchDialog(){
     const lrs=nums($("srchLr").value).filter(v=>v>=1e-6&&v<=.1);
     const phys=nums($("srchPhys").value).filter(v=>v<=100);
     const sms=nums($("srchSmooth").value).filter(v=>v<=50);
-    const opts=strs($("srchOpt").value,["adamw","adam","sgd"]);
-    const schs=strs($("srchSched").value,["none","cosine","plateau"]);
+    const opts=strs($("srchOpt").value,["adamw","adam","sgd","rmsprop","adagrad"]);
+    const schs=strs($("srchSched").value,["none","cosine","plateau","step","exponential"]);
     const combos=[];
     for(const lr of lrs)for(const p of phys)for(const sm of sms)for(const o of opts)for(const sc of schs)combos.push({lr,physics:p,smooth:sm,optimizer:o,scheduler:sc});
     if(!combos.length)return srchErr("请输入有效的多参数搜索范围");
     if(combos.length>12)return srchErr("搜索组合 "+combos.length+" 超过上限 12 组，请精简参数");
-    if(tabs.length+combos.length>12)return srchErr("剩余标签不足 "+combos.length+" 个，请关闭部分方案");
     $("searchDialog").close();
-    searchResults=[];inSearch=true;
-    queue=combos.map((c,i)=>({...structuredClone(plan),...c,name:"S"+(i+1)+" lr="+c.lr+" "+c.optimizer}));
-    addTab(queue.shift());return run("trial");
+    const candidates=combos.map((c,i)=>({...structuredClone(plan),...c,name:"S"+(i+1)+" lr="+c.lr+" "+c.optimizer}));
+    startScan(candidates);
   };
 }
 function run(task){
   if(busy)return;
+  if(current.trial)return status("请先采用或放弃试跑权重");
   try{
     const {list}=graph();
     if(list.some(n=>n.branch)&&plan.target!=="both")throw Error("分场特征需使用重磁联合通道");
     if(plan.mc>1&&!list.some(n=>n.kind==="dropout"))throw Error("随机推理需要随机失活积木");
+    for(const key of list.filter(n=>n.kind==="custom").map(n=>n.plugin).concat(plan.customLoss||[])){
+      if(!verifiedPlugins.has(key))throw Error("模块未授权，请通过方案菜单验证原始 Python 文件");
+      if(plan.amp||["onnx","export","hetero_batch","generalize"].includes(task))throw Error("自定义插件当前只支持单工区 PyTorch FP32");
+    }
     if(task==="hetero_batch"||task==="generalize"){
       busy=true;render();status("请选择多工区 JSON 清单");
       return post("multiSurvey",{task,slot:current.slot,plan:structuredClone(plan)});
     }
     if(task==="search")return openSearchDialog();
     if(task==="scan"){
-      if(tabs.length>9)throw Error("扫描需要 3 个空余标签");
-      searchResults=[];inSearch=true;
-      queue=[.5,1,2].map(f=>({...structuredClone(plan),lr:Math.min(.1,plan.lr*f),name:"学习率 "+Math.min(.1,plan.lr*f)}));
-      addTab(queue.shift());return run("trial");
+      const candidates=[.5,1,2].map(f=>({...structuredClone(plan),lr:Math.min(.1,plan.lr*f),name:"学习率 "+Math.min(.1,plan.lr*f)}));
+      return startScan(candidates);
     }
+    if((plan.pinn||plan.heteroscedastic)&&(plan.dataLoss||"mse")!=="mse")throw Error("无标签和异方差模式使用专用目标，请恢复默认监督损失");
     if(plan.amp&&envInfo?.ok&&!envInfo.packages?.torch?.cudaAvailable&&["train","trial","resume","tune"].includes(task))
       throw Error("当前解释器无法使用 CUDA。请在环境中选择 GPU 版 PyTorch，或关闭混合精度。");
-    current.task=task;
-    if(task==="onnx"&&current.result?.kind==="pytorch"&&current.signature===modelSig(plan))current.ptResult=current.result;
-    if(!["infer","resume","export","batch","onnx"].includes(task)){current.history=[];current.ptResult=null;}current.result=null;busy=true;
-    $("monitor").hidden=false;status("正在检查当前工区…");render();monitor();
-    post("run",{slot:current.slot,task,plan:structuredClone(plan)});
-  }catch(e){busy=false;status(e.message);}
+    const slot=beginLearningRun(task);
+    if(task==="onnx"&&current.result?.kind==="pytorch"&&current.signature===modelSig(plan)){current.ptResult=current.result;current.ptGrid=current.grid;}
+    if(!["infer","resume","export","batch","onnx"].includes(task)){current.history=[];current.ptResult=null;}busy=true;
+    status("正在检查当前工区…");render();monitor();
+    post("run",{slot,task,expected:current.expected,plan:structuredClone(plan)});
+  }catch(e){finishLearningRun("error",e.message);busy=false;finishScan();status(e.message);}
 }
 const save=name=>post("save",{slot:current.slot,name,plan:{plan,slot:current.slot,grid:current.grid}});
 host.addEventListener("message",({data:d})=>{
+  if(d.event==="faultInput"&&current?.pending?.task==="fault"){
+    current.pending.input={...d,lineName:current.pending.fault.demo?"断层合成示例":"外部 NPZ"};return;
+  }
+  if(d.event==="faultEpoch"){
+    status("断层分类　"+d.epoch+" 轮　交叉熵 "+d.ce.toPrecision(4)+"　Dice 损失 "+d.dice.toPrecision(4));return;
+  }
+  if(d.event==="faultDone"&&current?.pending?.task==="fault"){
+    current.fault={...d,slot:current.pending.slot,input:current.pending.input,demo:current.pending.fault.demo};
+    busy=false;finishLearningRun("success");render();monitor();openTool("results");
+    status("断层分类完成，已验证 "+d.count+" 幅剖面");return;
+  }
+  if(d.event==="historyRecord"){receiveHistory(d);return;}
+  if(d.event==="historyWarning"){$("runWarnings").textContent=d.text;status(d.text);return;}
+  if(d.event==="runContext"){runContext=d.context;if($("runsDialog").open)openRunList(false);return;}
   if(d.event==="ready"){
     info=d;$("line").textContent=d.line;$("hint").textContent=d.crs+"　"+(d.gravity?"重力已就绪  ":"")+(d.magnetic?"磁力已就绪  ":"")+"平面测点 "+d.stations+"　请先在主窗口导入相应观测";
     if(typeof gwTranslateDom==="function")gwTranslateDom(dlLang(),$("start"));
     return;
   }
   if(d.event==="baseline"){baseline=d;if(current)monitor();return;}
+  if(d.event==="moduleDrop"){routedDrop(d);return;}
+  if(d.event==="pluginsCleared"){verifiedPlugins.clear();library();status("已清除当前会话的插件授权");return;}
+  if(d.event==="pluginReady"){
+    const item=d.role==="layer"?{...make("custom"),plugin:d.key}:{setting:"customLoss",kind:"loss",value:d.key};
+    verifiedPlugins.set(d.key,{...item,label:d.label});$("level").value="11";$("search").value="";
+    library();openTool("library");status("试运行通过 "+d.label+"　"+d.key.slice(0,12));return;
+  }
+  if(d.event==="module"){
+    try{if(!busy)moduleIO.install(d.doc);}catch(e){status(e.message)}
+    return;
+  }
   if(d.event==="load"){
-    try{const p=d.plan;addTab(p.plan,p.slot);current.grid=p.grid;}catch(e){status(e.message);}
+    if(busy)return;
+    try{const p=d.plan;if(!p?.plan||typeof p.slot!=="string")throw Error("方案缺少编号");
+      const existing=tabs.find(t=>t.slot===p.slot);
+      if(existing){activate(existing);$("start").close();}
+      else if(tabs.length<12){addTab(p.plan,p.slot);rememberScheme({plan:p.plan,slot:p.slot});}
+      else status("请先关闭一个方案");}catch(e){status(e.message);}
   }
   if(d.event==="surveyReport"){
     busy=false;render();
@@ -857,12 +920,14 @@ host.addEventListener("message",({data:d})=>{
   if(d.event==="settings"){applyDlSettings(d.settings);return;}
   if(d.event==="env"){envInfo=d;renderEnv();if(current)render();return;}
   if(d.event==="budget"){current.budget=d;renderBudgetBar();return;}
-  if(d.event==="grid")current.grid=d;
+  if(d.event==="grid"&&current.pending)current.pending.input=d;
   if(d.event==="error"||d.event==="samples"||d.event==="cancelled"){
-    queue=[];inSearch=false;busy=false;render();status(d.message||"已生成 "+d.size+" 个样本");
+    if(!current){$("hint").textContent=d.message;return;}
+    finishLearningRun(d.event,d.message);busy=false;finishScan();render();monitor();status(d.message||"已生成 "+d.size+" 个样本");
     if(d.event==="samples")save("samples.gmdata");
   }
-  if(d.event==="status")status(d.text);
+  if(d.savedPlan){const t=tabs.find(v=>v.slot===d.savedPlan.slot);if(t)t.saved=JSON.stringify(d.savedPlan.plan);rememberScheme({plan:d.savedPlan.plan,slot:d.savedPlan.slot});}
+  if(d.event==="status"){if(current?.pending&&/回退|内存不足|警告|未收敛/.test(d.text))current.pending.warnings.push(d.text);status(d.text);}
   if(d.event==="epoch"){
     current.history.push(d);
     const mem=d.memory?("显存 "+d.memory.toFixed(0)+" MiB"+(d.cudaReserved?" / 保留 "+d.cudaReserved.toFixed(0):"")):("RSS "+(d.ramMiB?d.ramMiB.toFixed(0)+" MiB":"CPU"));
@@ -875,13 +940,14 @@ host.addEventListener("sharedbufferreceived",e=>{
   const buf=e.getBuffer();
   try{
     current.result={meta:e.additionalData.dlOutput,values:new Float64Array(buf).slice(),config:structuredClone(plan),kind:current.task==="onnx"?"onnx":"pytorch"};
-    current.signature=modelSig(plan);busy=false;
-    if(inSearch)searchResults.push({name:plan.name,lr:plan.lr,physics:plan.physics,smooth:plan.smooth,optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none",rmse:current.result.meta.errors?.[0],seconds:current.result.meta.seconds});
+    current.grid=current.pending?.input??current.grid;
+    current.signature=modelSig(plan);busy=false;finishLearningRun("success");
+    if(inSearch)searchResults.push({scheme:current,name:plan.name,lr:plan.lr,physics:plan.physics,smooth:plan.smooth,optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none",rmse:current.result.meta.errors?.[0],seconds:current.result.meta.seconds});
     render();monitor();
-    status("已完成　"+current.result.meta.epoch+" 轮　结果可推回独立测线");
+    status("已完成　"+current.result.meta.epoch+" 轮　"+(current.trial?"可采用或放弃本次试跑":"结果可推回独立测线"));
     if(current.result.meta.batch.length)status("已完成 "+(1+current.result.meta.batch.length)+" 条剖面，当前预览第一条。推回将同时新增全部结果。");
-    if(queue.length){addTab(queue.shift());run("trial");return;}
-    inSearch=false;
+    if(queue.length)return nextScan();
+    if(inSearch){finishScan();status("扫描完成，请在结果分析中选择方案");return;}
     if(current.task==="export")save("network.onnx");
   }finally{host.releaseBuffer(buf);}
 });
@@ -921,19 +987,26 @@ $("alignFix").onclick=()=>{
   }
 };
 $("board").onpointerdown=e=>{
+  if(e.button===1||(e.button===0&&e.altKey)){
+    e.preventDefault();
+    const frame=$("board").parentElement,x=e.clientX+frame.scrollLeft,y=e.clientY+frame.scrollTop;
+    document.onpointermove=v=>frame.scrollTo(x-v.clientX,y-v.clientY);
+    document.onpointerup=()=>{document.onpointermove=document.onpointerup=null};
+    return;
+  }
   if(busy||e.button||e.target.closest(".node,path"))return;
-  const rect=$("board").getBoundingClientRect(),sx=e.clientX-rect.left,sy=e.clientY-rect.top,mq=$("marquee");
+  const rect=$("board").getBoundingClientRect(),sx=(e.clientX-rect.left)/(current.zoom||1),sy=(e.clientY-rect.top)/(current.zoom||1),mq=$("marquee");
   if(!e.shiftKey)selectedSet.clear();
   mq.hidden=false;mq.style.cssText="left:"+sx+"px;top:"+sy+"px;width:0;height:0";
   document.onpointermove=v=>{
-    const cx=v.clientX-rect.left,cy=v.clientY-rect.top;
+    const cx=(v.clientX-rect.left)/(current.zoom||1),cy=(v.clientY-rect.top)/(current.zoom||1);
     mq.style.left=Math.min(sx,cx)+"px";mq.style.top=Math.min(sy,cy)+"px";
     mq.style.width=Math.abs(cx-sx)+"px";mq.style.height=Math.abs(cy-sy)+"px";
   };
   document.onpointerup=v=>{
     document.onpointermove=document.onpointerup=null;mq.hidden=true;
-    const x0=Math.min(sx,v.clientX-rect.left),y0=Math.min(sy,v.clientY-rect.top);
-    const x1=Math.max(sx,v.clientX-rect.left),y1=Math.max(sy,v.clientY-rect.top);
+    const x0=Math.min(sx,(v.clientX-rect.left)/(current.zoom||1)),y0=Math.min(sy,(v.clientY-rect.top)/(current.zoom||1));
+    const x1=Math.max(sx,(v.clientX-rect.left)/(current.zoom||1)),y1=Math.max(sy,(v.clientY-rect.top)/(current.zoom||1));
     if(x1-x0>6||y1-y0>6){
       for(const dom of document.querySelectorAll("#nodes .node[data-id]")){
         const nx=dom.offsetLeft,ny=dom.offsetTop,nw=dom.offsetWidth,nh=dom.offsetHeight;
@@ -946,11 +1019,17 @@ $("board").onpointerdown=e=>{
 $("clone").onclick=()=>addTab({...structuredClone(plan),name:plan.name+" 副本"});
 $("save").onclick=()=>save("plan.gmnet.json");$("load").onclick=()=>post("load");
 $("settings").onclick=()=>{if(current){inspect();render();}};
-$("toggle").onclick=()=>$("monitor").hidden=!$("monitor").hidden;
-$("stop").onclick=()=>post("cancel");$("push").onclick=()=>post("push",{slot:current.slot,ticket:current.result.meta.ticket});
+bindLearningTools();bindSessions();bindCanvas();
+$("stop").onclick=()=>post("cancel");$("push").onclick=()=>{
+  if(busy||current.trial||!current.result)return;
+  const names=[current.grid.lineName,...(current.result.meta.batch||[]).map(v=>v.name||v.lineName||"批量测线")];
+  if(confirm("向来源工区新增 "+names.length+" 条独立测线？\n"+names.map(n=>"DL　"+current.result.config.name+"　"+n).join("\n")))
+    post("push",{slot:current.slot,ticket:current.result.meta.ticket});
+};
 for(const b of document.querySelectorAll("[data-run]"))b.onclick=()=>run(b.dataset.run);
 $("more").onchange=e=>{
   const v=e.target.value;e.target.value="";
+  if(v==="fault")return showFaultDialog();
   if(v==="import")post("import",{slot:current.slot});
   else if(v.includes("."))save(v);else if(v)run(v);
 };

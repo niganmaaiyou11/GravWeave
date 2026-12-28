@@ -218,8 +218,8 @@ async function fieldWizard(sample){
       const report=fit?"<p>闭环线性零漂 "+fmt(fit.slope,6)+" mGal/h，基站残差 RMS "+fmt(fit.rms,6)+" mGal</p>":"";
       dialog("野外改正预览",summary+report+"<p>新增独立测线，保留原读数。各项改正可在处理链中单独启停。明细固定为本次计算值。</p>","新增测线",()=>{
         check(source===p,"工区已变化");
-        if(!source){load(line);saved="";updateDirty();setStage(1);return;}
-        change(q=>q.lines.push(line),"已添加野外测线");activateLine(line.id);setStage(1);
+        if(!source){load(line);saved="";updateDirty();showProcessingResults();return;}
+        change(q=>q.lines.push(line),"已添加野外测线");activateLine(line.id);showProcessingResults();
       });
       $("actions").prepend(mkButton("导出明细",()=>exportField(line.fieldLog).catch(reportFailure)));
     },0);

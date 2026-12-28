@@ -85,11 +85,14 @@ for ($i=0; $i -lt $sizes.Length; $i++) {
 foreach ($image in $images) { $writer.Write([byte[]]$image) }
 $writer.Dispose()
 $compiler="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$assets = @('i18n.js','settings.html','settings.css','settings.js','palettes.js','presentation.js','ops.js','ui-wiring.js','streaming.js','qc.js','tensor.js','dl_engine.py','learning.js','dl.html','dl.css','dl.js','cont.html','cont.css','cont.js','fft.bundle.js','hub.js' ,'polyhedron.js','composer.js','igrf14coeffs.txt','field.js','volume.js','pcg.js','channels.js','archive.js','plane.js','plane.bundle.js','workbench.js','workbench.css','platform.js','continuation.js','operations.js','platform.css','app.png','index.html','app.css','app.js','solver.js','analysis.js','imaging.js','survey-io.js','methods.js')
+$assets = @('workspace-view.js','survey-batch.js','survey-flow.js','commands.js','command-ui.js','command-ui.css','i18n.js','settings.html','settings.css','settings.js','palettes.js','presentation.js','ops.js','ui-wiring.js','streaming.js','qc.js','tensor.js','dl_engine.py','dl_extensions.py','learning.js','dl.html','dl-tools.js','dl-session.js','dl-modules.js','dl-panel.js','dl-panel.html','dl.css','dl.js','cont.html','cont.css','cont.js','fft.bundle.js','hub.js' ,'polyhedron.js','composer.js','igrf14coeffs.txt','field.js','volume.js','pcg.js','channels.js','archive.js','plane.js','plane.bundle.js','workbench.js','workbench.css','platform.js','continuation.js','operations.js','platform.css','app.png','index.html','app.css','app.js','solver.js','analysis.js','imaging.js','survey-io.js','methods.js')
 $options = @('/nologo',"/resource:$cache\field.dll,field.dll",'/optimize+','/platform:x64','/target:winexe','/codepage:65001',"/win32icon:$icon",
     "/win32manifest:$base\app.manifest",
     "/out:$target\dist\GravWeave.exe",'/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll',
     "/resource:$target\README.md,README.md","/resource:$wv\runtimes\win-x64\native\WebView2Loader.dll,WebView2Loader.dll")
+foreach ($example in 'example_layer.py','example_loss.py','example_layer.gmmodule.json','example_loss.gmmodule.json') {
+    $options += "/resource:$target\sdk\$example,$example"
+}
 foreach ($library in 'Core','WinForms') {
     $dll="Microsoft.Web.WebView2.$library.dll"
     $options += "/r:$wv\lib\net462\$dll"
@@ -97,11 +100,24 @@ foreach ($library in 'Core','WinForms') {
 }
 $options += "/resource:$target\notices\THIRD-PARTY.txt,THIRD-PARTY.txt"
 $options += "/resource:$target\notices\WebView2-LICENSE.txt,WebView2-LICENSE.txt"
-foreach ($asset in $assets) { $options += "/resource:$base\$asset,$asset" }
+# Preserve single-file training exports and Python isolated mode.
+$worker=[IO.File]::ReadAllText("$base/dl_engine.py")
+$helpers=[IO.File]::ReadAllText("$base/dl_training.py")
+$faultMarker='from dl_fault import run_fault'
+if(!$worker.Contains($faultMarker)){throw 'Missing fault helper import'}
+$worker=$worker.Replace($faultMarker,[IO.File]::ReadAllText("$base/dl_fault.py"))
+$worker=$worker.Replace("from dl_extensions import trusted_class",[IO.File]::ReadAllText("$base/dl_extensions.py"))
+$marker='from dl_training import check_training_options, make_optimizer, pointwise_loss'
+if(!$worker.Contains($marker)){throw 'Missing training helper import'}
+[IO.File]::WriteAllText("$cache/dl_engine.py",$worker.Replace($marker,$helpers),[Text.UTF8Encoding]::new($false))
+foreach ($asset in $assets) {
+    $folder=if($asset -eq 'dl_engine.py'){$cache}else{$base}
+    $options += "/resource:$folder\$asset,$asset"
+}
 foreach ($item in $assets) {
     if (!(Test-Path -LiteralPath "$base/$item")) {throw "Missing asset $item"}
 }
-& $compiler @options "$base\Desktop.cs" "$base\Archive.cs" "$base\ProjectDb.cs" "$base\Learning.cs" "$base\ContinuationView.cs" "$base\SettingsView.cs"
+& $compiler @options "$base\Desktop.cs" "$base\Archive.cs" "$base\ProjectDb.cs" "$base\Learning.cs" "$base\PluginReview.cs" "$base\ContinuationView.cs" "$base\SettingsView.cs" "$base\Preferences.cs" "$base\BatchExport.cs"
 if ($LASTEXITCODE -ne 0) { throw '编译失败' }
 
 Copy-Item "$cache/field.dll" "$target/sdk/field.dll" -Force

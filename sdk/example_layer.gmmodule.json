@@ -1,0 +1,18 @@
+{
+  "apiVersion": 1,
+  "id": "studio.example.layer",
+  "version": "1.0.0",
+  "name": "Example Layer",
+  "author": "GravWeave",
+  "license": "NOASSERTION",
+  "kind": "layer",
+  "entry": "example_layer:Layer",
+  "sha256": "214f2a240da9cace521c11214655b446f4063b8015d9b9c4cc02d519a32436f1",
+  "minAppVersion": "0.2.2",
+  "dependencies": [
+    "torch>=2.6,<3"
+  ],
+  "onnxSupported": false,
+  "ampSupported": false,
+  "deterministic": true
+}

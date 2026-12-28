@@ -304,8 +304,11 @@ function opsCenterDialog() {
   const st = appJobQueue.stats();
   const jobs = appJobQueue.list();
   const logs = appLogger.exportEntries("info").slice(-40).reverse();
+  const english=document.documentElement.lang==="en";
+  const stateLabels=english?{queued:"Queued",running:"Running",stopping:"Stopping",cancelled:"Stopped",completed:"Complete",failed:"Failed",stale:"Stale"}:
+    {queued:"排队",running:"运行",stopping:"停止中",cancelled:"已停止",completed:"成功",failed:"失败",stale:"结果过期"};
   const jobRows = jobs.length
-    ? jobs.map(j => `<tr><td>${textEscape(j.label)}</td><td>${textEscape(j.status)}</td><td>${j.progress}%</td><td>${j.attempts}</td><td>${(j.status === "queued" || j.status === "running") ? `<button data-cancel-job="${textEscape(j.id)}">取消</button>` : textEscape(j.error || "—")}</td></tr>`).join("")
+    ? jobs.map(j => `<tr><td>${textEscape(j.label)}</td><td>${textEscape(stateLabels[j.status]||j.status)}</td><td>${j.progress}%</td><td>${j.attempts}</td><td>${(j.status === "queued" || j.status === "running") ? `<button data-cancel-job="${textEscape(j.id)}">取消</button>` : textEscape(j.error || "—")}</td></tr>`).join("")
     : '<tr><td colspan="5" style="text-align:center">暂无队列任务</td></tr>';
   const logRows = logs.length
     ? logs.map(l => `<tr><td>${textEscape(l.level)}</td><td>${textEscape(l.scope)}</td><td style="text-align:left">${textEscape(l.message)}</td></tr>`).join("")

@@ -1,7 +1,9 @@
 "use strict";
 // Bilingual UI dictionary (zh-CN / en-US) and shared desktop preferences store.
+let gwSessionPreferences=globalThis.gwNativePreferences||null;
 const GW_SETTINGS_KEY = "gw_settings_v1";
 const GW_DEFAULT_SETTINGS = {
+  cacheMiB: 1024,
   theme: "light",           // "light" | "dark"
   lang: "zh-CN",            // "zh-CN" | "en-US"
   fontSize: 13,             // 12 | 13 | 14
@@ -27,7 +29,9 @@ function gwLoadSettings() {
     const raw = localStorage.getItem(GW_SETTINGS_KEY);
     if (raw) stored = JSON.parse(raw) || {};
   } catch {}
-  const legacyNight = localStorage.getItem("scheme") === "night";
+  if(gwSessionPreferences)stored=gwSessionPreferences;
+  let legacyNight=false;
+  try{legacyNight=localStorage.getItem("scheme")==="night"}catch{}
   const merged = { ...GW_DEFAULT_SETTINGS, ...stored };
   if (!stored.theme) merged.theme = legacyNight ? "dark" : "light";
   if (!["light", "dark"].includes(merged.theme)) merged.theme = "light";
@@ -43,13 +47,15 @@ function gwLoadSettings() {
   if (!["gcv", "curve", "manual"].includes(merged.defaultDownMode)) merged.defaultDownMode = "gcv";
   const alpha = Number(merged.defaultDownAlpha);
   merged.defaultDownAlpha = Number.isFinite(alpha) && alpha >= 1e-8 && alpha <= 1 ? alpha : 0.0025;
+  merged.cacheMiB=[256,512,1024,2048,4096,8192].includes(Number(merged.cacheMiB))?Number(merged.cacheMiB):1024;
   return merged;
 }
 
 function gwSaveSettings(patch = {}) {
-  const next = { ...gwLoadSettings(), ...patch };
+  gwSessionPreferences={...gwLoadSettings(),...patch};
+  const next=gwLoadSettings();
   try {
-    localStorage.setItem(GW_SETTINGS_KEY, JSON.stringify(next));
+    localStorage.setItem(GW_SETTINGS_KEY, JSON.stringify(Object.fromEntries(Object.keys(GW_DEFAULT_SETTINGS).map(k=>[k,next[k]]))));
     localStorage.setItem("scheme", next.theme === "dark" ? "night" : "day");
   } catch {}
   return next;
@@ -390,7 +396,7 @@ function gwTranslateDom(lang = "zh-CN", root = document.body) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
-      if (!parent || skipTags.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
+      if (!parent || skipTags.has(parent.tagName) || parent.closest("[data-gw-fixed]")) return NodeFilter.FILTER_REJECT;
       if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     }
@@ -409,7 +415,7 @@ function gwTranslateDom(lang = "zh-CN", root = document.body) {
     node.nodeValue = lang === "en-US" ? gwTr(node.__gwZh, "en-US") : node.__gwZh;
   }
   root.querySelectorAll("[title]").forEach(el => {
-    if (typeof el.title !== "string") return;
+    if (typeof el.title !== "string" || el.closest("[data-gw-fixed]")) return;
     if (el.dataset.gwTitleZh === undefined) {
       if (gwTr(el.title, "en-US") !== el.title || Object.hasOwn(GW_ZH_TO_EN, el.title.trim())) el.dataset.gwTitleZh = el.title;
       else return;

@@ -1,0 +1,90 @@
+"use strict";
+// View state is transient and keyed by line only within the current project.
+const GWWorkspaceView=(()=>{
+  const states=new Map(), tr=(a,b)=>document.documentElement.lang==="en"?b:a;
+  let activePanel=()=>"profile",pendingCamera=null,showLayers=false;
+  function attach(select,getActive){switchView=select;activePanel=getActive}
+  function reset(){states.clear();pendingCamera=null;showLayers=false;renderVolume?.resetLine?.()}
+  function save(){
+    states.set(p.id,{panel:activePanel(),domain:domain?.slice(),zScale:clone(zScale),selected,mode,view,displayLayer,
+      camera:renderVolume?.capture?.(p.id)||pendingCamera,collapsed:[...foldedGroups],sheet,drawer:!$("drawer").hidden,
+      planeDisplay,planeLines,planeRelief,visible:{...visible},track:$("surveyLayer")?.value});
+  }
+  function restore(){
+    const saved=states.get(p.id);
+    restorePlaneView();
+    if(!saved){redrawAux();return}
+    const [lo,hi]=extent;
+    if(saved.domain){
+      const a=Math.max(lo,saved.domain[0]),b=Math.min(hi,saved.domain[1]);
+      domain=b>a?[a,b]:[lo,hi];
+    }
+    zScale=saved.zScale;mode=saved.mode;view=saved.view;
+    selected=Math.max(0,Math.min(saved.selected,p.bodies.length-1));
+    displayLayer=saved.displayLayer;
+    foldedGroups.clear();for(const item of saved.collapsed)foldedGroups.add(item);
+    Object.assign(visible,saved.visible);
+    sheet=saved.sheet;$("drawer").hidden=!saved.drawer;
+    planeLines=saved.planeLines;planeRelief=saved.planeRelief;
+    if(p.plane&&(saved.planeDisplay!=="power"||p.plane.power))planeDisplay=saved.planeDisplay;
+    if(saved.track&&$("surveyLayer"))$("surveyLayer").value=saved.track;
+    pendingCamera=saved.camera;
+    switchView(saved.panel);
+    buildPanel();refresh();
+  }
+  function restoreCamera(){
+    if(pendingCamera){renderVolume.restore(pendingCamera);pendingCamera=null}
+  }
+  function context(anchor,id){
+    const items=["processing.profile.continuation","view.workspace.profile","layout.data.profile","processing.pipeline.batch"];
+    menu(anchor,items.map(k=>["blank",GWCommands.text(k,document.documentElement.lang==="en"),"",()=>{
+      if(k==="processing.pipeline.batch"){
+        GWSurveyBatch.open("batch",{ids:[id],keys:keys(),ops:["up","down"]});return;
+      }
+      if(id!==p.id)activateLine(id);
+      if(id===p.id)runCommand(k);
+    }]));
+    const caption=document.createElement("strong");
+    caption.textContent=tr("测线　","Line  ")+[p,...p.lines].find(s=>s.id===id)?.lineName;
+    $("menu").prepend(caption);
+  }
+  function render(tree){
+    const group=document.createElement("details");group.className="lineScope";
+    group.open=!foldedGroups.has("scope")&&!!p.lines.length;
+    group.ontoggle=()=>{if(group.isConnected&&p.lines.length)group.open?foldedGroups.delete("scope"):foldedGroups.add("scope")};
+    const title=document.createElement("summary");title.textContent=tr("工区资料 / 本视图","Workspace / layers");
+    group.append(title);tree.append(group);
+    const bar=document.createElement("div");bar.className="row";
+    function drawBody(){
+      group.replaceChildren(title,bar);bar.replaceChildren();
+      for(const [id,text] of [[false,tr("测线","Lines")],[true,tr("剖面图层","Profile layers")]]){
+        const b=mkButton(text,()=>{showLayers=id;drawBody()});b.classList.toggle("on",showLayers===id);bar.append(b);
+      }
+      const list=document.createElement("div");list.className="scopeList";group.append(list);
+      if(showLayers){
+        for(const [key,zh,en] of [["model","构造模型","Structures"],["observed","观测点","Observations"],["contours","等值线","Contours"],["geometry","单元边界","Body outlines"]]){
+          const label=document.createElement("label"),box=document.createElement("input");
+          box.type="checkbox";box.checked=visible[key];box.onchange=()=>{visible[key]=box.checked;if(!visible.model)setTool("read");draw()};
+          label.append(box,tr(zh,en));list.append(label);
+        }
+        return;
+      }
+      const batch=mkButton("",()=>runCommand("processing.pipeline.batch"),"stack");
+      const count=()=>batch.lastChild.textContent=GWSurveyBatch.checked.size?tr("批量延拓","Run batch")+" ("+GWSurveyBatch.checked.size+")":tr("选择批次…","Select batch…");
+      for(const line of [p,...p.lines]){
+        const row=document.createElement("div");row.className="row";
+        const box=document.createElement("input");box.type="checkbox";box.checked=GWSurveyBatch.checked.has(line.id);
+        box.setAttribute("aria-label",tr("批量选择 ","Select for batch ")+line.lineName);
+        box.onchange=()=>{if(box.checked)GWSurveyBatch.checked.add(line.id);else GWSurveyBatch.checked.delete(line.id);count()};
+        const b=mkButton(line.lineName||line.id,()=>activateLine(line.id));
+        b.title=line.lineName||line.id;b.dataset.lineId=line.id;b.classList.toggle("on",line.id===p.id);
+        b.oncontextmenu=e=>{e.preventDefault();context(b,line.id)};
+        b.onkeydown=e=>{if(e.key==="F10"&&e.shiftKey){e.preventDefault();context(b,line.id)}};
+        row.append(box,b);list.append(row);
+      }
+      count();group.append(batch);
+    }
+    drawBody();
+  }
+  return {attach,reset,save,restore,restoreCamera,render,active:()=>activePanel()};
+})();

@@ -180,7 +180,7 @@ function imagingConvergenceSummary(imaging) {
 }
 
 function buildScientificReport(ctx = {}) {
-  const software = ctx.software || "GravWeave beta v0.2 (0.2.0-beta)";
+  const software = ctx.software || "GravWeave beta v0.2.2 (0.2.2-beta)";
   const sources = Array.isArray(ctx.sources) && ctx.sources.length ? ctx.sources : ["未提供原始观测来源"];
   const params = ctx.params || {};
   const formulas = Array.isArray(ctx.formulas) && ctx.formulas.length ? ctx.formulas : [

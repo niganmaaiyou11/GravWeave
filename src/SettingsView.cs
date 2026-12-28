@@ -35,11 +35,11 @@ partial class Desktop {
         if (patch.ContainsKey("lang")) {
             uiEnglish = Convert.ToString(patch["lang"]) == "en-US";
             if (settingsForm != null && !settingsForm.IsDisposed)
-                settingsForm.Text = uiEnglish ? "Settings　GravWeave beta v0.2" : "设置　GravWeave beta v0.2";
+                settingsForm.Text = uiEnglish ? "Settings　GravWeave beta v0.2.2" : "设置　GravWeave beta v0.2.2";
             if (contForm != null && !contForm.IsDisposed)
-                contForm.Text = uiEnglish ? "Drape Continuation　GravWeave beta v0.2" : "沿地形延拓对比　GravWeave beta v0.2";
+                contForm.Text = uiEnglish ? "Drape Continuation　GravWeave beta v0.2.2" : "沿地形延拓对比　GravWeave beta v0.2.2";
             if (learning != null && !learning.IsDisposed)
-                learning.Text = uiEnglish ? "Deep Learning Inversion　GravWeave beta v0.2" : "深度学习反演　GravWeave beta v0.2";
+                learning.Text = uiEnglish ? "Deep Learning Inversion　GravWeave beta v0.2.2" : "深度学习反演　GravWeave beta v0.2.2";
         }
     }
 
@@ -49,8 +49,7 @@ partial class Desktop {
                 if (settingsForm.WindowState == FormWindowState.Minimized)
                     settingsForm.WindowState = FormWindowState.Normal;
                 settingsForm.Activate();
-                if (!IsDisposed && browser.CoreWebView2 != null)
-                    browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { settingsSync = true }));
+                SendPreferences();
                 return;
             }
             Rectangle work = Screen.FromControl(this).WorkingArea;
@@ -59,7 +58,7 @@ partial class Desktop {
             int w = Math.Min((int)(960 * scale), work.Width - (int)(60 * scale));
             int h = Math.Min((int)(660 * scale), work.Height - (int)(60 * scale));
             var win = settingsForm = new Form {
-                Text = uiEnglish ? "Settings　GravWeave beta v0.2" : "设置　GravWeave beta v0.2",
+                Text = uiEnglish ? "Settings　GravWeave beta v0.2.2" : "设置　GravWeave beta v0.2.2",
                 Icon = Icon,
                 AutoScaleMode = AutoScaleMode.None,
                 Width = Math.Min(Math.Max((int)(720 * scale), w), work.Width),
@@ -67,7 +66,7 @@ partial class Desktop {
                 MinimumSize = new Size(Math.Min((int)(680 * scale), work.Width), Math.Min((int)(460 * scale), work.Height)),
                 StartPosition = FormStartPosition.CenterParent
             };
-            var view = settingsView = new WebView2 { Dock = DockStyle.Fill };
+            var view = settingsView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor=PreferenceColor };
             win.Controls.Add(view);
             win.FormClosed += (s, e) => { settingsView = null; settingsForm = null; };
             win.Show(this);
@@ -92,7 +91,7 @@ partial class Desktop {
                 a.Response = type == null
                     ? env.CreateWebResourceResponse(null, 404, "Not Found", "")
                     : env.CreateWebResourceResponse(
-                        new MemoryStream(Program.Resource(key)), 200, "OK",
+                        new MemoryStream(DesktopResource(key)), 200, "OK",
                         "Content-Type: " + type + (type == "image/png" ? "" : "; charset=utf-8") + "\r\nCache-Control: no-store");
             };
             core.WebMessageReceived += (s, a) => {
@@ -117,14 +116,15 @@ partial class Desktop {
             var msg = json.Deserialize<Dictionary<string, object>>(raw);
             if (msg == null || !msg.ContainsKey("type")) return;
             string type = Convert.ToString(msg["type"]);
-            if (type == "ready") {
-                if (!IsDisposed && browser.CoreWebView2 != null)
-                    browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { settingsSync = true }));
+            if(type=="preference"&&msg.ContainsKey("name")){SetNativePreference(Convert.ToString(msg["name"]));}
+            else if (type == "ready") {
+                SendPreferences();
             } else if (type == "close") {
                 if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.Close();
             } else if (type == "update" && msg.ContainsKey("settings")) {
                 var patch = msg["settings"] as Dictionary<string, object>;
                 ApplyHostSettings(patch);
+                StorePreferences(patch);
                 if (!IsDisposed && browser.CoreWebView2 != null)
                     browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { settingsApply = msg["settings"] }));
                 ContPost(new { @event = "settings", settings = msg["settings"] });

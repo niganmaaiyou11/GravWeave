@@ -32,14 +32,14 @@ partial class Desktop {
             int w = Math.Min(1180, work.Width - 60);
             int h = Math.Min(720, work.Height - 60);
             var win = contForm = new Form {
-                Text = uiEnglish ? "Drape Continuation　GravWeave beta v0.2" : "沿地形延拓对比　GravWeave beta v0.2",
+                Text = uiEnglish ? "Drape Continuation　GravWeave beta v0.2.2" : "沿地形延拓对比　GravWeave beta v0.2.2",
                 Icon = Icon,
                 Width = Math.Min(Math.Max(860, w), work.Width),
                 Height = Math.Min(Math.Max(560, h), work.Height),
                 MinimumSize = new Size(Math.Min(860, work.Width), Math.Min(560, work.Height)),
                 StartPosition = FormStartPosition.CenterParent
             };
-            var view = contView = new WebView2 { Dock = DockStyle.Fill };
+            var view = contView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor=PreferenceColor };
             win.Controls.Add(view);
             win.FormClosed += (s, e) => { contView = null; contForm = null; };
             win.Show(this);
@@ -63,7 +63,7 @@ partial class Desktop {
                 a.Response = type == null
                     ? env.CreateWebResourceResponse(null, 404, "Not Found", "")
                     : env.CreateWebResourceResponse(
-                        new MemoryStream(Program.Resource(key)), 200, "OK",
+                        new MemoryStream(DesktopResource(key)), 200, "OK",
                         "Content-Type: " + type + "; charset=utf-8\r\nCache-Control: no-store");
             };
             core.WebMessageReceived += (s, a) => {

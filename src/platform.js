@@ -93,7 +93,7 @@ function inspector(){
   const [zmin,zmax]=limits(b.points.map(pt=>pt[1]));
   const detail=document.createElement("p");
   detail.className="dimensions";
-  detail.textContent=fmt(xmax-xmin,1)+" × "+fmt(zmax-zmin,1)+" m　"+fmt(Math.abs(ringArea(b.points)),1)+" m²　"+b.points.length+" 顶点";
+  detail.textContent=fmt(xmax-xmin,1)+" × "+fmt(zmax-zmin,1)+" m　"+fmt(Math.abs(ringArea(b.points)),1)+" m²　"+b.points.length+(document.documentElement.lang==="en"?" vertices":" 顶点");
   panel.append(detail);
   const box=propertyGroup(panel,"基础物性");
   const set=(key,v)=>change(q=>q.bodies[selected][key]=v,"更新 "+b.name);
@@ -131,11 +131,11 @@ function inspector(){
     heading.append(btn);
   }
   const info=document.createElement("div");info.className="magInfo";
-  info.textContent="Mr "+(b.Mr||0)+" A/m　N "+(b.demagTensor?"张量":b.demag||0)+"　"+(b.lockProp?"物性已锁":"物性自由");
+  info.textContent="Mr "+(b.Mr||0)+" A/m　N "+(b.demagTensor?"张量":b.demag||0)+"　"+(document.documentElement.lang==="en"?(b.lockProp?"Locked":"Free"):(b.lockProp?"物性已锁":"物性自由"));
   options.append(info);
 }
-function platformUpdate(){
-  inspector();
+function platformUpdate(stageOnly=false){
+  if(!stageOnly)inspector();
   $("left").classList.toggle("modelStage",activeStage===2);
   const tree=$("tree");tree.innerHTML='<div class="row"><h2>工区项目</h2><span class="grow"></span></div>';
   tree.firstChild.append(mkButton("",workspaceSettings,"edit"));
@@ -161,23 +161,14 @@ function platformUpdate(){
   }));
   const row=document.createElement("div");row.className="row actionrow";
   row.append(mkButton("添加测线",()=>openData("line"),"plus"),mkButton("方案 "+p.snapshots.length,snapshots,"layers"));
-  tree.append(row);
+  tree.append(row);GWWorkspaceView.render(tree);
   const stagePanel=$("stagePanel");
   stagePanel.hidden=activeStage===2;
   stagePanel.innerHTML="<h2>"+stages[activeStage]+"</h2>";
-  const items=[
-    ["导入地形","重力参考值","磁力参考值","平面测网导入","平面重磁测点","通道公式计算器","导出平面通道表","测点表","局部中值去飞点","等距重采样"],
-    ["曲面归算至水平面","向上延拓","正则化向下延拓","沿地形延拓对比图","平面网格化","二维 FFT","平面成果导出","平面示例","交点网络平差","移除平差批次","添加处理步骤","处理曲线","导出处理结果","地磁场计算器"],
-    [],["物性反演","几何反演","单界面反演","二维物性反演","三维体元反演","深度学习反演","反演监控","交会图","残差统计","残差视图"],
-    ["图幅设置","图层设置","导出中心","矢量图 SVG","剖面 PDF","技术报告","图件排版","多测线批量出图","打开结果文件夹"]
-  ];
-  const actionIcons=[
-    ["map","gravity","magnet","upload","points","edit","download","table","edit","wave"],
-    ["map","wave","download","layers","compare","trash","plus","wave","download","magnet"],[],
-    ["play","move","layers","map","stack","layers","wave","points","bars","compare"],
-    ["edit","layers","download","file","file","file","stack","folder"]
-  ];
-  items[activeStage].forEach((item,i)=>stagePanel.append(mkButton(item,()=>runCommand(item),actionIcons[activeStage][i])));
+  GWCommandUI.stage(stagePanel,activeStage);
+  if([1,3].includes(activeStage)&&!layerKeys().length){
+    stagePanel.append(GWCommandUI.button("data.line.gravity","gravity"),GWCommandUI.button("data.line.magnetic","magnet"));
+  }
   if(activeStage<2){
     p.pipeline.forEach((step,i)=>{
       const line=document.createElement("div");line.className="row pipeline";
@@ -206,23 +197,20 @@ function platformUpdate(){
   }
   $("lockRatio").classList.toggle("on",lockRatio);
   $("boxZoom").classList.toggle("on",tool==="box");
+  if(stageOnly)return;
   if(!$("drawer").hidden)renderSheet();
   redrawAux();
 }
 function setStage(index){
   activeStage=index;
-  document.querySelectorAll("#flow .stage").forEach((el,i)=>el.classList.toggle("on",i===index));
-  displayLayer=index===1;
-  if(index===1){
-    view="profile";
-    const available=layerKeys();
-    if(available.length&&!keys().some(k=>p.obs[k])){
-      mode=available[0]==="grav"?"g":"m";buildPanel();
-    }
-  }
-  if(index===0)toggleSheet("data",true);
-  else $("drawer").hidden=true;
-  switchView("profile");refresh();
+  document.querySelectorAll("#flow .stage").forEach((el,i)=>{
+    el.classList.toggle("on",i===index);el.setAttribute("aria-pressed",String(i===index));
+  });
+  platformUpdate(true);
+  if(gwLoadSettings().lang==="en-US")gwTranslateDom("en-US",$("left"));
+}
+function showProcessingResults(){
+  displayLayer=true;view="profile";switchView("profile");setStage(1);refresh();
 }
 function tensorSettings(){
   const body=p.bodies[selected];
@@ -312,6 +300,7 @@ function workspaceSettings(){
 function activateLine(id){
   const next=p.lines.find(line=>line.id===id);
   if(!next)return;
+  GWWorkspaceView.save();
   change(q=>{
     const {lines,...old}=q;
     for(const key of Object.keys(q))delete q[key];
@@ -319,8 +308,7 @@ function activateLine(id){
     Object.assign(q,clone(record),{mapData,dem3d,survey3d,imaging,plane,name:old.name,lines:[old,...lines.filter(l=>l.id!==id)]});
     domain=null;ref=null;selected=0;inversion=null;zScale={};
   },"已切换测线");
-  restorePlaneView();redrawAux();
-  switchView("profile");
+  GWWorkspaceView.restore();
 }
 function snapshots(){
   const items=p.snapshots.map((s,i)=>'<div class="row"><span>'+textEscape(s.name)+'</span><span class="grow"></span><button data-snap="'+i+'">恢复</button></div>').join("");
@@ -353,7 +341,7 @@ function settingsField(){
 }
 const dampingChoices=[["manual","手动"],["curve","L 曲线"],["gcv","广义交叉验证 GCV"]];
 let lineTask;
-function prepareLine(probe,apply){
+function prepareLine(probe,apply,onError){
   const source=p,controller=new AbortController();
   const label=document.createElement("span"),stop=mkButton("取消",()=>controller.abort());
   let update;
@@ -365,10 +353,10 @@ function prepareLine(probe,apply){
   const bar=document.createElement("div");
   bar.className="lineProgress";label.textContent="准备长剖面…";bar.append(label,stop);document.body.append(bar);
   pending.then(()=>{
-    if(controller.signal.aborted)return;
-    if(source!==p)return toast("工区已修改，未应用延拓结果");
+    if(controller.signal.aborted)return onError?.(Error("操作已停止"));
+    if(source!==p){onError?.(Error("工区已修改，未应用延拓结果"));return toast("工区已修改，未应用延拓结果")}
     apply();
-  }).catch(e=>{if(!controller.signal.aborted)toast(e.message);})
+  }).catch(e=>{if(!controller.signal.aborted)toast(e.message);onError?.(e);})
     .finally(()=>{bar.remove();if(lineTask===controller)lineTask=null;});
 }
 function continuationDialog(op,support,index){
@@ -399,7 +387,7 @@ function continuationDialog(op,support,index){
     update(next);
     prepareLine(()=>{if(surface!=="fft")processData(next);},()=>{
     change(update,"更新步骤　"+name);
-    mode=key==="grav"?"g":"m";buildPanel();setStage(1);
+    mode=key==="grav"?"g":"m";buildPanel();showProcessingResults();
     if(step.enabled&&surface==="drape"){
       const info=processed[key].diagnostics[p.pipeline.slice(0,at).filter(s=>s.key===key&&s.enabled).length];
       toast((info.converged?"沿地形延拓完成":"残差未达标，请检查阻尼")+"　拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[key]);
@@ -465,7 +453,7 @@ function levelDialog(support,index){
     update(next);
     prepareLine(()=>processData(next),()=>{
     change(update,"已更新曲面归算");
-    mode=key==="grav"?"g":"m";buildPanel();setStage(1);
+    mode=key==="grav"?"g":"m";buildPanel();showProcessingResults();
     const d=processed[key].diagnostics.find(s=>s.op==="levelLine");
     if(d)toast("拟合 RMSE "+d.rmse.toPrecision(4)+" "+units[key]+(d.converged?"":"　未收敛"));
     });
@@ -490,7 +478,7 @@ function stageOperation(op){
   fieldsDialog(name,defs,([key,val=0])=>{
     check(processed[key].unit===units[key]||["smooth","shift","sample","spike"].includes(op),"请先旁路导数或倾角步骤，再执行此操作");
     change(q=>q.pipeline.push({op,key,value:val,enabled:true}),"增加步骤　"+name);
-    mode=key==="grav"?"g":"m";buildPanel();setStage(1);
+    mode=key==="grav"?"g":"m";buildPanel();showProcessingResults();
   });
 }
 function boundsDialog(){
@@ -588,44 +576,13 @@ function addAnnotation(){
 function exportText(name,data,ext="csv",paper){
   return send("save",{ext,name:name+"."+ext,data,paper}).then(result=>{if(result)toast("已保存 "+result);});
 }
-function buildContPayload(){
-  check(p,"请先打开工区或测线");
-  const available=layerKeys();
-  check(available.length,"请先导入重力或磁力观测值");
-  const series={};
-  for(const k of available){
-    const rows=p.obs[k].rows.map(r=>[r[0],r[1]]);
-    const heights=rows.map(([x])=>observationZ(p,k,x));
-    series[k]={rows,heights,unit:units[k],label:seriesNames[k],symbol:symbols[k]};
-  }
-  const defaultChannel=keys().find(k=>available.includes(k))||available[0];
-  return {lineId:p.id,lineName:p.lineName,defaultChannel,defaultDist:50,defaultAlpha:.0025,dpi:p.dpi||300,series};
-}
+function buildContPayload(){return GWSurveyFlow.preview()}
 function syncContinuationWindow(){
   try{
     send("contOpen",{payload:buildContPayload()}).catch(reportFailure);
   }catch(e){reportFailure(e);}
 }
-function applyContinuationFromWindow(msg){
-  try{
-    check(p&&msg&&typeof msg==="object","主窗口未打开有效测线");
-    const {lineId,key,op,value,alpha}=msg;
-    check(lineId===p.id,"主窗口测线已切换，请先点击「同步测线」");
-    check(["grav","mag"].includes(key)&&Object.hasOwn(p.obs,key)&&p.obs[key],"通道无效或缺少观测值");
-    check(["up","down"].includes(op)&&Number.isFinite(value)&&value>0,"延拓参数无效");
-    if(op==="down")check(Number.isFinite(alpha)&&alpha>=1e-8&&alpha<=1,"下延阻尼须在 1e-8 至 1 之间");
-    const hasPriorSteps=(p.pipeline||[]).some(s=>s.enabled&&s.key===key);
-    const surface=msg.surface??"drape";
-    check(["drape","fft"].includes(surface),"不支持的延拓方式");
-    const step={op,key,value,surface,enabled:true,...(op==="down"?{selection:"manual",alpha}:{})};
-    const next={...p,pipeline:[...(p.pipeline||[]),step],obs:{[key]:p.obs[key]}};
-    prepareLine(()=>processData(next),()=>{
-      change(q=>q.pipeline.push(step),"已应用"+(surface==="fft"?"水平 FFT":"沿地形")+(op==="up"?"上延":"下延")+" "+value+" m");
-      mode=key==="grav"?"g":"m";displayLayer=true;buildPanel();setStage(1);
-      if(hasPriorSteps)toast("提示：流水线已有前置启用步骤，主窗口结果与独立窗口原场对比可能存在差异");
-    });
-  }catch(e){reportFailure(e);}
-}
+function applyContinuationFromWindow(msg){return GWSurveyFlow.apply(msg)}
 function drapeFigure(){
   if(native){
     syncContinuationWindow();
@@ -1094,6 +1051,7 @@ function renderAux(id,node){
         change(q=>{q.polyModel=updated;},"已移动三维顶点并同步共享测线");
       },recordVolumeMeasurement);
       renderVolume(p,propertyKeys()[0],selected);
+      GWWorkspaceView.restoreCamera();
     }catch(e){node.textContent="三维视图需要 WebGL 2。"+e.message;}
     return;
   }
@@ -1509,36 +1467,6 @@ overlay.onwheel=e=>{
 };
 
 
-function runCommand(title){
-  const item=menus.flatMap(group=>group[1]).find(i=>i[0]===title);
-  if(item)return item[1]();
-  const op=Object.keys(operations).find(k=>operations[k][0]===title);
-  if(op)return stageOperation(op);
-  if(title==="添加处理步骤")return commandPalette("",true);
-  if(title==="反演监控")return switchView("monitor");
-  if(title==="交会图")return switchView("scatter");
-  if(title==="残差统计")return toggleSheet("stats",true);
-  if(title==="残差视图")return document.querySelector('[data-view="res"]').click();
-  if(title==="处理曲线"){displayLayer=true;view="profile";switchView("profile");refresh();}
-}
-function commandPalette(query="",onlyOps=false){
-  dialog(onlyOps?"选择处理步骤":"命令面板",'<input id="query" placeholder="搜索中文、英文或拼音首字母"><div id="results"></div>',null,null);
-  const input=$("query");
-  input.value=query;
-  const candidates=menus.flatMap(([group,actions])=>actions.map(([name,action,shortcut,alias])=>({group,name,action,shortcut,alias})));
-  for(const s of [p,...p.lines])candidates.push({group:"测线",name:s.lineName,action:()=>activateLine(s.id)});
-  input.oninput=()=>{
-    const result=$("results");result.replaceChildren();
-    for(const c of candidates){
-      if(onlyOps&&!Object.values(operations).some(a=>a[0]===c.name))continue;
-      const text=[c.name,c.group,c.alias||"",c.shortcut||"",libs.initials(c.name)].join(" ").toLowerCase();
-      if(!text.includes(input.value.trim().toLowerCase()))continue;
-      result.append(mkButton(c.group+"　/　"+c.name,()=>{$("dialog").close();c.action();}));
-    }
-  };
-  input.onkeydown=e=>{if(e.key==="Enter")$("results").firstElementChild?.click();};
-  input.oninput();input.focus();
-}
 function configureColors(){
   const palOpts=typeof uiPaletteOptions==="function"?uiPaletteOptions():[["diverging-rdbu","红蓝发散（默认）"]];
   const cbOpts=typeof uiCvdOptions!=="undefined"?uiCvdOptions:[["none","正常视力"]];
@@ -1592,78 +1520,21 @@ function convert(){
   ],([v,type])=>toast("换算结果　"+({mag:v*p.field[2]/(400*Math.PI),chi:v*400*Math.PI/p.field[2],gu:v*10,mg:v/10})[type].toPrecision(9)),"换算");
 }
 function toolByName(name){switchView("profile");setTool(name);}
-const physicalOps=["normal","drift","free","bouguer","main","shift","sample","spike"];
-const opItems=names=>names.map(op=>[operations[op][0],()=>stageOperation(op),"",op]);
-const menus=[
-  ["文件",[
-    ["工区库分页浏览",()=>browseDbPages().catch(reportFailure)],["导入地形",()=>openData("terrain"),"","drdx terrain"],["添加测线",()=>openData("line"),"","tjcx line"],
-    ["打开工区",()=>openData("gmp"),"Ctrl+O","dkgq open"],["保存分片工区",()=>saveArchive(),"Ctrl+S","bcgq save gmpz"],
-    ["写入工区库版本",()=>writeDatabase().catch(reportFailure),"","gmproj sqlite"],["打开工区库",()=>readDatabase().catch(reportFailure),"","gmproj sqlite"],
-    ["另存为旧版 GMP2",()=>save("gmp")],["恢复工区",()=>recoveryCenter()],
-    ["关闭当前工区",closeWorkspace],["方案快照",snapshots,"","fakz snapshot"],["六体示例",()=>openExample()],
-    ["生成六体合成观测",()=>openExample(true)],
-    ["工区属性",workspaceSettings,"","gqsx"],["打开结果文件夹",()=>send("folder",{})]
-  ]],
-  ["编辑",[
-    ["撤销",()=>$("undo").click(),"Ctrl+Z","cx undo"],["重做",()=>$("redo").click(),"Ctrl+Y","cz redo"],
-    ["克隆单元",cloneUnit,"Ctrl+D","kldy"],["删除单元",()=>$("remove").click(),"Del"],
-    ["编辑顶点",editUnit,"E"],["重叠策略",()=>fieldsDialog("拓扑检查",[["处理方式",p.topology||"warn",[["warn","警告并叠加"],["reject","拒绝重叠"],["cut","侵位扣减宿主"]]]],
-       ([v])=>change(q=>q.topology=v,"更新拓扑策略"))],
-    ["共边联动",()=>change(q=>q.shared=!q.shared,p.shared?"关闭共边联动":"开启共边联动")],["操作历史",()=>toggleSheet("log",true)]
-  ]],
-  ["视图",[
-    ["联合剖面",()=>switchView("profile")],["平面测网",()=>switchView("map")],["交会图",()=>switchView("scatter")],["三维模型",()=>switchView("volume")],
-    ["测点表",()=>toggleSheet("data",true)],["专注画布",focusMode,"F11"],["适应测线",()=>$("fit").click(),"Home"],
-    ["真倾角 1:1",()=>$("lockRatio").click(),"L"],["框选放大",()=>toolByName("box"),"Z"],
-    ["图层设置",()=>$("layers").click()],["配色与色盲预览",()=>openPaletteDialog(),"","palette colorblind"],["三维距离与面积测量",()=>measure3DDialog(),"","measure distance area"],["日间 / 夜间",()=>$("theme").click()]
-  ]],
-  ["数据",[
-    ["重力参考值",()=>openData("grav"),"","zlckz gravity"],["磁力参考值",()=>openData("mag"),"","clckz magnetic"],
-    ["通道公式计算器",()=>channelDialog(),"","formula calculator"],["编辑当前通道",()=>channelDialog(true)],["删除当前通道",removeChannel],["导出平面通道表",exportChannels],
-    ["地震与地质剖面底图",()=>importSurveyFile("section").catch(reportFailure),"","SEG-Y PNG JPG"],["GeoTIFF 影像底图",()=>importSurveyFile("photo").catch(reportFailure)],
-    ["移除配准底图",()=>change(q=>{delete q.sectionPhoto;delete q.mapPhoto;},"已移除底图")],
-    ["LAS 直孔曲线",()=>importSurveyFile("las").catch(reportFailure)],["ASEG-GDF2 导入",()=>importSurveyFile("aseg").catch(reportFailure)],
-    ["平面测网导入",importSpatial,"","xyz grd dem tiff dxf shp"],["视口空间索引检视",()=>streamingInspectorDialog(),"","streaming spatial index"],["投影转换",projection],["平面重磁测点",loadSurvey],["三维地形 DEM",()=>loadDem().catch(reportFailure)],["DEM 坐标系",demCrs],
-    ["野外重磁改正",()=>fieldWizard().catch(reportFailure),"","field"],["航迹质控与模板库",()=>qcToolsDialog(),"","qc flight track template"],["野外改正明细",()=>exportField().catch(reportFailure)],["外部改正表",correctionFile],["地形改正",terrainCorrection],["测线航迹",editRoute,"","track route 折线"],["交点网络平差",networkWizard],["多批平差对比",networkBatches],["移除平差批次",removeNetwork],["单线交点调平",levelCrossings],...opItems(physicalOps)
-  ]],
-  ["位场处理",[["开始录制处理宏",startMacro],["保存处理宏",()=>saveMacro().catch(reportFailure)],["重放处理宏",replayMacro],["取消录制",()=>{macroRecording=null;toast("录制已取消");}],["平面网格化",()=>planeWizard()],["二维 FFT",planeProcess],["SPI 与 Tilt-Depth",planeContact],["平面成果导出",planeExport],["平面示例",()=>planeWizard(true)],...opItems(Object.keys(operations).filter(op=>!physicalOps.includes(op)&&!["adjust","table","terrain","tie"].includes(op))),
-    ["二维欧拉反褶积",euler,"","euler"],
-    ["沿地形延拓对比图",drapeFigure],["导出处理结果",exportProcess],["处理曲线",()=>{displayLayer=true;view="profile";switchView("profile");refresh();}]]],
-  ["建模",[
-    ["绘制异常体",()=>toolByName("new"),"N","hzyct polygon"],["形状模板",guideModel],
-    ["平移与缩放",transform],["布尔裁剪",boolDialog],["自定义层位与标注",addAnnotation],
-    ["物性库",rockLibrary],["全剖面网格",meshSettings,"","qpmwg grid"],["平面测点正演",predictSurvey],["层状背景",backgroundLayers],["张量退磁",tensorSettings],["共享三维多面体",linkPolyModel],["三维多面体与重力梯度",()=>polyDialog().catch(reportFailure),"","FTG"],
-    ["观测高度与背景",()=>fieldsDialog("观测高度与背景偏移",[["地表上方高度 m",p.height||0],["重力偏移 mGal",p.offset?.[0]||0],["磁力偏移 nT",p.offset?.[1]||0]],
-      ([h,g,m])=>{check(h>=0,"高度应非负");change(q=>{q.height=h;q.offset=[g,m];},"已修改观测设置");})],
-    ["独立贡献",()=>{visible.single=!visible.single;view="profile";refresh();}]
-  ]],
-  ["反演与解释",[
-    ["重力梯度联合反演",()=>tensorWizard().catch(reportFailure),"","FTG"],["重力梯度体元反演",()=>tensorVolumeWizard().catch(reportFailure),"","FTG CGLS"],
-    ["几何反演",fitBoundary],["单界面反演",parker,"","parker oldenburg"],
-    ["二维物性反演",()=>imageWizard(false),"","pcg gcv doi lbfgsb 二维成像 有界"],["三维体元反演",()=>imageWizard(true),"","pcg gcv doi lbfgsb 三维成像 有界"],["磁化矢量反演",mviWizard,"","MVI"],["深度学习反演",()=>send("dlOpen",{}).catch(reportFailure),"","dl unet pinn nn"],
-    ["成像诊断",imageDiagnostics],["成像切片",()=>switchView("imaging")],
-    ["物性反演",beginInversion,"","wxfy inversion"],["反演约束",boundsDialog],["反演监控",()=>switchView("monitor")],
-    ["暂停 / 继续",()=>{check(inversion&&!inversion.done,"没有正在迭代的任务");inversion.paused=!inversion.paused;redrawAux();}],
-    ["停止迭代",()=>{if(inversion)inversion.done=true;redrawAux();}],["采纳结果",adopt],
-    ["残差统计",()=>toggleSheet("stats",true)],["残差视图",()=>document.querySelector('[data-view="res"]').click()]
-  ]],
-  ["成图与报告",[
-    ["图幅设置",configureColors],["纸张与双语制图规范",()=>cartographySpecDialog(),"","paper i18n bilingual"],["导出中心",()=>$("export").click(),"Ctrl+E","dczx export"],
-    ["矢量图 SVG",()=>exportVector("svg")],["剖面 PDF",()=>exportVector("pdf")],
-    ["进入出图编辑（PPT 式）",()=>composeFromCurrentView(),"","composer ppt layout edit 出图编辑 色柱"],
-    ["图件排版",()=>composeMap()],["技术报告",()=>exportVector("report")],["模型 DXF",exportDxf],["成果包 ZIP",()=>save("zip")],
-    ["多测线批量出图",batchLines],["批量图册缺图检查",()=>atlasCheckDialog(),"","atlas check"]
-  ]],
-  ["工具与帮助",[
-    ["全局命令",()=>commandPalette(),"Ctrl+K"],["设置…",()=>send("settingsOpen",{}),"Ctrl+,", "settings preferences 设置 语言 主题"],["后台任务与脱敏诊断",()=>opsCenterDialog(),"","ops queue log diagnostic"],["地磁场计算器",settingsField,"","wmm dccjsq"],["单位换算",convert],["使用说明",()=>$("help").click(),"F1"]
-  ]]
-];
+const DOCK_TAB_EN_TO_ZH={
+  "Joint Profile":"联合剖面","Plan Grid":"平面测网","Crossplot":"交会图",
+  "Monitor":"反演监控","Imaging":"物性成像","3D Model":"三维模型"
+};
 function translateAppChrome(lang){
-  if(typeof gwTranslateDom==="function")gwTranslateDom(lang,document.body);
   document.querySelectorAll("#dock .dv-default-tab-content").forEach(el=>{
-    if(el.dataset.gwZh===undefined)el.dataset.gwZh=el.textContent;
+    el.dataset.gwFixed="1";
+    if(el.dataset.gwZh===undefined){
+      const cur=el.textContent.trim();
+      el.dataset.gwZh=Object.hasOwn(DOCK_TAB_EN_TO_ZH,cur)?DOCK_TAB_EN_TO_ZH[cur]:cur;
+    }
     el.textContent=lang==="en-US"?gwTr(el.dataset.gwZh,"en-US"):el.dataset.gwZh;
   });
+  if(typeof gwTranslateDom==="function")gwTranslateDom(lang,document.body);
+  GWCommandUI.language();
 }
 function applyAppSettings(patch={},fromHost=false){
   if(typeof gwSaveSettings!=="function")return;
@@ -1673,23 +1544,21 @@ function applyAppSettings(patch={},fromHost=false){
   visible.patterns=!!s.showPatterns;
   visible.crosshair=!!s.showCrosshair;
   translateAppChrome(s.lang);
-  if(p){draw();redrawAux();if(Object.hasOwn(patch,"autosaveSec"))updateDirty();}
+  if(p){platformUpdate();translateAppChrome(s.lang);draw();if(Object.hasOwn(patch,"autosaveSec"))updateDirty();}
   if(!fromHost&&native)native.postMessage({action:"settingsChanged",settings:s});
 }
 function initializeWorkbench(){
   $("file").hidden=$("import").hidden=true;
-  for(const [title,items] of menus){
-    const anchor=mkButton(["文件","编辑","视图","数据","处理","建模","反演","成图","帮助"][$("menus").children.length],()=>menu(anchor,items.map(([name,action,shortcut])=>["blank",name,shortcut||"",()=>{try{action();}catch(err){toast(err.message);}}])));
-    $("menus").append(anchor);
-  }
+  GWCommandUI.mount();
   stages.forEach((n,i)=>{
     const b=mkButton(n,()=>setStage(i),["table","wave","layers","compare","map"][i]);
+    b.onpointerdown=e=>{if(document.activeElement?.matches("input,textarea"))e.preventDefault()};
     b.title=(i+1)+"　"+n;
     b.setAttribute("aria-label",n);
     b.lastChild.textContent=["数据","处理","建模","反演","成图"][i];
     b.className="stage"+(i===2?" on":"");$("flow").append(b);
   });
-  const settingsBtn=mkButton("",()=>send("settingsOpen",{}),"settings");
+  const settingsBtn=mkButton("",()=>runCommand("help.find.settings"),"settings");
   settingsBtn.id="settingsBtn";
   settingsBtn.title="设置　Ctrl+,";
   settingsBtn.setAttribute("aria-label","设置");
@@ -1698,7 +1567,7 @@ function initializeWorkbench(){
   nav.prepend($("save"));
   nav.append($("export"));
   $("stretch").onclick=configureColors;
-  $("search").onclick=()=>commandPalette();
+  $("search").onclick=()=>runCommand("help.find.commands");
   $("theme").onclick=()=>applyAppSettings({theme:document.body.classList.contains("night")?"light":"dark"});
   const initialSettings=typeof gwLoadSettings==="function"?gwLoadSettings():null;
   if(initialSettings){
@@ -1733,20 +1602,20 @@ function initializeWorkbench(){
     new ResizeObserver(()=>renderAux(id,el)).observe(el);
   }
   const actions=document.createElement("div");actions.className="row monitorButtons";
-  for(const label of ["物性反演","暂停 / 继续","停止迭代","采纳结果"])actions.append(mkButton(label,()=>runCommand(label)));
+  for(const id of ["inversion.parameters.fit","inversion.iteration.pause","inversion.iteration.stop","inversion.iteration.adopt"])actions.append(GWCommandUI.button(id));
   auxViews.monitor.append(actions);
-  libs.setup($("dock"),{profile:$("profilePane"),...auxViews},select=>{switchView=select;});
+  libs.setup($("dock"),{profile:$("profilePane"),...auxViews},GWWorkspaceView.attach);
   if(initialSettings)translateAppChrome(initialSettings.lang);
 }
 document.addEventListener("keydown",e=>{
-  if(p&&e.ctrlKey&&e.key===","&&!$("dialog").open){e.preventDefault();send("settingsOpen",{});return;}
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.target.closest("#menu"))return;
   if(!p||$("dialog").open||e.target.matches("input,textarea,select"))return;
   const k=e.key.toLowerCase();
   if(k===" "){spacePan=true;e.preventDefault();return;}
   const keyMap={v:"select",r:"read",n:"new",e:"edit",h:"pan",z:"box"};
-  const cmd=e.ctrlKey?{k:()=>commandPalette(),d:cloneUnit,e:()=>$("export").click(),
+  const cmd=e.ctrlKey?{
     c:()=>clipboardBody=clone(p.bodies[selected]),v:()=>{if(clipboardBody)change(q=>q.bodies.push({...clipboardBody,active:false}),"粘贴为停用副本");}}:
-    {l:()=>$("lockRatio").click(),delete:()=>$("remove").click(),home:()=>$("fit").click(),f11:focusMode};
+    {};
   if(cmd[k]){e.preventDefault();try{cmd[k]();}catch(err){toast(err.message);}}
   else if(!e.ctrlKey&&keyMap[k]){e.preventDefault();toolByName(keyMap[k]);}
 },true);

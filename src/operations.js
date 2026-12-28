@@ -76,6 +76,7 @@ function observationZ(model,key,x){
 function applyStep(rows,step,model,diagnostic={}){
   const {op,value:v}=step;
   check(operations[op]&&Number.isFinite(v),"处理参数无效");
+  if(op==="levelLine"||(["up","down"].includes(op)&&step.surface==="drape"))check(!model.terrainPlaceholder||model.obs[step.key].elevations?.length,"请先导入有效高程，空白工区的占位地形不能用于沿地形延拓或归算");
   if(op==="levelLine"){
     const heights=rows.map(([x])=>observationZ(model,step.key,x));
     return Continuation.level(rows,heights,v,step.alpha??.0001,diagnostic);
@@ -186,7 +187,7 @@ function processData(model){
     }
     check(rows.every(validXY),"处理结果超限，请检查参数");
     const heights=rows.map(([x])=>level??(observationZ(model,k,x)+shift));
-    const knownSurface=!continued||draped||level!==undefined||heights.every(z=>Math.abs(z-heights[0])<1e-6);
+    const knownSurface=(!model.terrainPlaceholder||!!source.elevations?.length)&&(!continued||draped||level!==undefined||heights.every(z=>Math.abs(z-heights[0])<1e-6));
     processed[k]={rows,previous,unit,diagnostics,level,heights,knownSurface,aligned,compatible:unit===units[k]&&!continued&&aligned};
   }
   return processed;

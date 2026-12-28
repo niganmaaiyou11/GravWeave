@@ -19,9 +19,13 @@ function tensorSnapshot(cfg,stations,observed){
     worker.postMessage({training:true,cfg,stations,observed});
   });
 }
-async function learningRequest({type,plan,slot,task,ticket}){
+async function learningRequest({type,plan,slot,task,ticket,expected}){
   try{
     if(type==="cancelSnapshot"){cancelTensorSnapshot?.();return;}
+    if(type==="runContext"){
+      return learningFeedback({event:"runContext",context:p?{lineId:p.id,lineName:p.lineName,workspace:p.name,crs:p.crs||"本地直角坐标",
+        grav:!!processed.grav?.compatible,mag:!!processed.mag?.compatible,stations:p.survey3d?.length||0,holes:p.holes?.length||0}:null});
+    }
     if(type==="ready"){
       learningSnapshots.clear();learningInputs.clear();
       if(!p)return await learningFeedback({event:"ready",line:"未打开工区",kind:"M",crs:"本地直角坐标",
@@ -149,7 +153,11 @@ async function learningRequest({type,plan,slot,task,ticket}){
     check(p===source,"工区已变更，请重新运行");
     learningPending={source,job,batch};
     try{
-      await learningFeedback({event:"grid",n,m,channels,limits:cfg.limits,units:job.units,crs:job.crs,field,grid:[dx,dy,dz]});
+      const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
+      const fingerprint=await digest(new TextEncoder().encode(JSON.stringify([await digest(new Float64Array(data)),tail?await digest(tail):"",cfg,channels,fixedCells,field,job.units,job.crs])));
+      check(source===p,"测线已变更，请重新运行");
+      if(expected&&expected!==fingerprint)throw Error("当前观测指纹与原记录不同，已中止。请在方案菜单选择「绑定当前资料」后再运行。");
+      await learningFeedback({event:"grid",workspace:p.name,lineId:p.id,lineName:p.lineName,fingerprint,origin:[x0,y0,top],n,m,channels,limits:cfg.limits,units:job.units,crs:job.crs,field,grid:[dx,dy,dz]});
       await transferArchive("dlRun",{size:data.length*8+(tail?.byteLength||0),write(buf){const dest=new Float64Array(buf);dest.set(data);if(tail)dest.set(tail,data.length);}},JSON.stringify(job));
     }finally{learningPending=null;}
   }catch(e){await learningFeedback({event:"error",message:e.message});}

@@ -69,7 +69,7 @@
   function applyThemeAndMeta() {
     document.body.classList.toggle("night", state.theme === "dark");
     document.documentElement.lang = isEn() ? "en" : "zh-CN";
-    document.title = t("设置　GravWeave beta v0.2", "Settings　GravWeave beta v0.2");
+    document.title = t("设置　GravWeave beta v0.2.2", "Settings　GravWeave beta v0.2.2");
     $("backLabel").textContent = t("返回应用", "Back to app");
     $("searchInput").placeholder = t("搜索设置", "Search settings");
   }
@@ -366,6 +366,13 @@
             desc: t("打开模块化深度学习反演工作台以管理网络与训练环境", "Launch the modular deep learning workbench and environment tools"),
             sections: [
               {
+                title:t("训练环境","Training environment"),
+                rows:[
+                  {type:"button",label:t("默认 Python / Conda","Default Python / Conda"),desc:state.configuredPython||t("自动发现。选择可信环境内的 python.exe。","Automatic. Choose python.exe in a trusted environment."),btnText:t("选择解释器","Choose interpreter"),onClick:()=>post({type:"preference",name:"selectPython"})},
+                  {type:"button",label:t("恢复自动发现","Reset interpreter"),desc:t("训练设备由所选环境的 PyTorch 决定。三维求解器的 GPU 偏好单独设置。","PyTorch selects the training device separately from the 3D solver preference."),btnText:t("恢复","Reset"),onClick:()=>post({type:"preference",name:"resetPython"})},
+                ]
+              },
+              {
                 title: t("独立工作台", "Workbench"),
                 rows: [
                   {
@@ -391,6 +398,19 @@
             label: t("数据与存储", "Data & Storage"),
             desc: t("快速访问本地恢复副本、脱敏诊断日志与最近工区历史", "Quickly access local recovery snapshots, diagnostic logs, and recent history"),
             sections: [
+              {
+                title:t("工区与缓存","Workspace and cache"),
+                rows:[
+                  {type:"button",label:t("默认工区目录","Default workspace folder"),desc:state.workspacePath||t("使用程序默认位置","Application default"),btnText:t("选择目录","Choose folder"),onClick:()=>post({type:"preference",name:"workspacePath"})},
+                  {type:"button",label:t("外部资料缓存目录","External data cache"),desc:state.cachePath||t("为外部资料索引预留，不改变原始文件位置。","Reserved for external indexes. Source files stay in place."),btnText:t("选择目录","Choose folder"),onClick:()=>post({type:"preference",name:"cachePath"})},
+                  {type:"select",key:"cacheMiB",label:t("磁盘缓存配额","Disk cache limit"),desc:t("用于后续大文件索引，不改变计算内存上限。","For large-file indexes, independent of the RAM limit."),options:[256,512,1024,2048,4096,8192].map(n=>[String(n),n+" MiB"])},
+                  {type:"button",label:t("恢复默认目录","Reset directories"),desc:t("不移除文件","Keeps files in place"),btnText:t("恢复","Reset"),onClick:()=>post({type:"preference",name:"resetFolders"})}
+                ]
+              },
+              {
+                title:t("可信插件授权","Trusted plugins"),
+                rows:[{type:"button",label:t("本地代码授权","Local code grants"),desc:t("已授权 "+(state.pluginGrantCount||0)+" 项。此版本不加载外部插件。","Stored grants: "+(state.pluginGrantCount||0)+". External plugins are disabled."),btnText:t("撤销全部","Revoke all"),onClick:()=>post({type:"preference",name:"revokePlugins"})}]
+              },
               {
                 title: t("本地目录", "Local Folders"),
                 rows: [
@@ -491,7 +511,7 @@
       }
       sel.onchange = () => {
         const raw = sel.value;
-        const numKeys = ["fontSize", "autosaveSec", "recentLimit", "sigDigits", "defaultDpi"];
+        const numKeys = ["fontSize", "autosaveSec", "recentLimit", "sigDigits", "defaultDpi", "cacheMiB"];
         commitPatch({ [row.key]: numKeys.includes(row.key) ? Number(raw) : raw });
       };
       wrap.append(sel);
@@ -588,7 +608,7 @@
   function renderAbout(parent) {
     const card = document.createElement("div");
     card.className = "about-card";
-    card.innerHTML = `<img src="app.png" alt="GravWeave"><div class="about-meta"><h2>GravWeave beta v0.2</h2><p>${t("Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2", "Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2")}</p></div>`;
+    card.innerHTML = `<img src="app.png" alt="GravWeave"><div class="about-meta"><h2>GravWeave beta v0.2.2</h2><p>${t("Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2", "Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2")}</p></div>`;
     parent.append(card);
 
     const sec = document.createElement("div");

@@ -95,3 +95,62 @@ dialog::backdrop{background:rgba(12,15,18,.58)}
 ::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
 ::-webkit-scrollbar-track{background:transparent}
 ::-webkit-scrollbar-corner{background:transparent}
+
+main>#catalog,main>#inspector,body:not(.dlPanel)>#monitor{display:none!important}
+body.dlPanel{min-width:0;overflow:auto;background:var(--bg)}
+.dlPanel #caption{position:sticky;top:0;z-index:5;padding:14px 16px;color:var(--accent);font-weight:600}
+.dlPanel #catalog,.dlPanel #inspector{width:100%;padding:14px;border:0;flex:1}
+.dlPanel #catalog #search{padding:8px}
+#library h3{font-size:12px;color:var(--muted);margin:14px 0 5px}
+#library button{display:flex;align-items:center;justify-content:space-between;padding:10px;cursor:grab;border-left:3px solid var(--accent)}
+#library button small{font:11px var(--font-mono)}
+.dlPanel #trainingPane,.dlPanel #calBox{padding:18px}
+.dlPanel #plot{height:auto;min-height:180px;margin-top:22px;background:var(--paper)}
+.dlPanel #compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;padding:16px;align-content:start}
+#compare>div{background:var(--paper);padding:14px;border:1px solid var(--line);min-width:0}
+#compare canvas{width:100%;height:auto;image-rendering:pixelated}
+#compare select{max-width:100%}
+#compare small{display:block}
+.scaleBar{border-top:8px solid;border-image:linear-gradient(90deg,#25659c,#fafafa,#ba4626) 1;text-align:center;padding:6px;font:12px var(--font-mono)}
+#wires path[data-to]{pointer-events:stroke}
+#modules{color:var(--accent);font-weight:600}
+#catalog::before{content:"拖到画布或连线上，双击直接添加";display:block;margin:0 0 12px;color:var(--muted)}
+:lang(en) #catalog::before{content:"Drag to canvas or wire. Double-click to add."}
+
+#runsDialog{width:min(780px,90vw)}
+#runList section{border-top:1px solid var(--line);padding:12px 0}
+#runList small{display:block;margin:8px 0}
+#runList pre{overflow:auto;max-height:32vh}
+#acceptTrial{background:var(--accent);color:var(--accent-fg)}
+footer{flex-wrap:wrap}
+
+#viewportTools{display:flex;align-items:center;gap:5px;padding:5px 12px;background:var(--bg);border-bottom:1px solid var(--line)}
+#viewportTools small{margin-left:auto}
+#zoomReset{min-width:62px}
+#board{background-image:radial-gradient(var(--line-soft) 1px,transparent 1px);background-size:18px 18px}
+#board .node{background:var(--paper)}
+#plot text{font:10px var(--font-mono)}
+
+.comparison{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.comparison select{flex:1;min-width:140px}
+.comparison small{width:100%}
+.sliceFrame{max-height:50vh;overflow:auto}
+#recentSchemes{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px}
+#recentSchemes button{max-width:175px;overflow:hidden;text-overflow:ellipsis}
+
+.moduleRow{display:flex;align-items:stretch;gap:4px}
+#library .moduleRow>button:last-child{width:34px;padding:6px;justify-content:center;border-left:1px solid var(--line);cursor:pointer}
+#library .moduleRow>button:first-child{min-width:0;gap:4px;touch-action:none;user-select:none}
+#library .moduleRow>button.moving{cursor:grabbing;background:var(--soft);border-color:var(--accent)}
+#wires path{stroke-linejoin:round}
+
+#compare .scanTable{grid-column:1/-1;overflow:auto}
+
+#faultDialog{width:min(500px,90vw)}
+#faultDialog label{display:flex;align-items:center;justify-content:space-between;margin:12px 0}
+#faultDialog p{line-height:1.6}
+#compare .faultImage{min-width:0;max-height:52vh;object-fit:contain}
+.faultLegend{border-top:8px solid;border-image:linear-gradient(90deg,#102749,#379fa0,#fff389) 1;display:flex;justify-content:space-between}
+
+#compare>.faultPanel{grid-column:1/-1}
+.faultTriptych{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px;margin:10px 0}

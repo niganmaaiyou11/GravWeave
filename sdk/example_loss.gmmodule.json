@@ -1,0 +1,18 @@
+{
+  "apiVersion": 1,
+  "id": "studio.example.loss",
+  "version": "1.0.0",
+  "name": "Example WeightedLoss",
+  "author": "GravWeave",
+  "license": "NOASSERTION",
+  "kind": "loss",
+  "entry": "example_loss:WeightedLoss",
+  "sha256": "5666ece837fe5e150e0aeb60ebf0efc22e87cd8eb8cec3926b9a5db5e2cdd80d",
+  "minAppVersion": "0.2.2",
+  "dependencies": [
+    "torch>=2.6,<3"
+  ],
+  "onnxSupported": false,
+  "ampSupported": false,
+  "deterministic": true
+}

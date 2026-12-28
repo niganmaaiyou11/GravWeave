@@ -229,7 +229,7 @@ function lineFormula(index=-1){
     pipeline.splice(pos-1,0,step);
     processData({...p,pipeline:pipeline.map(s=>s===step?{...s,enabled:true}:s)});
     change(q=>{q.pipeline=pipeline;},"更新测线公式");
-    setStage(1);
+    showProcessingResults();
   });
   const help=document.createElement("p");
   help.textContent="V 为上一步读数，X 为里程，H 为地表高程。diff(V) 首行取零，movavg(V,5) 含本行与前四行。条件示例 if(gt(V,0),V,0)。";

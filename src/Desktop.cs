@@ -17,9 +17,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("GravWeave")]
 [assembly: AssemblyProduct("GravWeave")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
-[assembly: AssemblyInformationalVersion("beta v0.2")]
+[assembly: AssemblyVersion("0.2.2.0")]
+[assembly: AssemblyFileVersion("0.2.2.0")]
+[assembly: AssemblyInformationalVersion("beta v0.2.2")]
 static class Program {
     public static string ExportName(string source){
         string file=Path.GetFileName(source);
@@ -159,6 +159,7 @@ static class Program {
 sealed class StartupView : Control {
     int progress;
     bool night;
+    public bool English;
     string label="准备本地资源";
     readonly System.Windows.Forms.Timer fade=new System.Windows.Forms.Timer{Interval=16};
     int alpha=255;
@@ -172,7 +173,7 @@ sealed class StartupView : Control {
         ForeColor=night?Color.FromArgb(230,228,222):Color.FromArgb(29,31,33);
     }
     public void Stage(int n,string message){progress=n;label=message;Invalidate();}
-    public void Finish(){if(progress==4)return;Stage(4,"已就绪");fade.Start();}
+    public void Finish(){if(progress==4)return;Stage(4,English?"Ready":"已就绪");fade.Start();}
     protected override void Dispose(bool disposing){if(disposing)fade.Dispose();base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e){
         if(alpha<=0)return;
@@ -233,7 +234,7 @@ sealed class StartupView : Control {
         using(var sub=new Font("Microsoft YaHei UI",12,GraphicsUnit.Pixel))
         using(var small=new Font("Microsoft YaHei UI",12.5f,GraphicsUnit.Pixel))
         using(var rightFmt=new StringFormat{Alignment=StringAlignment.Far}){
-            g.DrawString("GravWeave beta v0.2",title,ink,-75f,-55f);
+            g.DrawString("GravWeave beta v0.2.2",title,ink,-75f,-55f);
             g.DrawString("重磁全流程解释平台",sub,subInk,-74f,-29f);
             g.FillRectangle(track,-143f,18f,286f,3f);
             g.FillRectangle(bar,-143f,18f,286f*progress/4f,3f);
@@ -287,7 +288,8 @@ partial class Desktop : Form {
         {"channels.js","text/javascript; charset=utf-8"},{"archive.js","text/javascript; charset=utf-8"},{"survey-io.js","text/javascript; charset=utf-8"},{"methods.js","text/javascript; charset=utf-8"},
         {"plane.js","text/javascript; charset=utf-8"},{"plane.bundle.js","text/javascript; charset=utf-8"},
         {"THIRD-PARTY.txt","text/plain; charset=utf-8"},
-        {"platform.js","text/javascript; charset=utf-8"},{"platform.css","text/css"},
+        {"commands.js","text/javascript; charset=utf-8"},{"command-ui.js","text/javascript; charset=utf-8"},{"command-ui.css","text/css"},
+        {"survey-flow.js","text/javascript; charset=utf-8"},{"survey-batch.js","text/javascript; charset=utf-8"},{"workspace-view.js","text/javascript; charset=utf-8"},{"platform.js","text/javascript; charset=utf-8"},{"platform.css","text/css"},
         {"continuation.js","text/javascript; charset=utf-8"},{"operations.js","text/javascript; charset=utf-8"},{"learning.js","text/javascript; charset=utf-8"},{"app.js","text/javascript; charset=utf-8"}, {"solver.js","text/javascript; charset=utf-8"},
          {"app.png","image/png"},
         
@@ -331,7 +333,7 @@ partial class Desktop : Form {
         return path;
     }
     public Desktop() {
-        Text = "GravWeave beta v0.2";
+        Text = "GravWeave beta v0.2.2";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         Rectangle work = Screen.PrimaryScreen.WorkingArea;
@@ -342,7 +344,10 @@ partial class Desktop : Form {
         SetMinimum(work,scale);
         if (work.Width < 1400*scale || work.Height < 820*scale) WindowState = FormWindowState.Maximized;
         browser.Dock = DockStyle.Fill;
-        try{splash.SetNight(File.Exists(ThemeFile)&&File.ReadAllText(ThemeFile)=="night");}
+        ReadPreferences();
+        splash.English=uiEnglish;
+        if(uiEnglish)splash.Stage(0,"Preparing local resources");
+        try{splash.SetNight(preferences.ContainsKey("theme")?Preference("theme")=="dark":File.Exists(ThemeFile)&&File.ReadAllText(ThemeFile)=="night");}
         catch(IOException){splash.SetNight(false);}
         BackColor=splash.BackColor;
         browser.DefaultBackgroundColor=BackColor;
@@ -365,7 +370,7 @@ partial class Desktop : Form {
             if (!File.Exists(loader) || !System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(loader),bytes))
                 WriteAtomic(loader,bytes);
             CoreWebView2Environment.SetLoaderDllFolderPath(home);
-            splash.Stage(1,"载入求解器与图形环境");
+            splash.Stage(1,uiEnglish?"Loading solver and graphics":"载入求解器与图形环境");
             var kernelTask=Task.Run(()=>{
             byte[] code=Program.Resource("field.dll");
             string hash=BitConverter.ToString(System.Security.Cryptography.SHA256.Create().ComputeHash(code)).Replace("-","");
@@ -382,10 +387,10 @@ partial class Desktop : Form {
             sensitivity=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"sensitivity"),typeof(Kernel));
             });
             var env = await CoreWebView2Environment.CreateAsync(null,Path.Combine(home,"Browser"));
-            splash.Stage(2,"初始化交互视图");
+            splash.Stage(2,uiEnglish?"Initializing views":"初始化交互视图");
             await browser.EnsureCoreWebView2Async(env);
             await kernelTask;
-            splash.Stage(3,"准备工区与工具栏");
+            splash.Stage(3,uiEnglish?"Preparing workspace and tools":"准备工区与工具栏");
             var core = browser.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
@@ -400,7 +405,7 @@ partial class Desktop : Form {
                 string url = a.Request.Uri;
                 string key = url.StartsWith(Origin, StringComparison.Ordinal) ? url.Substring(Origin.Length) : "";
                 if (content.ContainsKey(key)) {
-                    a.Response = env.CreateWebResourceResponse(new MemoryStream(Program.Resource(key)),200,"OK",
+                    a.Response = env.CreateWebResourceResponse(new MemoryStream(DesktopResource(key)),200,"OK",
                         "Content-Type: "+content[key]+"\r\nCache-Control: no-store");
                 } else a.Response = env.CreateWebResourceResponse(null,404,"Not Found","");
             };
@@ -568,11 +573,12 @@ partial class Desktop : Form {
                 if(file!=null)dropped=file.Path;
             }catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.Message);}
         }
-        if(action=="uiReady"){splash.Finish();return;}
+        if(action=="uiReady"){splash.Finish();if(settingsReadOnly)browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {preferencesError=true}));return;}
         if(action=="theme"){
             bool night = (bool)msg["night"];
             try{WriteAtomic(ThemeFile,Encoding.UTF8.GetBytes(night?"night":"day"));}
             catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.Message);}
+            StorePreferences(new Dictionary<string,object>{{"theme",night?"dark":"light"}});
             var themePatch = new { @event = "settings", settings = new { theme = night ? "dark" : "light" } };
             SettingsPost(themePatch);
             ContPost(themePatch);
@@ -583,6 +589,7 @@ partial class Desktop : Form {
             var patch = msg.ContainsKey("settings") ? msg["settings"] as Dictionary<string,object> : null;
             if(patch != null){
                 ApplyHostSettings(patch);
+                StorePreferences(patch);
                 var payload = new { @event = "settings", settings = patch };
                 SettingsPost(payload);
                 ContPost(payload);
@@ -612,9 +619,14 @@ partial class Desktop : Form {
             string error = null;
             try {
                 if(action=="memoryBudget")result=FreeBytes();
+                else if(action=="batchChoose")result=SelectBatchFolder();
+                else if(action=="batchSave")result=SaveBatchFile(msg);
+                else if(action=="batchEnd"){if(exportTicket!=null&&exportTicket==msg["ticket"] as string)exportTicket=null;}
+                else if(action=="batchLocate"&&Directory.Exists(exportFolder))System.Diagnostics.Process.Start("explorer.exe","\""+exportFolder+"\"");
                 else if(action=="settingsOpen")await OpenSettings();
                 else if(action=="dlOpen")await OpenLearning();
                 else if(action=="contOpen")await OpenContinuation(msg);
+                else if(action=="contStatus")ContPost(new { @event="inputStatus",token=msg["token"],message=msg["message"],error=msg["error"] });
                 else if(action=="dlFeedback")LearningPost(msg["feedback"]);
                 else if(action=="dlRun")await LearningRun(msg);
                 else if(action=="planeFft"||action=="briggs"){
@@ -689,6 +701,7 @@ partial class Desktop : Form {
                                 selectedFile=Path.GetFullPath(args[1]);
                             }
                     }else using(var dlg=new OpenFileDialog()){
+                        if(Directory.Exists(Preference("workspacePath")))dlg.InitialDirectory=Preference("workspacePath");
                         dlg.Filter = (string)msg["ext"]=="gmp" ? "重磁工区 (*.gmpz;*.gmp2;*.gmp;*.gmproj)|*.gmpz;*.gmp2;*.gmp;*.gmproj" :
                             "测线及网格数据|*.dat;*.csv;*.txt;*.xyz;*.asc;*.grd;*.tiff;*.tif;*.dxf;*.shp";
                         if(dlg.ShowDialog(this)==DialogResult.OK)selectedFile=dlg.FileName;
@@ -718,7 +731,8 @@ partial class Desktop : Form {
                         dlg.FileName=Program.ExportName((string)msg["name"]);
                         dlg.Filter=ext.ToUpperInvariant()+" 文件|*."+ext;
                         dlg.DefaultExt=ext;
-                        if (Directory.Exists(output)) dlg.InitialDirectory=output;
+                        if(Directory.Exists(Preference("workspacePath")))dlg.InitialDirectory=Preference("workspacePath");
+                        else if (Directory.Exists(output)) dlg.InitialDirectory=output;
                         else dlg.InitialDirectory=Application.StartupPath;
                         if (dlg.ShowDialog(this)==DialogResult.OK) {
                             if (!String.Equals(Path.GetExtension(dlg.FileName),"."+ext,StringComparison.OrdinalIgnoreCase)

@@ -20,7 +20,7 @@ type Body = {name:string,points:number[][],half?:number[],active:boolean,rho:num
 type ImageResult={cfg:{nx:number,ny:number,nz:number,dx:number,dy:number,dz:number,kind:string,mvi?:boolean,channels:string[],x0:number,y0:number,top:number,air?:number[]},values:Record<string,number[]>,stale?:boolean};
 declare function surveyRoute(line:Line):number[][];
 declare function routeAt(route:number[][],s:number):number[];
-type Line = {polyOwner?:string,palette?:string,cbMode?:string,polyModel?:{vertices:number[][],faces:number[][],rho:number,mag:number[]}[],crs?:string,holes?:number[][],east?:number,north?:number,route?:number[][],dem3d?:{crs?:string,nx:number,ny:number,dx:number,dy:number,x0:number,y0:number,values:number[]},terrain:number[][],bodies:Body[],imaging?:ImageResult};
+type Line = {id?:string,polyOwner?:string,palette?:string,cbMode?:string,polyModel?:{vertices:number[][],faces:number[][],rho:number,mag:number[]}[],crs?:string,holes?:number[][],east?:number,north?:number,route?:number[][],dem3d?:{crs?:string,nx:number,ny:number,dx:number,dy:number,x0:number,y0:number,values:number[]},terrain:number[][],bodies:Body[],imaging?:ImageResult};
 declare function isoVertices(cfg:ImageResult["cfg"],values:number[],level:number,table:Int32Array):Float32Array;
 
 function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:number,n:number)=>void,saveHoles:(rows:number[][])=>void,moveVertex:(line:Line,body:number,index:number,delta:number[])=>void,measure:(points:number[][])=>string){
@@ -461,7 +461,7 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
       camera.updateProjectionMatrix();refreshLayers();return;
     }
     const x0=data.terrain[0][0],x1=data.terrain.at(-1)![0],span=x1-x0;
-    const lineId=JSON.stringify([x0,x1,data.terrain[0][1]]);
+    const lineId=JSON.stringify([data.id,x0,x1,data.terrain[0][1]]);
     const stamp=JSON.stringify([data.bodies,property,selection,night,data.terrain]);
     if(previous!==stamp){
       geometry.traverse((o:any)=>{o.geometry?.dispose();o.material?.dispose();});
@@ -500,7 +500,21 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
     }
     camera.updateProjectionMatrix();draw();
   };
-  return Object.assign(render,{dispose(){
+  return Object.assign(render,{
+    capture(id:string){
+      if(activeData?.id!==id)return null;
+      return {position:camera.position.toArray(),target:controls.target.toArray(),near:camera.near,far:camera.far,mode:mode.value};
+    },
+    restore(snapshot:{position:number[],target:number[],near:number,far:number,mode:string}){
+      if(mode.value!==snapshot.mode){
+        if(!Array.from(mode.options).some(o=>o.value===snapshot.mode))return;
+        mode.value=snapshot.mode;repaint();
+      }
+      camera.position.fromArray(snapshot.position);controls.target.fromArray(snapshot.target);
+      camera.near=snapshot.near;camera.far=snapshot.far;camera.updateProjectionMatrix();controls.update();draw();
+    },
+    resetLine(){activeLine=previous="";},
+    dispose(){
     if(pending)cancelAnimationFrame(pending);
     dotStyle.dispose();controls.dispose();
     scene.traverse((node:any)=>{
@@ -526,7 +540,7 @@ function setup(node:HTMLElement,views:Record<string,HTMLElement>,ready:Function)
       api.addPanel({id,title,component:"view",params:{element:views[id]},renderer:"always"});
     }
     api.getPanel("profile")?.api.setActive();
-    ready((id:string)=>api.getPanel(id)?.api.setActive());
+    ready((id:string)=>api.getPanel(id)?.api.setActive(),()=>api.activePanel?.id??"profile");
   }
   createRoot(node).render(<DockviewReact className="dockview-theme-light" components={{view:View}}
     onReady={init} disableFloatingGroups={true} />);
