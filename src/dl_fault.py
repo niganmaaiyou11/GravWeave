@@ -49,7 +49,7 @@ def fault_data(np, path, demo):
             mask = parts["mask"] if "mask" in parts else np.ones_like(y)
         if any(a.dtype.kind not in "bufi" for a in (x,y,mask)):
             raise ValueError("请使用实数数组")
-        x,y,mask = (a.astype(np.float32) for a in (x,y,mask))
+
     if x.ndim == 2:
         raise ValueError("至少需要两幅独立剖面，形状为 [N,H,W]")
     if (x.ndim!=3 or x.shape!=y.shape or x.shape!=mask.shape or not 2<=len(x)<=512
@@ -59,7 +59,13 @@ def fault_data(np, path, demo):
         raise ValueError("振幅须有限，掩膜须非负且每幅至少一个有效单元")
     if not np.isin(y[mask>0],[0,1]).all():
         raise ValueError("掩膜内的断层标签应为 0 或 1")
-    return x, y, mask
+    # Validate before narrowing. Rounding a non-binary label to 1 silently changes supervision.
+    with np.errstate(over="ignore"):
+        data = x.astype(np.float32, copy=False)
+        weights = mask.astype(np.float32, copy=False)
+    if not np.isfinite(data).all() or not np.isfinite(weights).all() or ((mask>0)&(weights==0)).any():
+        raise ValueError("振幅或掩膜超出单精度范围")
+    return data, np.where(mask>0, y, 0).astype(np.float32), weights
 
 
 def run_fault(job, root, emit, network, make_optimizer):
@@ -96,6 +102,7 @@ def run_fault(job, root, emit, network, make_optimizer):
     cancel=root/"cancel.flag"
     for epoch in range(epochs):
         net.train()
+        totals = torch.zeros(3, dtype=torch.float64, device=device)
         for ids in torch.randperm(split).split(batch):
             if cancel.exists():
                 emit("cancelled",message="已停止断层分割，未覆盖重磁检查点")
@@ -107,7 +114,9 @@ def run_fault(job, root, emit, network, make_optimizer):
                 raise ValueError("分类损失溢出")
             loss.backward()
             opt.step()
-        emit("faultEpoch",epoch=epoch+1,loss=loss.item(),ce=ce.item(),dice=dice.item())
+            totals += torch.stack((loss, ce, dice)).detach().double() * len(ids)
+        avg_loss, avg_ce, avg_dice = (totals / split).tolist()
+        emit("faultEpoch",epoch=epoch+1,loss=avg_loss,ce=avg_ce,dice=avg_dice)
     net.eval()
     with torch.no_grad():
         probabilities=torch.cat([net(chunk).softmax(1)[:,1].cpu() for chunk in x[split:].split(batch)]).numpy()
