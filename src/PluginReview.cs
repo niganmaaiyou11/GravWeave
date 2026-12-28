@@ -90,7 +90,7 @@ partial class Desktop {
                         throw new IOException("插件验证失败或已取消 "+entry+" "+error.Substring(Math.Max(0,error.Length-360)));
                     if(PluginHash(path)!=sourceHash||ResolvePython().Item1!=interpreter)throw new IOException("插件或解释器已更改");
                     pluginPython=interpreter;pluginSession[key]=grant;
-                    LearningPost(new{@event="pluginReady",key,role,label});
+                    LearningPost(new{@event="pluginReady",key,role,label,unverified=error.Contains("GW_TORCH_UNVERIFIED")});
                 }finally{checkingPlugin=null;}
             }
         }

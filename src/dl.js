@@ -880,7 +880,7 @@ host.addEventListener("message",({data:d})=>{
   if(d.event==="pluginReady"){
     const item=d.role==="layer"?{...make("custom"),plugin:d.key}:{setting:"customLoss",kind:"loss",value:d.key};
     verifiedPlugins.set(d.key,{...item,label:d.label});$("level").value="11";$("search").value="";
-    library();openTool("library");status("试运行通过 "+d.label+"　"+d.key.slice(0,12));return;
+    library();openTool("library");status((d.unverified?"当前 PyTorch 组合未经完整回归。":"")+"试运行通过 "+d.label+"　"+d.key.slice(0,12));return;
   }
   if(d.event==="module"){
     try{if(!busy)moduleIO.install(d.doc);}catch(e){status(e.message)}

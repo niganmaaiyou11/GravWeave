@@ -106,11 +106,24 @@ def trusted_class(key, role):
     return getattr(module, grant["entry"])
 
 
+def check_torch_version(raw, cuda):
+    from packaging.version import Version
+    import warnings
+
+    version = Version(raw)
+    base = Version(version.base_version)
+    if not Version("2.6") <= base < Version("3"):
+        raise ValueError(f"插件需要 PyTorch >=2.6,<3，当前为 {version}")
+    tested = {"2.6.0+cu124"} if cuda else {"2.6.0+cu124", "2.13.0+cpu"}
+    if str(version) not in tested:
+        device = "CUDA" if cuda else "CPU"
+        warnings.warn(f"GW_TORCH_UNVERIFIED {version} {device} 未经完整回归，将继续张量验证",
+                      RuntimeWarning, stacklevel=2)
+
+
 def test_extension(key, role):
-    import numpy
     import torch
-    if torch.__version__.split("+")[0] not in ("2.6.0","2.13.0") or (torch.cuda.is_available() and not torch.__version__.startswith("2.6.0")):
-        raise ValueError("插件支持 PyTorch 2.6.0 和 2.13.0 CPU")
+    check_torch_version(torch.__version__, torch.cuda.is_available())
     factory = trusted_class(key, role)
     for device in (["cpu", "cuda"] if torch.cuda.is_available() else ["cpu"]):
         block = factory(8, 2) if role == "layer" else factory()
