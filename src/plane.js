@@ -158,8 +158,14 @@ function planeWizard(example=false,supplied=null){
         (g.iterative.matrixFree?"　无矩阵 ":"　")+g.iterative.count+" 源，"+g.iterative.step+" 轮，"+(g.iterative.converged?"已收敛":"未收敛")+"，RMSE "+g.fit.toPrecision(4):method==="level"?
         "　z="+height+" m，源深 "+depth+" m，阻尼 "+damping+"，RMSE "+g.fit.toPrecision(4):"")]}));
   },"生成网格");
+  const localHint=document.createElement("p");
+  localHint.textContent=document.documentElement.lang==="en"
+    ?"Larger neighborhoods smooth local extrema. With multiple similar peaks, a different peak may become the maximum."
+    :"增大邻域可能平滑局部极值。多峰高度接近时，最大值可能切换到另一处峰顶。";
+  $("arg"+localStart).parentElement.after(localHint);
   const update=()=>{
     const method=$("arg1").value;
+    localHint.hidden=method!=="local";
     for(let i=4;i<fields.length;i++){
       const visible=i===4?method==="kriging":i<localStart?["level","iterative"].includes(method):
         i<localStart+2?method==="local":method==="iterative";

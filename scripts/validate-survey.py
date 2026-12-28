@@ -62,10 +62,14 @@ def score(grid, train, test):
     residual = pred - actual
     i, j = actual.argmax(), pred.argmax()
     xy = test[inside, :2]
+    # Compare maxima only among the same in-bounds holdout stations.
+    runner_up = np.argsort(-pred, kind="stable")[1]
     return dict(count=len(actual), outside=len(test)-len(actual),
                 rmse=np.sqrt(np.mean(residual**2)), mae=np.mean(abs(residual)),
                 bias=np.mean(residual), meanBaseline=np.sqrt(np.mean((actual-train[:, 2].mean())**2)),
                 observedMax=actual[i], predictedMax=pred[j], observedEN=xy[i].tolist(),
+                predictedAtObservedMax=pred[i], observedAtPredictedMax=actual[j],
+                predictedRunnerUpEN=xy[runner_up].tolist(), predictedPeakMargin=pred[j]-pred[runner_up],
                 predictedEN=xy[j].tolist(), peakShiftMetres=np.linalg.norm(xy[i]-xy[j]))
 
 
