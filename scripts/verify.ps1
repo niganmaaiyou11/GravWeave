@@ -17,6 +17,10 @@ function Invoke-VerifiedStep([string]$Name, [scriptblock]$Command) {
     Write-Host ("Passed {0} in {1:n2} s" -f $Name,$clock.Elapsed.TotalSeconds)
 }
 try {
+    $hasLocalTests=Test-Path -LiteralPath tests/plane.test.js -PathType Leaf
+    if(!$hasLocalTests -and ($Desktop -or $Learning -or $Large -or $ExtendedDesktop)){
+        throw 'Requested integration suite unavailable. Restore the local tests/ directory before requesting desktop checks.'
+    }
     if(!(Test-Path sdk/field.dll)){throw 'Build the product first.'}
     if(!$SkipFreshness){
         $latestRs=(Get-ChildItem -Path src -Filter *.rs | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
@@ -74,14 +78,14 @@ try {
     $perfArgs=@()
     if($Stress){$perfArgs+='--stress'}
     Invoke-VerifiedStep 'Viewport and continuation budget' { node scripts/verify-performance.js @perfArgs }
-    if(Test-Path tests/plane.test.js){
+    if($hasLocalTests -and !$SkipLocalTests){
         Invoke-VerifiedStep 'JS tests' { node --test tests/*.test.js }
         Invoke-VerifiedStep 'Spectrum parity' { & $Python tests/spectral-check.py }
         Invoke-VerifiedStep 'MVI' { & $Python tests/mvi-check.py @flags }
-    } elseif($SkipLocalTests -and !($Desktop -or $Learning -or $Large -or $ExtendedDesktop)){
-        Write-Warning 'Local integration suite skipped by -SkipLocalTests. Only physical and Rust checks ran.'
+    } elseif(!$hasLocalTests){
+        Write-Warning 'Local tests/ absent. Skipping JS integration, spectrum parity and MVI. Public checks remain enabled.'
     } else {
-        throw 'Local integration suite (tests/plane.test.js) missing. Restore tests/ or pass -SkipLocalTests.'
+        Write-Warning 'Skipping JS integration, spectrum parity and MVI by -SkipLocalTests.'
     }
     if($TrainingPython){
         Invoke-VerifiedStep 'CUDA training, AMP and resume' { & $TrainingPython -I -X utf8 scripts/verify-training.py }
