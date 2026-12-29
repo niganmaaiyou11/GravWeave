@@ -425,7 +425,95 @@ def _plot_scan(report, path):
     pdf.save()
 
 
-def export_scan(report, directory, *, pdf=False):
+def _html_scan(report, path):
+    """Embed numeric series only. No paths, remote scripts or external assets."""
+    data = {k: report[k] for k in ("source", "unit", "surface", "version")}
+    data["cases"] = [{k: c[k] for k in ("values", "distance_m", "damping", "rms_change")}
+                     for c in report["cases"]]
+    payload = json.dumps(data, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
+    page = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>GravWeave · 延拓对比</title>
+<style>
+body{margin:4vw auto;padding:0 4vw;max-width:1080px;color:#172f46;font:15px/1.7 system-ui,sans-serif}
+header,section{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:2px solid #255987}
+h1{font-size:22px;margin:10px 0}section{margin:18px 0}
+button,select{background:white;color:inherit;font:inherit;border:1px solid #92a8bb;padding:4px 10px;border-radius:5px}
+svg{display:block;width:100%;font:14px system-ui;fill:#29465e}
+output{font-variant-numeric:tabular-nums}input{width:min(45vw,420px);vertical-align:middle}
+#legend span{border-bottom:3px solid;padding:0 3px}small{color:#486178}
+</style>
+<header><h1>GravWeave　延拓剖面对比</h1><span id="meta"></span></header>
+<section><label>上延 <select id="up"></select></label><label>下延 <select id="down"></select></label>
+<button id="zoom">放大测点附近</button><button id="reset">全剖面</button></section>
+<svg viewBox="0 0 960 390" role="img" aria-label="原场与延拓曲线，横轴为距离（米）"></svg>
+<section><label>测点 <input type="range" id="station" min="0" step="1"></label><output id="position"></output></section>
+<section id="legend" aria-live="polite"></section>
+<small>拖动滑块或用方向键逐点查看。RMS 为相对原场的均方根变化量，不能用来衡量延拓精度。</small>
+<script type="application/json" id="data">PAYLOAD</script>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+const {source,cases,unit,surface,version}=JSON.parse(el("data").textContent);
+const slider=el("station"),svg=document.querySelector("svg"),last=source.length-1;
+slider.max=last; slider.value=Math.floor(last/2);
+el("meta").textContent=[version,surface==="fft"?"水平 FFT":"沿地形",source.length+" 个测点",unit].join("　");
+const menus=[el("up"),el("down")];
+cases.forEach((c,i)=>menus[c.distance_m>0?0:1].add(new Option(
+    Math.abs(c.distance_m)+" m"+(c.damping===null?"":" · α "+c.damping),i)));
+for(const menu of menus){menu.parentElement.hidden=!menu.length;menu.onchange=draw}
+const original=source.map(p=>p[2]);
+let width=last;
+function draw(){
+    const i=Number(slider.value),a=Math.min(last-width,Math.max(0,i-Math.floor(width/2))),b=a+width;
+    const series=[["原场","#253849",original,""]];
+    menus.forEach((menu,j)=>{
+        if(!menu.length)return;
+        const c=cases[menu.value];
+        series.push([j?"下延":"上延",j?"#b33920":"#1268b5",c.values,j?"8 3":"3 2",c.rms_change]);
+    });
+    const low=Math.min(...series.map(s=>Math.min(...s[2].slice(a,b+1))));
+    const high=Math.max(...series.map(s=>Math.max(...s[2].slice(a,b+1))));
+    const pad=(high-low)*.05||1;
+    const X=k=>98+808*(source[k][0]-source[a][0])/(source[b][0]-source[a][0]);
+    const Y=v=>332-300*(v-low+pad)/(high-low+2*pad);
+    svg.replaceChildren();
+    function add(tag,attrs,label=""){
+        const node=document.createElementNS(svg.namespaceURI,tag);
+        for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v);
+        node.textContent=label;svg.append(node);
+    }
+    for(let k=0;k<=5;k++){
+        const y=332-k*60;
+        add("path",{d:"M98 "+y+"h808",stroke:"#d3dfe9"});
+        add("text",{x:90,y:y+5,"text-anchor":"end"},(low-pad+k*(high-low+2*pad)/5).toPrecision(4));
+        add("text",{x:98+k*808/5,y:355,"text-anchor":"middle"},
+            (source[a][0]+k*(source[b][0]-source[a][0])/5).toFixed(1));
+    }
+    add("text",{x:98,y:20},unit);add("text",{x:475,y:385},"距离 (m)");
+    add("path",{d:"M"+X(i)+" 32v300",stroke:"#688199"});
+    el("position").textContent="x = "+source[i][0]+" m　高程 "+source[i][1]+" m";
+    el("legend").replaceChildren();
+    for(const [name,color,values,dash,rms] of series){
+        const points=values.slice(a,b+1).map((v,k)=>X(a+k)+","+Y(v)).join(" ");
+        add("polyline",{points,fill:"none",stroke:color,"stroke-width":2,"stroke-dasharray":dash||"none"});
+        add("circle",{cx:X(i),cy:Y(values[i]),r:4,fill:color});
+        const item=document.createElement("span");item.style.borderColor=color;
+        item.textContent=name+" "+values[i].toPrecision(6)+" "+unit+(rms==null?"":" · RMS "+rms.toPrecision(4));
+        el("legend").append(item);
+    }
+}
+slider.oninput=draw;
+el("zoom").onclick=()=>{width=Math.min(last,Math.max(2,Math.floor(width/2)));draw()};
+el("reset").onclick=()=>{width=last;draw()};
+draw();
+</script></html>"""
+    path.write_text(page.replace("PAYLOAD", payload), encoding="utf8")
+
+
+def export_scan(report, directory, *, pdf=False, html=False):
     """Write a fresh directory. Refuse to overwrite previous results."""
     import tempfile
     if pdf:
@@ -447,6 +535,8 @@ def export_scan(report, directory, *, pdf=False):
                     writer.writerow([i,report["channel"],report["unit"],c["distance_m"],c["damping"],x,z,tz,v,y,y-v])
         if pdf:
             _plot_scan(report,folder/"curves.pdf")
+        if html:
+            _html_scan(report, folder/"curves.html")
         lines=[hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name for p in sorted(folder.iterdir())]
         (folder/"SHA256SUMS.txt").write_text("\n".join(lines)+"\n",encoding="utf8")
         folder.rename(target)
@@ -462,6 +552,7 @@ def scan_cli():
     parser.add_argument("--damping",type=float,nargs="+",default=[.0025])
     parser.add_argument("--surface",choices=["fft","drape"],default="fft")
     parser.add_argument("--pdf",action="store_true",help="Add comparison plots (requires reportlab)")
+    parser.add_argument("--html",action="store_true",help="Add a standalone interactive profile report")
     args=parser.parse_args(sys.argv[2:])
     try:
         with args.input.open(encoding="utf-8-sig",newline="") as stream:
@@ -471,7 +562,7 @@ def scan_cli():
             rows=[list(map(float,row)) for row in reader if row]
         report=continuation_scan(rows,channel=args.channel,distances=args.distance,
                                  damping=args.damping,surface=args.surface)
-        print(export_scan(report,args.output,pdf=args.pdf))
+        print(export_scan(report,args.output,pdf=args.pdf,html=args.html))
     except (ValueError,TypeError,ImportError,ArithmeticError,OSError) as exc:
         parser.error(str(exc))
 

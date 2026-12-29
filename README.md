@@ -4,20 +4,22 @@
 
 GravWeave 在本地工区中管理测线、测网和地质模型。可以从实测数据开始做改正、延拓、反演和制图，也可以先搭建合成模型，对照原场、预测场与残差。
 
-[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.5-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.5-beta/GravWeave-beta-v0.2.5-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
+[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.6-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.6-beta/GravWeave-beta-v0.2.6-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
 
-## v0.2.6 开发预览 · 命令行与 Python
+## v0.2.6 更新 · 命令行、Python 与离线审阅
 
-上方 GitHub 下载链接指向已发布的 v0.2.5。以下功能使用本地 v0.2.6 的 SDK，需 Python 3.10+、Node.js 18+。从源码运行前先完成构建。便携包解压后可直接在包根目录使用 Python 入口。只有生成 PDF 时需要额外安装 ReportLab。
+使用延拓扫描和功率谱分析需 Python 3.10+、Node.js 18+。从源码运行前先完成构建。便携包解压后可直接在包根目录使用 Python 入口。只有生成 PDF 时需要额外安装 ReportLab。
 
 ### 批量比较上下延拓
 
 输入 UTF-8 CSV，表头严格为 `x,z,value`。距离 x 以米为单位且严格递增，高程 z 向上为正。value 为重力异常 mGal 或磁异常 nT。上延距离为正，下延为负。平面 FFT 仅接受等高数据，起伏剖面应明确选择 `--surface drape` 做相对地形的延拓。两种模式均不自动进行布格或地形质量改正。
 
 ~~~powershell
-python sdk/geomodel.py scan profile.csv results --channel grav --distance 50 -50 --damping 0.0025 0.01 --surface fft --pdf
+python sdk/geomodel.py scan profile.csv results --channel grav --distance 50 -50 --damping 0.0025 0.01 --surface fft --pdf --html
 npm run gravweave-cli -- scan magnetic.csv magnetic-results --channel mag --distance 50 -50 --surface drape
 ~~~
+
+加上 `--html` 可生成独立的 `curves.html`。用浏览器离线打开，选择上延和下延方案，放大局部并用滑块或方向键逐点查看原场与延拓值。简报内嵌所选通道的原始剖面和全部扫描结果，分享前请确认资料可公开范围。
 
 首条命令生成一次上延及两次不同阻尼的下延。结果目录必须尚不存在。输出 `scan.json`（参数、输入摘要和诊断）、`scan.csv`（原始及目标高程、异常与差值）、可选的逐方案对比图 `curves.pdf` 及 `SHA256SUMS.txt`。每次上限 64 个方案。RMS 变化量只衡量相对原场的改变，不表示对真实延拓场的误差。
 
@@ -36,7 +38,7 @@ python sdk/geomodel.py raps grid.json power.json --band 0.001 0.009
 ~~~python
 import geomodel
 report = geomodel.continuation_scan(rows, channel="grav", distances=[50, -50], damping=[0.0025, 0.01])
-geomodel.export_scan(report, "results-02", pdf=True)
+geomodel.export_scan(report, "results-02", pdf=True, html=True)
 spectrum = geomodel.radial_spectrum(values, nx, ny, dx, dy, channel="mag", bands=[(0.001, 0.009)])
 ~~~
 
