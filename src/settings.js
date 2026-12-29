@@ -69,7 +69,7 @@
   function applyThemeAndMeta() {
     document.body.classList.toggle("night", state.theme === "dark");
     document.documentElement.lang = isEn() ? "en" : "zh-CN";
-    document.title = t("设置　GravWeave beta v0.2.7", "Settings　GravWeave beta v0.2.7");
+    document.title = t("设置　GravWeave beta v0.2.8", "Settings　GravWeave beta v0.2.8");
     $("backLabel").textContent = t("返回应用", "Back to app");
     $("searchInput").placeholder = t("搜索设置", "Search settings");
   }
@@ -620,7 +620,7 @@
   function renderAbout(parent) {
     const card = document.createElement("div");
     card.className = "about-card";
-    card.innerHTML = `<img src="app.png" alt="GravWeave"><div class="about-meta"><h2>GravWeave beta v0.2.7</h2><p>${t("Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2", "Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2")}</p></div>`;
+    card.innerHTML = `<img src="app.png" alt="GravWeave"><div class="about-meta"><h2>GravWeave beta v0.2.8</h2><p>${t("Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2", "Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2")}</p></div>`;
     parent.append(card);
 
     const sec = document.createElement("div");

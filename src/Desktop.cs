@@ -17,9 +17,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("GravWeave")]
 [assembly: AssemblyProduct("GravWeave")]
-[assembly: AssemblyVersion("0.2.7.0")]
-[assembly: AssemblyFileVersion("0.2.7.0")]
-[assembly: AssemblyInformationalVersion("beta v0.2.7")]
+[assembly: AssemblyVersion("0.2.8.0")]
+[assembly: AssemblyFileVersion("0.2.8.0")]
+[assembly: AssemblyInformationalVersion("beta v0.2.8")]
 static class Program {
     public static string ExportName(string source){
         string file=Path.GetFileName(source);
@@ -234,7 +234,7 @@ sealed class StartupView : Control {
         using(var sub=new Font("Microsoft YaHei UI",12,GraphicsUnit.Pixel))
         using(var small=new Font("Microsoft YaHei UI",12.5f,GraphicsUnit.Pixel))
         using(var rightFmt=new StringFormat{Alignment=StringAlignment.Far}){
-            g.DrawString("GravWeave beta v0.2.7",title,ink,-75f,-55f);
+            g.DrawString("GravWeave beta v0.2.8",title,ink,-75f,-55f);
             g.DrawString(English?"Geophysical workbench":"重磁全流程解释平台",sub,subInk,-74f,-29f);
             g.FillRectangle(track,-143f,18f,286f,3f);
             g.FillRectangle(bar,-143f,18f,286f*progress/4f,3f);
@@ -333,7 +333,7 @@ partial class Desktop : Form {
         return path;
     }
     public Desktop() {
-        Text = "GravWeave beta v0.2.7";
+        Text = "GravWeave beta v0.2.8";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         Rectangle work = Screen.PrimaryScreen.WorkingArea;

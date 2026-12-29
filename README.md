@@ -1,14 +1,18 @@
 # GravWeave
 
-**beta v0.2.7 · Windows x64**　重力、磁法与二维地震桌面工作台
+**beta v0.2.8 · Windows x64**　重力、磁法与二维地震桌面工作台
 
 GravWeave 在本地工区中管理测线、测网和地质模型。可以从实测数据开始做改正、延拓、反演和制图，也可以先搭建合成模型，对照原场、预测场与残差。
 
-[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.6-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.6-beta/GravWeave-beta-v0.2.6-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
+[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.7-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.7-beta/GravWeave-beta-v0.2.7-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
 
-## v0.2.7 本地开发版
+## v0.2.8 RC1 本地开发版
 
-上方公开便携包仍为 v0.2.6。v0.2.7 的本地版本提供以下操作。
+本轮集中核验算法、系统集成与交付可靠性。
+
+## v0.2.7 更新
+
+
 
 - 在「设置 → 外观」选择标准、精简或关闭动效。系统减少动效优先。曲线、十字游标和地震道滚动不使用过渡。
 - 打开工区后，在设置、延拓、地震或深度学习窗口按 Ctrl+K 返回主窗口命令面板。使用方向键选择、Enter 执行。已打开的编辑对话框会保留。
@@ -208,7 +212,7 @@ npm run build
 
 使用 `scripts/validate-survey.py` 时，`peakShiftMetres` 表示同一组网格范围内的留出测点中，实测与预测最大值所在位置的平面距离。邻域扩大可能改变预测峰的排名。结合 `predictedPeakMargin`（前两名预测差值）和 `predictedAtObservedMax`（实测最大值位置的预测值）判断局部平滑程度。
 
-程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.2.7-win-x64.zip`。
+程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.2.8-win-x64.zip`。
 
 ~~~powershell
 .\scripts\install.ps1 -VerifyOnly
@@ -230,6 +234,6 @@ npm run build
 
 ## 产品声明
 
-GravWeave beta v0.2.7 为 Windows 测试版本，适用于教学、科研原型和勘探数据初步分析。位场反演具有多解性，正式成果应结合独立观测、地质资料和专业复核。建议保留原始数据及可追溯的工区备份。
+GravWeave beta v0.2.8 为 Windows 测试版本，适用于教学、科研原型和勘探数据初步分析。位场反演具有多解性，正式成果应结合独立观测、地质资料和专业复核。建议保留原始数据及可追溯的工区备份。
 
 第三方组件依各自许可使用，详见 notices/。本仓库供公开查阅，未另行授予本项目代码的商业分发许可。产品名称与版本不代表第三方机构对结果的认可或认证。

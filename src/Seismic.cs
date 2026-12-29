@@ -19,7 +19,7 @@ partial class Desktop {
         if(sectionWindow!=null)sectionWindow.Close();
         {
             try {
-                var win=sectionWindow=new Form{Text=uiEnglish?"Seismic section　GravWeave beta v0.2.7":"地震剖面　GravWeave beta v0.2.7",Icon=Icon,Width=1280,Height=840,
+                var win=sectionWindow=new Form{Text=uiEnglish?"Seismic section　GravWeave beta v0.2.8":"地震剖面　GravWeave beta v0.2.8",Icon=Icon,Width=1280,Height=840,
                     StartPosition=FormStartPosition.CenterParent,WindowState=FormWindowState.Maximized};
                 var web=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=PreferenceColor};
                 win.Controls.Add(web);

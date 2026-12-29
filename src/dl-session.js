@@ -94,7 +94,7 @@ function finishLearningRun(state,reason=""){
   const {before,...record}=pending;
   delete current.pending;
   const ok=state==="success",fault=record.task==="fault",meta=ok?(fault?current.fault:current.result?.meta):null;
-  sessionRuns.unshift({...record,state,reason,version:"0.2.7-beta",finished:new Date().toISOString(),
+  sessionRuns.unshift({...record,state,reason,version:"0.2.8-beta",finished:new Date().toISOString(),
     plan:structuredClone(plan),grid:pending.input,epoch:meta?.epoch,errors:meta?.errors,
     defaults:{dataLoss:plan.dataLoss||"mse",optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none",lossScale:plan.lossScale??1},
     solver:envInfo?.packages?.torch?.version,device:meta?.device,weights:meta?.modelMeta?.weightsSha256,

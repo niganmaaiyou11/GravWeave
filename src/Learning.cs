@@ -214,7 +214,7 @@ partial class Desktop {
         double scale;
         using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
         var win=learning=new Form{
-            Text=uiEnglish?"Deep Learning Inversion　GravWeave beta v0.2.7":"深度学习反演　GravWeave beta v0.2.7",
+            Text=uiEnglish?"Deep Learning Inversion　GravWeave beta v0.2.8":"深度学习反演　GravWeave beta v0.2.8",
             Icon=Icon,
             AutoScaleMode=AutoScaleMode.None,
             Width=Math.Min((int)(1440*scale),work.Width-(int)(40*scale)),
