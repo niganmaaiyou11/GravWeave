@@ -32,7 +32,7 @@ def plugin_metadata(filename):
     for field in ("version","minAppVersion"):
         if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+",data[field]):
             raise ValueError("需要三段式版本号 " + field)
-    if Version(data["minAppVersion"]) > Version("0.2.5"):
+    if Version(data["minAppVersion"]) > Version("0.2.6"):
         raise ValueError("插件要求更高版本的 GravWeave")
     for field in ("onnxSupported", "ampSupported", "deterministic"):
         if type(data.get(field)) is not bool:

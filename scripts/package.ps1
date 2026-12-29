@@ -18,7 +18,7 @@ $files = @(
     'sdk/geomodel.py', 'sdk/field.dll', 'sdk/workflow.cjs',
     'notices/THIRD-PARTY.txt', 'notices/WebView2-LICENSE.txt'
 )
-$target = Join-Path $root 'dist/GravWeave-beta-v0.2.5-win-x64.zip'
+$target = Join-Path $root 'dist/GravWeave-beta-v0.2.6-win-x64.zip'
 if($SignedDirectory){$target=Join-Path $SignedDirectory (Split-Path -Leaf $target)}
 $temp = "$target.tmp"
 $hashes = foreach ($item in $files) {

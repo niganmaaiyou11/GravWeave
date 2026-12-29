@@ -17,9 +17,10 @@
     "three": "^0.180.0"
   },
   "name": "gravweave",
-  "version": "0.2.5-beta",
+  "version": "0.2.6-beta",
   "private": true,
   "scripts": {
+    "gravweave-cli": "python sdk/geomodel.py",
     "build": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1"
   }
 }
