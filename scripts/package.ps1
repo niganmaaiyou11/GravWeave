@@ -1,5 +1,15 @@
 # Package only product files. No directory recursion or wildcard collection.
+param([string]$SignedDirectory)
 $ErrorActionPreference = 'Stop'
+function Get-PackageSource([string]$relative) {
+    if($SignedDirectory -and $relative -in 'dist/GravWeave.exe','sdk/field.dll'){
+        $file=Join-Path $SignedDirectory (Split-Path -Leaf $relative)
+        $sig=Get-AuthenticodeSignature -FilePath $file
+        if($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate){throw "Invalid signed file $relative"}
+        return $file
+    }
+    return Join-Path $root $relative
+}
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Split-Path -Parent $PSScriptRoot
@@ -9,9 +19,10 @@ $files = @(
     'notices/THIRD-PARTY.txt', 'notices/WebView2-LICENSE.txt'
 )
 $target = Join-Path $root 'dist/GravWeave-beta-v0.2.5-win-x64.zip'
+if($SignedDirectory){$target=Join-Path $SignedDirectory (Split-Path -Leaf $target)}
 $temp = "$target.tmp"
 $hashes = foreach ($item in $files) {
-    $path = Join-Path $root $item
+    $path = Get-PackageSource $item
     $name = $item -replace '^dist/', ''
     $digest = Get-FileHash -LiteralPath $path -Algorithm SHA256
     "$($digest.Hash.ToLowerInvariant())  $name"
@@ -21,7 +32,7 @@ try {
     $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($item in $files) {
-            $path = Join-Path $root $item
+            $path = Get-PackageSource $item
             $name = $item -replace '^dist/', ''
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $path, $name) | Out-Null
         }
