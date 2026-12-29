@@ -103,6 +103,9 @@ function planarPoint(line,x){
 }
 function terrainCorrection(){
   check(p.mapData?.rows?.length&&!p.mapData.features&&!p.mapData.survey&&processed.grav?.compatible,"需要投影坐标系下的规则高程网格和重力观测");
+  if(p.mapData.crs)GWReference.metric(p.mapData.crs);
+  if(p.mapData.crs&&p.crs)check(GWReference.name(p.mapData.crs)===GWReference.name(p.crs),"请先统一 DEM 与测线投影");
+  if(p.mapData.verticalDatum)check(p.mapData.verticalDatum===p.verticalDatum,"请先核对测线与 DEM 高程基准");
   const dem=p.mapData.rows;
   const xSet=Array.from(new Set(dem.map(r=>r[0]))).sort((a,b)=>a-b);
   const ySet=Array.from(new Set(dem.map(r=>r[1]))).sort((a,b)=>a-b);
@@ -131,6 +134,7 @@ function terrainCorrection(){
     change(q=>q.pipeline.push({op:"terrain",key:"grav",name:"地形 "+inner+"–"+outer+" m",enabled:true,value:rho,corrections}),"已计算 DEM 地形改正");
     showProcessingResults();
   });
+  $("dialogBody").append("此处只计算地形质量引力。测点高程保持不变，起伏面归算和上下延拓需另行执行。");
 }
 function levelCrossings(){
   const choices=sourceChoices();

@@ -294,8 +294,8 @@ function backgroundLayers(){
 function workspaceSettings(){
   fieldsDialog("工区属性",[
     ["工区名称",p.name,"text"],["测线名称",p.lineName,"text"],["坐标系标识",p.crs||"本地直角坐标","text"],
-    ["起点东坐标 (m)",p.east||0],["起点北坐标 (m)",p.north||0],["剖面方位角 (°)",p.field[3]]
-  ],([name,lineName,crs,east,north,A])=>change(q=>{Object.assign(q,{name,lineName,crs,east,north});q.field[3]=A;},"工区已更新"));
+    ["起点东坐标 (m)",p.east||0],["起点北坐标 (m)",p.north||0],["剖面方位角 (°)",p.field[3]],["高程基准",p.verticalDatum||"","text"]
+  ],([name,lineName,crs,east,north,A,datum])=>change(q=>{Object.assign(q,{name,lineName,crs,east,north,verticalDatum:datum.trim()});q.field[3]=A;},"工区已更新"));
 }
 function activateLine(id){
   const next=p.lines.find(line=>line.id===id);
@@ -972,20 +972,30 @@ async function importSpatial(file){
 }
 function projection(){
   check(p.mapData,"请先导入平面测网");
-  fieldsDialog("平面坐标转换",[
-    ["源坐标系","EPSG:4326","text"],["目标坐标系","+proj=utm +zone=48 +datum=WGS84 +units=m","text"]
-  ],([source,target])=>{
-    libs.proj4.defs("EPSG:4490","+proj=longlat +ellps=GRS80 +no_defs");
-    libs.proj4.defs("EPSG:4544","+proj=tmerc +lat_0=0 +lon_0=105 +k=1 +x_0=500000 +y_0=0 +ellps=GRS80 +units=m");
-    const transform=libs.proj4(source,target);
+  const datum=p.mapData.verticalDatum||p.verticalDatum||"";
+  fieldsDialog("测网投影与高程基准",[
+    ["源 EPSG / PROJ",p.mapData.crs||"EPSG:4326","text"],["目标 EPSG / PROJ","EPSG:32648","text"],
+    ["第三列类型",p.mapData.survey?"survey":"value",p.mapData.survey?[["survey","测站高程（独立 Z）"]]:[["value","物理量，不改值"],["height","高程 m"]]],
+    ["源高程基准",datum,"text"],["目标高程基准",datum,"text"],["目标减源 / m",0]
+  ],([source,target,kind,from,to,offset])=>{
+    const convert=GWReference.transform(source,target);
+    const shift=z=>GWReference.height(z,from.trim(),to.trim(),offset);
+    if(kind==="value")check(offset===0&&from===to,"物理量不能进行高程改正");
+    if(kind==="survey")GWReference.metric(target);
     change(q=>{
-      q.mapData={...q.mapData, rows:q.mapData.rows.map(([x,y,z])=>[...transform.forward([x,y]),z])};
-      if(q.mapData.survey)q.survey3d=q.survey3d.map((s,i)=>({...s,x:q.mapData.rows[i][1],y:q.mapData.rows[i][0]}));
-      if(q.mapData.features)q.mapData.features=q.mapData.features.map(shape=>shape.map(v=>transform.forward(v)));
-      check(q.mapData.rows.every(r=>r.every(Number.isFinite)),"转换超出定义范围");
-      q.mapData.crs=target;
+      const old=q.mapData;
+      q.mapData={...old,rows:old.rows.map(([x,y,z])=>[...convert([x,y]),kind==="height"?shift(z):z]),
+        crs:GWReference.name(target),transform:{source,target,kind,from,to,offset}};
+      if(kind!=="value")q.mapData.verticalDatum=to.trim();
+      if(old.survey)q.survey3d=q.survey3d.map((r,i)=>{
+        const z=shift(r.z);
+        if(!Number.isFinite(r.grav))q.mapData.rows[i][2]=z;
+        return {...r,x:q.mapData.rows[i][1],y:q.mapData.rows[i][0],z};
+      });
+      if(old.features)q.mapData.features=old.features.map(shape=>shape.map(convert));
     },"已转换平面测网");
-  });
+  },"转换");
+  $("dialogBody").append("经纬度按经、纬输入，投影坐标按东、北输入。仅对选定测网生效。垂向只应用用户给定的常量偏移，不进行大地水准面格网改正。");
 }
 function addLine(file){
   const rows=file.text.trim().split(/\r?\n/).map(s=>s.trim().split(/[,\s]+/).map(Number));
