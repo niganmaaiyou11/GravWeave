@@ -8,7 +8,7 @@ $files = @(
     'sdk/geomodel.py', 'sdk/field.dll', 'sdk/workflow.cjs',
     'notices/THIRD-PARTY.txt', 'notices/WebView2-LICENSE.txt'
 )
-$target = Join-Path $root 'dist/GravWeave-beta-v0.2.4-win-x64.zip'
+$target = Join-Path $root 'dist/GravWeave-beta-v0.2.5-win-x64.zip'
 $temp = "$target.tmp"
 $hashes = foreach ($item in $files) {
     $path = Join-Path $root $item
