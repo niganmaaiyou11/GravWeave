@@ -51,7 +51,7 @@ const GWSegy=(()=>{
    const printable=s=>s.replace(/[^ -~]/g,"").length;
    const isEBCDIC=printable(ebcdic)>printable(ascii);
    const text=(isEBCDIC?ebcdic:ascii).match(/[\s\S]{80}/g).join("\n");
-   return {file,le,format,size,ns,dt,rev,fixed,start,traces,min,max,conflicts,text,isEBCDIC};
+   return {file,le,format,size,ns,dt,rev,fixed,measurement:h.getUint16(3254,le),start,traces,min,max,conflicts,text,isEBCDIC};
  }
  async function samples(index,k){
    const {file,le,size,format,traces}=index,{pos,n}=traces[k];

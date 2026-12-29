@@ -98,3 +98,10 @@ html[lang="en"] #flow{flex-basis:58px}
 #sgReview output,#sgReview p{font-variant-numeric:tabular-nums;user-select:text}
 #sgReview small,#sgReview summary{color:var(--muted)}
 #sgReview section span{flex:1;min-width:140px;overflow-wrap:anywhere}
+
+#sgReview.joint{width:min(1240px,94vw)}
+#sgReview.joint canvas{display:block;width:100%;height:auto;min-height:0;border:none}
+#sgReview.joint canvas[hidden],#sgReview.joint article:empty{display:none}
+#sgReview.joint output{display:block;min-height:25px;padding:4px;color:var(--primary)}
+#sgReview .jointMarker{position:absolute;pointer-events:none;width:1px;background:#fff;mix-blend-mode:difference}
+#sgReview.joint section select{width:auto;max-width:65%}

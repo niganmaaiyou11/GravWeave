@@ -13,7 +13,7 @@ for(const page of ["index","cont","dl","settings","dl-panel","section"]){
   for(const file of sources)assert(scripts.includes("'"+file+"'"),file+" not in build");
   new vm.Script(sources.map(s=>read("src/"+s)).join("\n;\n"),{filename:page+".html"});
 }
-for(const file of ["commands.js","command-ui.js","command-ui.css","ui-theme.css","section.css","section.html","section.js","fft.bundle.js","seismic-core.js","segy-export.js"])assert(desktop.includes('"'+file+'"'));
+for(const file of ["commands.js","command-ui.js","command-ui.css","ui-theme.css","section.css","section.html","section.js","fft.bundle.js","seismic-core.js","segy-export.js","joint-core.js","joint.js","joint-solver.js","reference.js"])assert(desktop.includes('"'+file+'"'));
 assert.equal(registry.entries.length,160);
 assert.equal(registry.tree.length,9);
 const paths=new Set(),shortcuts=new Set();

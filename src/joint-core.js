@@ -16,6 +16,7 @@ const GWJointCore=(()=>{
        if(r.units!==1)throw Error("需使用投影长度坐标（units=1），或选择手工里程配准");
        return [r.x,r.y];
      });
+     if(index.measurement===2)throw Error("英尺坐标请先换算为米或按已知里程配准");
      ref.metric(config.source);
      reg=ref.register(points,config.source,line,config.tolerance);
    }
@@ -30,7 +31,7 @@ const GWJointCore=(()=>{
    let model=null,datum=null;
    if(config.depth){
      if(!line.verticalDatum||line.verticalDatum!==config.datum||!config.datum.trim())throw Error("高程基准不一致或未声明，请先核对工区和地震基准");
-     if(!opts.model||!opts.velocity||typeof opts.datum!=="string"||!opts.datum.trim())throw Error("请先在地震剖面确认速度模型和基准高程并写入工区");
+     if(!["constant","gradient","layers"].includes(opts.model)||!opts.velocity||typeof opts.datum!=="string"||!opts.datum.trim())throw Error("请先在地震剖面确认速度模型和基准高程并写入工区");
      model=trace.velocity(opts.model,+opts.velocity,+opts.gradient,opts.layers);
      datum=+opts.datum;
      if(!Number.isFinite(datum))throw Error("基准高程无效");
