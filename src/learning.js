@@ -49,6 +49,10 @@ async function learningRequest({type,plan,slot,task,ticket,expected}){
       const snap=learningSnapshots.get(slot);
       check(snap?.ticket===ticket,'结果未同步，请稍后重试');
       check(snap&&snap.source===p,"工区或测线已变更，请重新推理");
+      if(snap.seismic){
+        const c=GWJoint.connect(p.jointLink);
+        check(await GWJoint.digest(c.identity)===snap.seismic&&p===snap.source,"地震解释、测线或基准已更新，请重新推理");
+      }
       const id=crypto.randomUUID();
       change(q=>{
         const {lines,...record}=q;
@@ -149,6 +153,11 @@ async function learningRequest({type,plan,slot,task,ticket,expected}){
       }
     }
     const job={slot,action:task==="batch"?"infer":task,batchCount:batch.length,plan,cfg,n,field,fixedCells,units:channels.map(k=>k==="grav"?"mGal → kg/m³":p.kind==="M"?"nT → A/m":"nT → SI"),crs:p.crs||"本地直角坐标"};
+    if(plan.seismicInput){
+      check(!volume&&plan.pinn&&!["batch","samples","generalize","hetero_batch"].includes(task),"地震输入仅用于单剖面无标签反演，禁止复用于盲测数据");
+      job.seismic=await GWJoint.features(cfg);
+      cfg.seismicFingerprint=job.seismic.fingerprint;
+    }
     const tail=tensor?await tensorSnapshot(cfg,tensor.stations,tensor.observed):null;
     check(p===source,"工区已变更，请重新运行");
     learningPending={source,job,batch};
@@ -199,6 +208,6 @@ function learningResult(meta,data){
     if(!i&&meta.ftgOffset!=null)result.ftgPredictions=slice(meta.ftgOffset,6*n);
     item.result=result;
   }
-  learningSnapshots.set(slot,{source,batch,ticket:meta.ticket});
+  learningSnapshots.set(slot,{source,batch,ticket:meta.ticket,seismic:cfg.seismicFingerprint});
   if(learningSnapshots.size>12)learningSnapshots.delete(learningSnapshots.keys().next().value);
 }

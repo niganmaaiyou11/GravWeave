@@ -206,7 +206,7 @@ def memory_budget(plan, dims, m, n, c, samples, host_free_mib=None, device_free_
     hetero = bool(plan.get("heteroscedastic"))
     out_c = 3 if mode == "mvi" else 1 if mode == "interface" else c
     head_out = out_c * (2 if hetero else 1)
-    in_ch = out_c * (2 if plan.get("prior") else 1) + (6 if ftg_in else 0) + (7 if dims == 3 else 5)
+    in_ch = out_c * (2 if plan.get("prior") else 1) + (6 if ftg_in else 0) + (7 if dims == 3 else 5) + (4 if plan.get("seismicInput") else 0)
     params = estimate_params(plan, dims, in_ch, head_out)
     params_b = params * 4
     opt_b = params_b * 3  # grad + AdamW m,v
@@ -1363,6 +1363,10 @@ def run_multi_survey(job, root, dll):
 
 
 def run(job,root,dll):
+    if job.get("plan",{}).get("seismicInput"):
+        if (job.get("action") in ("fault","hetero_batch","generalize","samples") or job.get("batchCount",1)!=1
+                or not job["plan"].get("pinn") or job["plan"].get("volume") or job["plan"].get("ftgInput")):
+            raise ValueError("地震特征仅用于单测线无标签二维物理反演")
     if job.get("action")=="fault":
         plan, _=flatten_plan(job["plan"])
         validate(plan)
@@ -1545,6 +1549,16 @@ def run(job,root,dll):
         if plan.get("norm")=="symlog":
             return np.sign(b)*np.log1p(abs(b))
         return (b-b.mean(-1,keepdims=True))/np.maximum(b.std(-1,keepdims=True),1e-10)
+    seismic=None
+    if plan.get("seismicInput"):
+        payload=job.get("seismic") or {}
+        if not payload.get("fingerprint") or payload["fingerprint"]!=cfg.get("seismicFingerprint") or len(shape)!=2:
+            raise ValueError("地震资料来源或配准已失效")
+        seismic=np.asarray(payload.get("arrays"),dtype=np.float64)
+        if (seismic.shape!=(4,m) or not np.isfinite(seismic).all() or (abs(seismic[0])>6).any()
+                or (seismic[1:]<0).any() or (seismic[1:]>1).any() or not np.isin(seismic[3],[0,1]).all()
+                or not seismic[3].any() or np.any(seismic[:3, seismic[3]==0])):
+            raise ValueError("地震特征尺寸、数值或掩膜无效")
     def feature(y,y_ftg=None):
         b=norm_feat(adj_np(y/scale_y)/col_norm)
         parts=[b]
@@ -1553,6 +1567,7 @@ def run(job,root,dll):
             bf=np.einsum("bkn,knm->bkm",y_ftg/ftg_scale,ftg_G,optimize=True)*mask/ftg_col_norm
             parts.append(norm_feat(bf))
         constant=np.concatenate((coords,np.sin(np.pi*coords),mask[None]),0)
+        if seismic is not None:constant=np.concatenate((constant,seismic),0)
         if plan.get("prior"):constant=np.concatenate((constant,(prior-center)/scale),0)
         parts.append(np.repeat(constant[None],len(b),0))
         return np.concatenate(parts,1).reshape(len(y),-1,*shape).astype("float32")
@@ -1561,6 +1576,8 @@ def run(job,root,dll):
               obsHash=hashlib.sha256(obs.tobytes()+mask.tobytes()).hexdigest(),
               priorHash=hashlib.sha256(prior.tobytes()).hexdigest() if plan.get("prior") else None,normalization=plan["norm"],scale=scale_y.tolist(),coordinates="N,E,z-up",field=job["field"],
               units=job["units"],crs=job["crs"],maskHash=hashlib.sha256(mask.tobytes()).hexdigest())
+    if seismic is not None:
+        meta["seismicHash"]=hashlib.sha256(seismic.tobytes()).hexdigest()
     if has_plugin:
         meta["layerPlugins"]=[n.get("plugin") for n in plan["nodes"] if n["kind"]=="custom"]
     if output_mode!="scalar":meta["outputMode"]=output_mode

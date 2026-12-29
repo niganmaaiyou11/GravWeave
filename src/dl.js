@@ -98,7 +98,7 @@ function estimateBudget(){
   const outC=mode==="mvi"?3:mode==="interface"?1:c,headOut=outC*(hetero?2:1);
   const n=current?.grid?.n||(plan.volume?(info.stations||plan.nx*plan.ny):Math.max(16,plan.nx*2));
   const matrixFree=(n*m>4000000)||(m>32768);
-  const inCh=outC*(plan.prior?2:1)+(ftgIn?6:0)+(dims===3?7:5),sizes=new Map();
+  const inCh=outC*(plan.prior?2:1)+(plan.seismicInput?4:0)+(ftgIn?6:0)+(dims===3?7:5),sizes=new Map();
   let params=0,flatMid=null;
   try{
     const {list}=graph();
@@ -223,7 +223,7 @@ const make=kind=>({kind,id:"b"+crypto.randomUUID().replaceAll("-",""),inputs:[],
 function create(index){
   const volume=index===1,pinn=index===3;
   const p={name:scenes[index],volume,pinn,prior:false,mask:!volume,target:index===2?"both":info.gravity?"grav":"mag",
-    outputMode:"scalar",ftgInput:false,contrast:400,heteroscedastic:false,useBoreholes:false,
+    outputMode:"scalar",ftgInput:false,seismicInput:false,contrast:400,heteroscedastic:false,useBoreholes:false,
     nx:volume?12:32,ny:12,nz:volume?8:16,depth:300,epochs:30,samples:32,lr:.002,optimizer:"adamw",scheduler:"none",amp:false,patience:0,noise:.02,physics:pinn?1:.1,smooth:.01,cross:.1,mc:1,norm:"zscore",nodes:[]};
   if(index!==4){
     for(const k of ["input","features",pinn?"mlp":"unet","dropout","head","loss","train"]){
@@ -298,6 +298,7 @@ function compatible(a,b){
 }
 function graph(){
   const mode=plan.outputMode||"scalar",ftgIn=!!plan.ftgInput,hetero=!!plan.heteroscedastic;
+  if(plan.seismicInput&&(plan.volume||!plan.pinn||ftgIn))throw Error("地震特征只用于单测线二维无标签物理反演");
   if(mode==="mvi"){
     if(!plan.volume)throw Error("三分量磁化矢量 (MVI) 仅支持三维体元模式");
     if(plan.target!=="mag")throw Error("三分量磁化矢量 (MVI) 仅支持纯磁力通道");
@@ -314,7 +315,7 @@ function graph(){
   }
   const outC=mode==="mvi"?3:mode==="interface"?1:(plan.target==="both"?2:1);
   const headOut=outC*(hetero?2:1);
-  const inCh=outC*(plan.prior?2:1)+(ftgIn?6:0)+(plan.volume?7:5);
+  const inCh=outC*(plan.prior?2:1)+(plan.seismicInput?4:0)+(ftgIn?6:0)+(plan.volume?7:5);
   const {nodes:flat,origin,originPath}=flattenPlan(plan);
   const byId=new Map(flat.map(n=>[n.id,n]));
   const list=[],visiting=new Set(),sizes=new Map();
@@ -351,7 +352,7 @@ function graph(){
   for(const [node,shp] of sizes){const oid=origin.get(node.id);if(oid)topSizes.set(oid,shp);}
   return {list,sizes:topSizes,origin,originPath};
 }
-const labels={groups:"分组数",target:"目标",outputMode:"输出模式",ftgInput:"FTG 六分量输入",contrast:"界面物性差",heteroscedastic:"异方差输出 (μ,σ²)",useBoreholes:"直孔硬约束",volume:"三维",nx:"北向 / 剖面",ny:"东向",nz:"垂向",mask:"地形掩膜",depth:"厚度 m",prior:"成像先验",norm:"归一化",width:"通道",kernel:"卷积核",drop:"失活率",physics:"物理权重",smooth:"平滑权重",cross:"交叉梯度",pinn:"无标签",samples:"样本数",lr:"学习率",dataLoss:"监督损失",lossScale:"损失阈值 δ / β",optimizer:"优化器",scheduler:"学习率调度",amp:"CUDA 混合精度",patience:"早停容忍",epochs:"轮数",noise:"噪声比",mc:"MC 随机推理",freeze:"冻结"};
+const labels={groups:"分组数",target:"目标",outputMode:"输出模式",seismicInput:"地震振幅、层位、断层与覆盖（二维无标签）",ftgInput:"FTG 六分量输入",contrast:"界面物性差",heteroscedastic:"异方差输出 (μ,σ²)",useBoreholes:"直孔硬约束",volume:"三维",nx:"北向 / 剖面",ny:"东向",nz:"垂向",mask:"地形掩膜",depth:"厚度 m",prior:"成像先验",norm:"归一化",width:"通道",kernel:"卷积核",drop:"失活率",physics:"物理权重",smooth:"平滑权重",cross:"交叉梯度",pinn:"无标签",samples:"样本数",lr:"学习率",dataLoss:"监督损失",lossScale:"损失阈值 δ / β",optimizer:"优化器",scheduler:"学习率调度",amp:"CUDA 混合精度",patience:"早停容忍",epochs:"轮数",noise:"噪声比",mc:"MC 随机推理",freeze:"冻结"};
 const options={target:{grav:"重力",mag:"磁力",both:"重磁"},outputMode:{scalar:"标量物性",mvi:"磁化矢量 (MVI)",interface:"界面深度"},norm:{zscore:"标准化",minmax:"极差",symlog:"对称对数"},optimizer:{adamw:"AdamW",adam:"Adam",sgd:"SGD 动量",rmsprop:"RMSprop",adagrad:"Adagrad"},dataLoss:{mse:"MSE",mae:"MAE",huber:"Huber",smooth_l1:"Smooth L1"},scheduler:{none:"常量",cosine:"余弦退火",plateau:"平台衰减",step:"StepLR · 10 轮 × 0.5",exponential:"指数衰减 × 0.95"}};
 function field(parent,n,key){
   const owner=["width","kernel","drop","freeze","groups"].includes(key)?n:plan;
@@ -360,7 +361,7 @@ function field(parent,n,key){
   if(options[key]){
     for(const [value,text] of Object.entries(options[key]))el(input,"option",text).value=value;
     input.value=owner[key]??(key==="outputMode"?"scalar":key==="dataLoss"?"mse":key==="optimizer"?"adamw":key==="scheduler"?"none":"");
-  }else if(typeof owner[key]==="boolean"||["freeze","ftgInput","heteroscedastic","useBoreholes","amp"].includes(key)){
+  }else if(typeof owner[key]==="boolean"||["freeze","seismicInput","ftgInput","heteroscedastic","useBoreholes","amp"].includes(key)){
     input.type="checkbox";input.checked=!!owner[key];
   }else{
     input.type="number";input.step="any";input.value=owner[key]??(key==="lossScale"?1:key==="contrast"?400:0);
@@ -372,7 +373,7 @@ function field(parent,n,key){
   input.onchange=()=>edit(()=>{owner[key]=options[key]?input.value:input.type==="checkbox"?input.checked:+input.value;if(key==="dataLoss")delete plan.customLoss});
 }
 function params(n){
-  return ({maxpool:[],relu:[],gelu:[],leakyrelu:[],transpose:["width","freeze"],custom:["freeze"],groupnorm:["groups","freeze"],silu:[],input:["target","volume","ftgInput","useBoreholes","mask","nx","ny","nz","depth","prior"],features:["width","norm","kernel","freeze"],cont:["width","freeze"],deriv:["width","freeze"],patch:["width","freeze"],gate:["width","kernel","freeze"],group:[],head:["outputMode","heteroscedastic","mc","contrast","freeze"],loss:["dataLoss","lossScale","physics","smooth","cross","pinn"],train:["epochs","lr","optimizer","scheduler","amp","patience","samples","noise"],dropout:["drop"],pool:[],upsample:[],attention:["freeze"],mlp:["width","freeze"]})[n.kind]||["width","kernel","freeze"];
+  return ({maxpool:[],relu:[],gelu:[],leakyrelu:[],transpose:["width","freeze"],custom:["freeze"],groupnorm:["groups","freeze"],silu:[],input:["target","volume","ftgInput","seismicInput","useBoreholes","mask","nx","ny","nz","depth","prior"],features:["width","norm","kernel","freeze"],cont:["width","freeze"],deriv:["width","freeze"],patch:["width","freeze"],gate:["width","kernel","freeze"],group:[],head:["outputMode","heteroscedastic","mc","contrast","freeze"],loss:["dataLoss","lossScale","physics","smooth","cross","pinn"],train:["epochs","lr","optimizer","scheduler","amp","patience","samples","noise"],dropout:["drop"],pool:[],upsample:[],attention:["freeze"],mlp:["width","freeze"]})[n.kind]||["width","kernel","freeze"];
 }
 function preview(n){
   selected=n.id;
@@ -835,6 +836,7 @@ function run(task){
       if(plan.amp||["onnx","export","hetero_batch","generalize"].includes(task))throw Error("自定义插件当前只支持单工区 PyTorch FP32");
     }
     if(task==="hetero_batch"||task==="generalize"){
+      if(plan.seismicInput)throw Error("地震特征不能跨工区复用，请为盲测区独立配准");
       busy=true;render();status("请选择多工区 JSON 清单");
       return post("multiSurvey",{task,slot:current.slot,plan:structuredClone(plan)});
     }
