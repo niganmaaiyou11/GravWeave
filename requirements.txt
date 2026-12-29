@@ -1,4 +1,4 @@
-# GravWeave beta v0.2.6 | Python 3.10-3.13 x64
+# GravWeave beta v0.2.7 | Python 3.10-3.13 x64
 # Optional deep learning workbench. The Windows desktop core has no Python dependency.
 numpy>=2.0,<3
 torch>=2.6,<3

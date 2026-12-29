@@ -32,7 +32,7 @@ partial class Desktop {
             int w = Math.Min(1180, work.Width - 60);
             int h = Math.Min(720, work.Height - 60);
             var win = contForm = new Form {
-                Text = uiEnglish ? "Drape Continuation　GravWeave beta v0.2.6" : "沿地形延拓对比　GravWeave beta v0.2.6",
+                Text = uiEnglish ? "Drape Continuation　GravWeave beta v0.2.7" : "沿地形延拓对比　GravWeave beta v0.2.7",
                 Icon = Icon,
                 Width = Math.Min(Math.Max(860, w), work.Width),
                 Height = Math.Min(Math.Max(560, h), work.Height),

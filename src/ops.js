@@ -2,7 +2,7 @@
 // F01-F04: Background job queue, crash/sanitized diagnostics, offline version/update/rollback planner,
 // and release package whitelist + perf baseline checks. Pure JS (WebView2 & Node compatible).
 
-const OPS_VERSION = "0.2.6-beta";
+const OPS_VERSION = "0.2.7-beta";
 
 // ---- F01: Background job queue with concurrency/memory budgets, cancellation, retries, recovery & epoch guard ----
 class BackgroundJobQueue {
@@ -495,7 +495,7 @@ function buildDiagnosticBundle(ctx = {}) {
   const logger = ctx.logger instanceof DiagnosticLogger ? ctx.logger : null;
   return {
     schemaVersion: 1,
-    software: sanitizeText(String(ctx.software || `GravWeave beta v0.2.6 (${OPS_VERSION})`)),
+    software: sanitizeText(String(ctx.software || `GravWeave beta v0.2.7 (${OPS_VERSION})`)),
     createdAt: new Date().toISOString(),
     sanitized: true,
     excluded: ["原始测点/观测数组", "工区文件内容", "用户目录名", "密钥/令牌/邮箱"],
