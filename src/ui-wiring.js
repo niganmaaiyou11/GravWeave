@@ -299,6 +299,73 @@ function streamingInspectorDialog() {
   };
 }
 
+// Synthetic cylinder and closed prism. No project coordinates or workspace model are used.
+async function localSolverCheck(cuda){
+  const stations=[{x:9,y:-7,z:45},{x:-16,y:20,z:32},{x:27,y:12,z:49},{x:-6,y:-15,z:34}];
+  const report={version:OPS_VERSION,benchmark:"cylinder-prism-v1",checks:[],cuda:"disabled"};
+  function measure(name,unit,deltas,tolerance){
+    if(!deltas.length||!deltas.every(Number.isFinite))throw Error("Non-finite solver output");
+    const max=Math.max(...deltas.map(Math.abs));
+    report.checks.push({name,unit,max,rms:Math.hypot(...deltas)/Math.sqrt(deltas.length),tolerance,pass:max<=tolerance});
+  }
+  const points=Array.from({length:1024},(_,k)=>{
+    const a=2*Math.PI*k/1024;return [12*Math.cos(a),12*Math.sin(a)];
+  });
+  const model={kind:"M",field:[48,-12,52000,0],bodies:[{points,rho:470,M:0,active:true}]};
+  const values=solveModel(model,stations.map(s=>s.x),stations.map(s=>s.z)).grav;
+  measure("Cylinder / analytic","mGal",stations.map(({x,z},i)=>
+    values[i]-2*Math.PI*6.67430e-6*470*144*z/(x*x+z*z)),2e-6);
+  const vertices=[-9,9].flatMap(z=>[[-7,-11],[7,-11],[7,11],[-7,11]].map(([x,y])=>[x,y,z]));
+  const faces=[[0,2,1],[0,3,2],[4,5,6],[4,6,7]];
+  for(let i=0;i<4;i++){const j=(i+1)%4;faces.push([i,j,j+4],[i,j+4,i+4])}
+  const args=[[{vertices,faces,rho:470,mag:[.17,-.13,-.28]}],stations,48,-12];
+  const reference=polyForward(...args),cpu=await nativePoly(...args,false,true);
+  function compare(name,a,b){
+    for(const [k,unit] of ["mGal","nT","E","E","E","E","E","E"].entries())
+      measure(name+" "+polyKeys[k],unit,stations.map((_,i)=>a[i][k]-b[i][k]),k===0?1e-9:1e-7);
+  }
+  compare("CPU / JS",cpu,reference);
+  if(cuda){
+    let gpu;
+    try{gpu=await nativePoly(...args,true,true)}
+    catch(e){report.cuda="unavailable-or-failed";report.cudaMessage=String(e.message).slice(0,200)}
+    if(gpu){compare("CUDA / CPU",gpu,cpu);report.cuda="tested"}
+  }
+  report.status=report.checks.some(c=>!c.pass)?"failed":report.cuda==="tested"?"passed":"cpu-only";
+  return report;
+}
+
+function wireLocalChecks(english){
+  const t=(zh,en)=>english?en:zh;
+  const run=$("opsSelfCheck"),save=$("opsSaveCheck"),output=$("opsCheckStatus");
+  const cuda=$("opsCuda");
+  cuda.checked=gwLoadSettings().gpuMode!=="cpu";
+  run.onclick=async()=>{
+    run.disabled=true;save.disabled=true;cuda.disabled=true;
+    output.textContent=t("正在核验合成模型…","Checking synthetic models…");
+    try{
+      const result=await localSolverCheck(cuda.checked);
+      const status={passed:t("全部通过","Passed"),failed:t("超出容差","Out of tolerance"),
+        "cpu-only":t("CPU 通过，CUDA 未完成核验","CPU passed, CUDA not verified")};
+      output.textContent=status[result.status]+(result.cudaMessage?" — "+result.cudaMessage:"");
+      const table=document.createElement("table");
+      const row=(items,tag)=>{const tr=table.insertRow();for(const v of items){
+        const cell=document.createElement(tag);cell.textContent=v;tr.append(cell)}};
+      row([t("对照项","Comparison"),"RMS",t("最大绝对差","Max abs."),t("容差","Tolerance"),t("结果","Result")],"th");
+      for(const c of result.checks)row([c.name+" ("+c.unit+")",c.rms.toExponential(3),c.max.toExponential(3),c.tolerance,c.pass?"✓ OK":"⚠ FAIL"],"td");
+      output.append(table);
+      save.onclick=()=>exportText("gravweave-self-check",JSON.stringify(result,null,2),"json").catch(reportFailure);
+      save.disabled=false;
+    }catch(e){output.textContent=t("自检未完成，","Check incomplete. ")+e.message}
+    finally{run.disabled=false;cuda.disabled=false}
+  };
+  $("opsFeedback").onclick=async()=>{
+    const template="GravWeave "+OPS_VERSION+"\n"+t("操作步骤\n预期结果\n实际结果\n复现频率\n自检结果（可选）","Steps\nExpected result\nActual result\nFrequency\nSelf-check (optional)");
+    try{await navigator.clipboard.writeText(template);toast(t("已复制反馈模板","Feedback template copied"))}
+    catch{const box=document.createElement("textarea");box.value=template;box.readOnly=true;output.replaceChildren(box);box.select()}
+  };
+}
+
 function opsCenterDialog() {
   check(appJobQueue && appLogger, "运维模块未加载");
   const st = appJobQueue.stats();
@@ -314,6 +381,7 @@ function opsCenterDialog() {
     ? logs.map(l => `<tr><td>${textEscape(l.level)}</td><td>${textEscape(l.scope)}</td><td style="text-align:left">${textEscape(l.message)}</td></tr>`).join("")
     : '<tr><td colspan="3" style="text-align:center">暂无日志</td></tr>';
   const html = [
+    `<div class="row actionrow"><button id="opsSelfCheck">${english?"Run solver check":"本机算法自检"}</button><label><input type="checkbox" id="opsCuda"> CUDA</label><button id="opsSaveCheck" disabled>${english?"Save summary":"保存核验摘要"}</button><button id="opsFeedback">${english?"Copy feedback template":"复制反馈模板"}</button></div><div role="status" id="opsCheckStatus" style="max-height:180px;overflow:auto"></div>`,
     `<p>队列状态：运行 ${st.active}/${st.maxConcurrent} · 排队 ${st.queued} · 重试中 ${st.retrying || 0} · 完成 ${st.completed} · 失败 ${st.failed} · 已用内存 ${st.usedMemoryMiB}/${st.maxMemoryMiB} MiB</p>`,
     '<div class="row actionrow"><button id="opsExport" type="button">导出脱敏诊断包 (.json)</button><button id="opsCheckFile" type="button">工区文件完整性体检…</button><button id="opsClearLog" type="button">清空前端日志</button></div>',
     '<div id="opsFileMsg" style="font-size:12px;margin:6px 0"></div>',
@@ -321,6 +389,7 @@ function opsCenterDialog() {
     `<h3 style="margin:8px 0 4px;font-size:13px">脱敏运行日志（最近 ${logs.length} 条）</h3><div style="max-height:150px;overflow:auto"><table><tr><th>级别</th><th>模块</th><th>消息</th></tr>${logRows}</table></div>`,
   ].join("");
   dialog("后台任务与脱敏诊断", html, null, null, true);
+  wireLocalChecks(english);
   $("dialogBody").querySelectorAll("[data-cancel-job]").forEach(btn => {
     btn.onclick = () => {
       appJobQueue.cancel(btn.dataset.cancelJob);

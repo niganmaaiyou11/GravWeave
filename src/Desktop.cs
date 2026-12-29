@@ -495,6 +495,10 @@ partial class Desktop : Form {
     }
     async void Grid(Dictionary<string,object> msg, bool imaging) {
         bool stations=(string)msg["action"]=="stations";
+        if(imagingCancel!=IntPtr.Zero&&msg.ContainsKey("selfCheck")&&true.Equals(msg["selfCheck"])){
+            browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new{id=msg["id"],error=uiEnglish?"Solver busy. Retry when idle.":"计算正在进行，请稍后再自检。"}));
+            return;
+        }
         if(stations){
             if(stationCancel!=IntPtr.Zero)Marshal.WriteInt32(stationCancel,1);
         }else if(imaging){

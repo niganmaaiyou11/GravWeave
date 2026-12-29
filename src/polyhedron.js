@@ -267,7 +267,7 @@ else if(typeof document==="undefined")self.onmessage=({data})=>{
   }catch(e){postMessage({error:e.message});}
 };
 
-async function nativePoly(bodies,stations,inc,dec,gpu=false){
+async function nativePoly(bodies,stations,inc,dec,gpu=false,selfCheck=false){
   polyForward(bodies,[],inc,dec);
   const data=[inc,dec];
   for(const s of stations)data.push(s.y,s.x,s.z);
@@ -276,7 +276,7 @@ async function nativePoly(bodies,stations,inc,dec,gpu=false){
     for(const pt of b.vertices)data.push(...pt);
     for(const face of b.faces)data.push(...face);
   }
-  const result=await send("poly",{data,gpu,count:stations.length*4});
+  const result=await send("poly",{data,gpu,selfCheck,count:stations.length*4});
   try{
     const flat=new Float64Array(result.grav.buffer);
     return stations.map((_,i)=>Array.from(flat.subarray(i*8,i*8+8)));
