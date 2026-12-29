@@ -21,10 +21,11 @@ partial class Desktop {
             try {
                 var win=sectionWindow=new Form{Text=uiEnglish?"Seismic section　GravWeave beta v0.2.7":"地震剖面　GravWeave beta v0.2.7",Icon=Icon,Width=1280,Height=840,
                     StartPosition=FormStartPosition.CenterParent,WindowState=FormWindowState.Maximized};
-                var web=new WebView2{Dock=DockStyle.Fill};
+                var web=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=PreferenceColor};
                 win.Controls.Add(web);
                 win.FormClosed+=(s,e)=>sectionWindow=null;
-                win.Show(this);
+                RememberWindow(win,"section");
+        win.Show(this);
                 var env=browser.CoreWebView2.Environment;
                 await web.EnsureCoreWebView2Async(env);
                 if(win.IsDisposed)return;

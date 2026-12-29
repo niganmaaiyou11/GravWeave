@@ -1597,13 +1597,30 @@ function initializeWorkbench(){
   }
   for(const [id,side,sign] of [["splitL","left",1],["splitR","right",-1]]){
     const el=$(id);
+    const pane=$(side),key="gw-pane-"+side;
+    let ratio=0;
+    try{ratio=Number(localStorage.getItem(key))}catch{}
+    const restore=()=>{
+      if(ratio>0&&ratio<=.32)pane.style.width=Math.max(219,Math.round(innerWidth*ratio))+"px";
+      el.setAttribute("aria-valuenow",String(Math.round(pane.offsetWidth/innerWidth*100)||0));
+    };
+    const size=width=>{ratio=Math.min(.32,Math.max(219,width)/innerWidth);restore()};
+    const persist=()=>{try{localStorage.setItem(key,String(ratio))}catch{}};
+    el.tabIndex=0;el.setAttribute("role","separator");el.setAttribute("aria-orientation","vertical");
+    el.setAttribute("aria-controls",side);el.setAttribute("aria-label",side==="left"?"Left panel / 左栏":"Right panel / 右栏");
+    restore();window.addEventListener("resize",restore);
     el.onpointerdown=e=>{
       el.setPointerCapture(e.pointerId);
-      const width=$(side).offsetWidth,start=e.clientX;
-      el.onpointermove=ev=>{ $(side).style.width=Math.max(219,Math.min(innerWidth*.32,width+(ev.clientX-start)*sign))+"px"; };
-      el.onpointerup=()=>el.onpointermove=null;
+      const width=pane.offsetWidth,start=e.clientX;
+      el.onpointermove=ev=>size(width+(ev.clientX-start)*sign);
+      el.onlostpointercapture=()=>{el.onpointermove=null;persist()};
     };
-    el.ondblclick=()=>$(side).hidden=!$(side).hidden;
+    el.ondblclick=()=>{pane.hidden=!pane.hidden;restore()};
+    el.onkeydown=e=>{
+      if(e.key==="Enter"){e.preventDefault();el.ondblclick();return}
+      if(!["ArrowLeft","ArrowRight"].includes(e.key))return;
+      e.preventDefault();size(pane.offsetWidth+(e.key==="ArrowRight"?10:-10)*sign);persist();
+    };
   }
   for(const id of ["map","scatter","monitor","imaging","volume"]){
     const el=document.createElement("div");el.className="auxiliary";

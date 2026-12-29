@@ -117,7 +117,7 @@ foreach ($asset in $assets) {
 foreach ($item in $assets) {
     if (!(Test-Path -LiteralPath "$base/$item")) {throw "Missing asset $item"}
 }
-& $compiler @options "$base\Desktop.cs" "$base\Delivery.cs" "$base\Seismic.cs" "$base\Archive.cs" "$base\ProjectDb.cs" "$base\Learning.cs" "$base\PluginReview.cs" "$base\ContinuationView.cs" "$base\SettingsView.cs" "$base\Preferences.cs" "$base\BatchExport.cs"
+& $compiler @options "$base\Desktop.cs" "$base\WindowLayout.cs" "$base\Delivery.cs" "$base\Seismic.cs" "$base\Archive.cs" "$base\ProjectDb.cs" "$base\Learning.cs" "$base\PluginReview.cs" "$base\ContinuationView.cs" "$base\SettingsView.cs" "$base\Preferences.cs" "$base\BatchExport.cs"
 if ($LASTEXITCODE -ne 0) { throw '编译失败' }
 
 Copy-Item "$cache/field.dll" "$target/sdk/field.dll" -Force

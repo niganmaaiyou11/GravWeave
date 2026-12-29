@@ -296,7 +296,7 @@ partial class Desktop : Form {
         {"README.md","text/plain; charset=utf-8"},{"WebView2-LICENSE.txt","text/plain; charset=utf-8"}
     };
     void SetMinimum(Rectangle work, double scale) {
-        MinimumSize = new Size(Math.Min((int)(990*scale),work.Width),Math.Min((int)(650*scale),work.Height));
+        MinimumSize = new Size(Math.Min((int)(900*scale),work.Width),Math.Min((int)(650*scale),work.Height));
     }
     protected override void WndProc(ref Message m) {
         if(m.Msg==0x02E0) { // WM_DPICHANGED, including hosts without WinForms app.config
@@ -344,6 +344,7 @@ partial class Desktop : Form {
         SetMinimum(work,scale);
         if (work.Width < 1400*scale || work.Height < 820*scale) WindowState = FormWindowState.Maximized;
         browser.Dock = DockStyle.Fill;
+        RememberWindow(this,"main");
         ReadPreferences();
         splash.English=uiEnglish;
         splash.SkipMotion=Preference("motion")=="off"||Preference("motion")=="reduced";

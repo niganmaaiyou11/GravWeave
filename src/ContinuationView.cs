@@ -42,7 +42,8 @@ partial class Desktop {
             var view = contView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor=PreferenceColor };
             win.Controls.Add(view);
             win.FormClosed += (s, e) => { contView = null; contForm = null; };
-            win.Show(this);
+            RememberWindow(win,"continuation");
+        win.Show(this);
             var env = browser.CoreWebView2.Environment;
             await view.EnsureCoreWebView2Async(env);
             if (view != contView || win.IsDisposed) return;

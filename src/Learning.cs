@@ -183,6 +183,7 @@ partial class Desktop {
             form.Controls.Add(pane);
             form.FormClosing+=(s,a)=>{if(a.CloseReason==CloseReason.UserClosing&&owner==studio){a.Cancel=true;form.Hide();}};
             form.FormClosed+=(s,a)=>learningPanels.Remove(role);
+            RememberWindow(form,"learning-"+role);
             form.Show(learning);
             var env=owner.CoreWebView2.Environment;
             await pane.EnsureCoreWebView2Async(env);
@@ -208,7 +209,7 @@ partial class Desktop {
         }finally{defer.Complete();}
     }
     async Task OpenLearning(){
-        if(learning!=null){learning.WindowState=FormWindowState.Normal;learning.Activate();return;}
+        if(learning!=null){if(learning.WindowState==FormWindowState.Minimized)learning.WindowState=FormWindowState.Normal;learning.Activate();return;}
         System.Drawing.Rectangle work = Screen.FromControl(this).WorkingArea;
         double scale;
         using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
@@ -230,7 +231,8 @@ partial class Desktop {
                 var pending=RequestTrainerStop();
             }
         };
-        win.FormClosed+=(s,e)=>{CancelTrainer();studio=null;ClearLearningPlugins();learning=null;foreach(var panel in new List<Form>(learningPanels.Values))panel.Dispose();learningPanels.Clear();};
+        win.FormClosed+=(s,e)=>{CancelTrainer();studio=null;ClearLearningPlugins();learning=null;foreach(var panel in new List<Form>(learningPanels.Values))panel.Close();learningPanels.Clear();};
+        RememberWindow(win,"learning");
         win.Show(this);
         var env=browser.CoreWebView2.Environment;
         try{
