@@ -118,8 +118,8 @@ function placeModule(n,point,wire){
 const moduleGroups=[
   ["输入与数据","Input",["input"]],["预处理","Preprocessing",["features","cont","deriv"]],
   ["卷积","Convolution",["conv","linearconv","aspp"]],["采样","Sampling",["pool","maxpool","upsample","transpose","patch"]],
-  ["网络主干","Backbones",["unet","residual","mlp"]],["注意力","Attention",["attention","gate"]],
-  ["融合","Fusion",["merge","add"]],["激活与正则化","Activation and regularization",["relu","gelu","leakyrelu","silu","dropout","groupnorm"]],
+  ["网络主干","Backbones",["unet","unet2","residual","mlp","gru","lstm"]],["注意力","Attention",["attention","gate"]],
+  ["融合","Fusion",["merge","add"]],["激活与正则化","Activation and regularization",["relu","gelu","leakyrelu","silu","elu","mish","tanh","sigmoid","softplus","dropout","groupnorm","channelnorm"]],
   ["输出","Output",["head"]],["损失","Loss",["loss"]],["优化与训练","Training",["train"]],["我的模块","Saved",[]]
 ];
 const moduleKey=n=>n.moduleId?n.moduleId+"@"+n.version:n.plugin||(n.setting?n.setting+":"+n.value:n.kind+(n.label?":"+n.label:""));

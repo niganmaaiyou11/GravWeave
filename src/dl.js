@@ -1,12 +1,12 @@
 "use strict";
 const $=id=>document.getElementById(id)||toolElement(id),host=chrome.webview,post=(type,extra={})=>host.postMessage({type,...extra});
-const titles={relu:"ReLU",gelu:"GELU",leakyrelu:"Leaky ReLU",maxpool:"最大池化",transpose:"转置卷积",custom:"Python 层",linearconv:"线性卷积",groupnorm:"分组归一化",silu:"SiLU",input:"观测输入",features:"特征提取",cont:"多尺度延拓",deriv:"空间导数",unet:"U-Net 编解码",residual:"残差特征",head:"物性输出",loss:"物理约束",train:"训练器",conv:"卷积",attention:"通道注意力",aspp:"多尺度空洞卷积",patch:"分块令牌",gate:"门控融合",dropout:"随机失活",mlp:"坐标感知机",merge:"拼接融合",add:"相加融合",pool:"平均池化",upsample:"上采样",group:"自定义子图"};
+const titles={gru:"GRU 序列",lstm:"LSTM 序列",unet2:"双层 U-Net",channelnorm:"通道 LayerNorm",elu:"ELU",tanh:"Tanh",sigmoid:"Sigmoid",mish:"Mish",softplus:"Softplus",relu:"ReLU",gelu:"GELU",leakyrelu:"Leaky ReLU",maxpool:"最大池化",transpose:"转置卷积",custom:"Python 层",linearconv:"线性卷积",groupnorm:"分组归一化",silu:"SiLU",input:"观测输入",features:"特征提取",cont:"多尺度延拓",deriv:"空间导数",unet:"U-Net 编解码",residual:"残差特征",head:"物性输出",loss:"物理约束",train:"训练器",conv:"卷积",attention:"通道注意力",aspp:"多尺度空洞卷积",patch:"分块令牌",gate:"门控融合",dropout:"随机失活",mlp:"坐标感知机",merge:"拼接融合",add:"相加融合",pool:"平均池化",upsample:"上采样",group:"自定义子图"};
 const portLabels={profile:"1D 剖面",grid:"2D 网格",volume:"3D 体元",mask:"掩膜",operator:"物理算子",loss:"损失/目标"};
 const standardKinds=["input","features","cont","deriv","unet","residual","head","loss","train"];
 const stages=["① 数据输入","② 特征提取","③ 网络主干","④ 输出与约束","⑤ 训练评估"];
 const tone=["#45769b","#518b87","#627399","#b47e34","#287367"];
 const lane=k=>({input:0,features:1,cont:1,deriv:1,head:3,loss:3,train:4})[k]??2;
-const scenes=["剖面快速反演","三维体元成像","重磁联合反演","无标签物理反演","空白画布"];
+const scenes=["剖面快速反演","三维体元成像","重磁联合反演","无标签物理反演","空白画布","双层 U-Net","ResNet","GRU 序列","LSTM 序列","通道注意力"];
 const tabs=[];
 let mine=[];
 try{const saved=JSON.parse(localStorage.getItem("gmBlocks")||"[]");if(Array.isArray(saved))mine=saved.filter(n=>n&&typeof n==="object"&&Object.hasOwn(titles,n.kind));}catch{}
@@ -111,7 +111,9 @@ function estimateBudget(){
       const w=+node.width||8,ks=+node.kernel||3,kern=ks**dims,cp=(a,b,kk=kern)=>a*b*kk+b;
       let p=0,out=w;
       if(k==="custom"){p=0;out=ci;}
-      else if(k==="groupnorm"){p=2*ci;out=ci;}
+      else if(k==="gru"||k==="lstm"){p=(k==="gru"?3:4)*w*(ci+w+2);out=w;}
+      else if(k==="unet2"){p=cp(ci,w)+2*cp(w,w)+2*cp(2*w,w,1);out=w;}
+      else if(k==="channelnorm"||k==="groupnorm"){p=2*ci;out=ci;}
       else if(k==="silu"||(k==="add"&&node.pure)){p=0;out=ci;}
       else if(["residual","unet","aspp"].includes(k)){p=cp(ci,w)+cp(w,w)*2+(k==="unet"?cp(w*2,w,1):0);}
       else if(["cont","deriv"].includes(k))p=cp(ci*3,w,1);
@@ -120,7 +122,7 @@ function estimateBudget(){
       else if(k==="merge"&&node.linear)p=cp(ci,w,1);
       else if(k==="attention"){p=cp(ci,ci,1);out=ci;}
       else if(k==="transpose")p=cp(ci,w,2**dims);
-      else if(["dropout","pool","upsample","relu","gelu","leakyrelu","maxpool"].includes(k))out=ci;
+      else if(["elu","mish","sigmoid","softplus","tanh","dropout","pool","upsample","relu","gelu","leakyrelu","maxpool"].includes(k))out=ci;
       else if(k==="head"){p=cp(ci,headOut,1);out=headOut;}
       else if(k==="mlp")p=cp(ci,w,1)+cp(w,w,1);
       else p=cp(ci,w);
@@ -226,7 +228,8 @@ function create(index){
     outputMode:"scalar",ftgInput:false,seismicInput:false,contrast:400,heteroscedastic:false,useBoreholes:false,
     nx:volume?12:32,ny:12,nz:volume?8:16,depth:300,epochs:30,samples:32,lr:.002,optimizer:"adamw",scheduler:"none",amp:false,patience:0,noise:.02,physics:pinn?1:.1,smooth:.01,cross:.1,mc:1,norm:"zscore",nodes:[]};
   if(index!==4){
-    for(const k of ["input","features",pinn?"mlp":"unet","dropout","head","loss","train"]){
+    const blocks=[["unet2"],["residual","residual"],["gru","channelnorm"],["lstm","channelnorm"],["residual","attention","gate"]][index-5]||[pinn?"mlp":"unet"];
+    for(const k of ["input","features",...blocks,"dropout","head","loss","train"]){
       const node=make(k);
       if(p.nodes.length)node.inputs=[p.nodes.at(-1).id];
       p.nodes.push(node);
@@ -330,6 +333,7 @@ function graph(){
     parents.forEach(a=>{if(!a||!compatible(a,n))throw Object.assign(Error("端口类型不兼容"),{nodeId:rid,path:npath});visit(a);});
     let [w,...shape]=sizes.get(parents[0])||[inCh,plan.nz,...(plan.volume?[plan.ny]:[]),plan.nx];
     if(n.kind==="add"&&parents.some(a=>sizes.get(a)[0]!==w))throw Object.assign(Error("相加通道不匹配，可点击「一键对齐」"),{nodeId:rid,path:npath,align:true});
+    if(n.kind==="unet2"&&Math.min(...shape)<4)throw Error("双层 U-Net 每轴至少四格");
     if(["pool","maxpool","unet","patch"].includes(n.kind)&&Math.min(...shape)<2)throw Object.assign(Error("下采样或分块尺寸不足"),{nodeId:rid,path:npath});
     if(n.kind==="pool"||n.kind==="maxpool")shape=shape.map(v=>Math.floor(v/2));
     if(n.kind==="upsample"||n.kind==="transpose"){
@@ -338,7 +342,7 @@ function graph(){
       if(shape.some((v,i)=>v>limit[i]))throw Object.assign(Error("上采样前请先下采样"),{nodeId:rid,path:npath});
     }
     if(n.kind==="groupnorm"&&(!Number.isInteger(n.groups)||n.groups<1||w%n.groups))throw Object.assign(Error("归一化分组必须整除通道数"),{nodeId:rid,path:npath});
-    if(["features","cont","deriv","conv","linearconv","transpose","mlp","aspp","patch","gate","residual","unet","merge","add"].includes(n.kind)&&!(n.kind==="add"&&n.pure))w=n.width;
+    if(["gru","lstm","unet2","features","cont","deriv","conv","linearconv","transpose","mlp","aspp","patch","gate","residual","unet","merge","add"].includes(n.kind)&&!(n.kind==="add"&&n.pure))w=n.width;
     if(n.kind==="head")w=headOut;
     sizes.set(n,[w,...shape]);list.push(n);visiting.delete(n);
   };
@@ -373,7 +377,7 @@ function field(parent,n,key){
   input.onchange=()=>edit(()=>{owner[key]=options[key]?input.value:input.type==="checkbox"?input.checked:+input.value;if(key==="dataLoss")delete plan.customLoss});
 }
 function params(n){
-  return ({maxpool:[],relu:[],gelu:[],leakyrelu:[],transpose:["width","freeze"],custom:["freeze"],groupnorm:["groups","freeze"],silu:[],input:["target","volume","ftgInput","seismicInput","useBoreholes","mask","nx","ny","nz","depth","prior"],features:["width","norm","kernel","freeze"],cont:["width","freeze"],deriv:["width","freeze"],patch:["width","freeze"],gate:["width","kernel","freeze"],group:[],head:["outputMode","heteroscedastic","mc","contrast","freeze"],loss:["dataLoss","lossScale","physics","smooth","cross","pinn"],train:["epochs","lr","optimizer","scheduler","amp","patience","samples","noise"],dropout:["drop"],pool:[],upsample:[],attention:["freeze"],mlp:["width","freeze"]})[n.kind]||["width","kernel","freeze"];
+  return ({gru:["width","freeze"],lstm:["width","freeze"],channelnorm:["freeze"],elu:[],tanh:[],sigmoid:[],softplus:[],mish:[],maxpool:[],relu:[],gelu:[],leakyrelu:[],transpose:["width","freeze"],custom:["freeze"],groupnorm:["groups","freeze"],silu:[],input:["target","volume","ftgInput","seismicInput","useBoreholes","mask","nx","ny","nz","depth","prior"],features:["width","norm","kernel","freeze"],cont:["width","freeze"],deriv:["width","freeze"],patch:["width","freeze"],gate:["width","kernel","freeze"],group:[],head:["outputMode","heteroscedastic","mc","contrast","freeze"],loss:["dataLoss","lossScale","physics","smooth","cross","pinn"],train:["epochs","lr","optimizer","scheduler","amp","patience","samples","noise"],dropout:["drop"],pool:[],upsample:[],attention:["freeze"],mlp:["width","freeze"]})[n.kind]||["width","kernel","freeze"];
 }
 function preview(n){
   selected=n.id;
@@ -955,8 +959,8 @@ host.addEventListener("sharedbufferreceived",e=>{
 });
 for(const [i,title] of scenes.entries()){
   const card=button($("cards"),"",()=>create(i));
-  card.innerHTML='<svg viewBox="0 0 160 75"><path d="M5 36 H155"/>'+tone.map((color,j)=>'<rect x="'+(j*32+3)+'" y="'+(i===4?28:14+Math.abs(i-j)*4)+'" width="24" height="'+(i===4?16:44-Math.abs(i-j)*8)+'" rx="4" fill="'+color+'"/>').join("")+'</svg>';
-  el(card,"b",title);el(card,"small",["剖面　U-Net","平面观测　3D","双物性　交叉梯度","坐标编码　PINN","自行连接模块"][i]);
+  card.innerHTML='<svg viewBox="0 0 160 75"><path d="M5 36 H155"/>'+tone.map((color,j)=>'<rect x="'+(j*32+3)+'" y="'+(i===4?28:14+Math.abs(i%5-j)*4)+'" width="24" height="'+(i===4?16:44-Math.abs(i%5-j)*8)+'" rx="4" fill="'+color+'"/>').join("")+'</svg>';
+  el(card,"b",title);el(card,"small",["剖面　U-Net","平面观测　3D","双物性　交叉梯度","坐标编码　PINN","自行连接模块","两级编码与跳接","双残差块","沿末轴逐行编码","沿末轴长短期记忆","残差与门控融合"][i]);
 }
 stages.forEach(s=>el($("lanes"),"span",s));
 $("start").oncancel=e=>{if(!current)e.preventDefault();};

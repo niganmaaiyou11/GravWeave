@@ -179,7 +179,11 @@ def estimate_params(plan, dims, in_ch, head_out):
             p, out = conv_p(c_in, w) + conv_p(c_in, w, one), w
         elif k == "merge" and node.get("linear"):
             p, out = conv_p(c_in, w, one), w
-        elif k == "groupnorm":
+        elif k in ("gru","lstm"):
+            p, out = (3 if k=="gru" else 4)*w*(c_in+w+2), w
+        elif k == "unet2":
+            p, out = conv_p(c_in,w)+2*conv_p(w,w)+2*conv_p(2*w,w,one), w
+        elif k in ("channelnorm","groupnorm"):
             p, out = 2 * c_in, c_in
         elif k in ("custom","silu") or (k == "add" and node.get("pure")):
             p, out = 0, c_in
@@ -187,7 +191,7 @@ def estimate_params(plan, dims, in_ch, head_out):
             p, out = conv_p(c_in, c_in, one), c_in
         elif k == "transpose":
             p, out = conv_p(c_in, w, 2 ** dims), w
-        elif k in ("dropout", "pool", "upsample", "maxpool", "relu", "gelu", "leakyrelu"):
+        elif k in ("dropout", "pool", "upsample", "maxpool", "relu", "gelu", "leakyrelu","elu","mish","tanh","sigmoid","softplus"):
             p, out = 0, c_in
         elif k == "head":
             p, out = conv_p(c_in, head_out, one), head_out
@@ -358,7 +362,7 @@ def flatten_plan(plan):
 
 
 def validate(plan):
-    allowed = {"relu","gelu","leakyrelu","maxpool","transpose","custom", "linearconv", "silu", "groupnorm", "input", "features", "conv", "residual", "unet", "attention", "aspp",
+    allowed = {"gru","lstm","unet2","elu","mish","tanh","sigmoid","channelnorm","softplus","relu","gelu","leakyrelu","maxpool","transpose","custom", "linearconv", "silu", "groupnorm", "input", "features", "conv", "residual", "unet", "attention", "aspp",
                "cont", "deriv", "patch", "gate",
                "dropout", "mlp", "merge", "add", "pool", "upsample", "head", "loss", "train"}
     nodes = plan["nodes"]
@@ -779,6 +783,18 @@ def network(plan, dims, inputs, outputs, raw_head=False):
             elif k == "gate":
                 self.val = conv(channels, width, size, padding=size // 2)
                 self.gate = conv(channels, width, 1)
+            elif k in ("gru","lstm"):
+                self.op=(nn.GRU if k=="gru" else nn.LSTM)(channels,width,batch_first=True)
+            elif k=="channelnorm":
+                self.width=channels
+                self.op=nn.LayerNorm(channels)
+            elif k=="unet2":
+                self.pool=pool(2)
+                self.enc=layer(channels,width)
+                self.mid=layer(width,width)
+                self.bottom=layer(width,width)
+                self.join1=conv(2*width,width,1)
+                self.join2=conv(2*width,width,1)
             elif k=="custom":
                 self.width=channels
                 self.op=trusted_class(node.get("plugin"), "layer")(channels, dims)
@@ -804,9 +820,9 @@ def network(plan, dims, inputs, outputs, raw_head=False):
             elif k=="head":
                 self.width=outputs
                 self.op=conv(channels,outputs,1) if raw_head else nn.Sequential(conv(channels,outputs,1),nn.Tanh())
-            elif k in ("relu","gelu","leakyrelu"):
+            elif k in ("relu","gelu","leakyrelu","elu","mish","tanh","sigmoid","softplus"):
                 self.width=channels
-                self.op={"relu":nn.ReLU,"gelu":nn.GELU,"leakyrelu":nn.LeakyReLU}[k]()
+                self.op={"relu":nn.ReLU,"gelu":nn.GELU,"leakyrelu":nn.LeakyReLU,"elu":nn.ELU,"mish":nn.Mish,"tanh":nn.Tanh,"sigmoid":nn.Sigmoid,"softplus":nn.Softplus}[k]()
             elif k=="maxpool":
                 self.width=channels
                 self.op=(nn.MaxPool3d if dims==3 else nn.MaxPool2d)(2)
@@ -826,6 +842,20 @@ def network(plan, dims, inputs, outputs, raw_head=False):
                     deep=F.interpolate(self.deep(self.pool(y)),size=y.shape[2:],mode="nearest")
                     return self.join(torch.cat([y,deep],1))
                 return y+self.deep(y)
+            if self.kind in ("gru","lstm"):
+                # Every row is an independent sequence along the last spatial axis.
+                a=x.movedim(1,-1)
+                y,_=self.op(a.reshape(-1,a.shape[-2],a.shape[-1]))
+                return y.reshape(*a.shape[:-1],self.width).movedim(-1,1)
+            if self.kind=="channelnorm":
+                return self.op(x.movedim(1,-1)).movedim(-1,1)
+            if self.kind=="unet2":
+                if min(x.shape[2:])<4:raise ValueError("双层 U-Net 每轴至少四格")
+                a=self.enc(x)
+                b=self.mid(self.pool(a))
+                c=self.bottom(self.pool(b))
+                y=self.join1(torch.cat([b,F.interpolate(c,size=b.shape[2:],mode="nearest")],1))
+                return self.join2(torch.cat([a,F.interpolate(y,size=a.shape[2:],mode="nearest")],1))
             if self.kind=="attention":
                 return x*torch.sigmoid(self.fc(x.mean(tuple(range(2,x.ndim)),keepdim=True)))
             if self.kind=="cont":
