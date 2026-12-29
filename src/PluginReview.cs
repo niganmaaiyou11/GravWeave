@@ -37,6 +37,7 @@ partial class Desktop {
         }
     }
     async Task ReviewLearningPlugin(string role){
+        if(SafeMode)throw new IOException(uiEnglish?"External plugins are disabled in safe mode.":"安全模式下已停用外部插件。");
         if(role!="layer"&&role!="loss"&&role!="manifest")throw new IOException("不支持此角色");
         if(checkingPlugin!=null||trainer!=null)throw new IOException("请先结束当前任务");
         string interpreter=ResolvePython().Item1;

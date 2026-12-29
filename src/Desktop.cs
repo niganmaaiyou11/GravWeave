@@ -332,6 +332,7 @@ partial class Desktop : Form {
         if(!Recent().ContainsKey(path)||!File.Exists(path))throw new IOException("文件不存在或已从最近工区移除。");
         return path;
     }
+    static readonly bool SafeMode=Environment.GetCommandLineArgs().Skip(1).Any(a=>String.Equals(a,"--safe-mode",StringComparison.OrdinalIgnoreCase));
     public Desktop() {
         Text = "GravWeave beta v0.2.8";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -346,6 +347,7 @@ partial class Desktop : Form {
         browser.Dock = DockStyle.Fill;
         RememberWindow(this,"main");
         ReadPreferences();
+        if(SafeMode)Text+=uiEnglish?" [Safe mode]":" [安全模式]";
         splash.English=uiEnglish;
         splash.SkipMotion=Preference("motion")=="off"||Preference("motion")=="reduced";
         if(uiEnglish)splash.Stage(0,"Preparing local resources");
@@ -728,7 +730,8 @@ partial class Desktop : Form {
                     string selectedFile=null;
                     if(action=="recentOpen")selectedFile=CheckedRecent((string)msg["path"]);
                     else if(action=="startup"){
-                            string[] args=Environment.GetCommandLineArgs();
+                            string[] args=Environment.GetCommandLineArgs().Where((a,i)=>i==0||!String.Equals(a,"--safe-mode",StringComparison.OrdinalIgnoreCase)).ToArray();
+                            if(args.Length>2)throw new IOException(uiEnglish?"Open one workspace at a time.":"每次仅可指定一个工区。");
                             if(args.Length>1){
                                 if(!new[]{".gmpz",".gmp2",".gmp",".gmproj"}.Contains(Path.GetExtension(args[1]).ToLowerInvariant()))
                                     throw new IOException("启动时仅支持 .gmp、.gmp2、.gmpz 或 .gmproj。");

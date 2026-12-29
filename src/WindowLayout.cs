@@ -24,6 +24,7 @@ partial class Desktop {
         browser.CoreWebView2.PostWebMessageAsJson("{\"focusCommands\":true}");
     }
     void RememberWindow(Form win,string role) {
+        if(SafeMode)return;
         string path=Path.Combine(Path.GetDirectoryName(RecentFile),"window-"+role+".json");
         var minimum=win.MinimumSize;
         Action<Screen,Rectangle> place=(screen,rect)=>{

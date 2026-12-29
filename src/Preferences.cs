@@ -72,6 +72,17 @@ partial class Desktop {
         foreach(var entry in preferences)if(PreferenceKeys.Contains(entry.Key))result[entry.Key]=entry.Value;
         return result;
     }
+    string DeploymentMode(){
+        string path=Path.Combine(Application.StartupPath,"install-meta.json");
+        if(!File.Exists(path))return "portable";
+        try{
+            if(new FileInfo(path).Length>131072)return "unknown";
+            var meta=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path,Encoding.UTF8));
+            string mode=Convert.ToString(meta["mode"]);
+            if(mode=="install"||mode=="portable")return mode;
+        }catch(Exception ex){Program.AppendDiagnosticLog("warning","install","Cannot read install metadata",ex);}
+        return "unknown";
+    }
     void SendPreferences() {
         var display=DisplayPreferences();
         var view=new Dictionary<string,object>(display);
@@ -80,7 +91,7 @@ partial class Desktop {
         view["configuredPython"]=ReadConfiguredPython()??"";
         var grants=preferences.ContainsKey("pluginGrants")?preferences["pluginGrants"] as Dictionary<string,object>:null;
         view["pluginGrantCount"]=grants==null?0:grants.Count;
-        SettingsPost(new { @event="settings",settings=view });
+        SettingsPost(new { @event="settings",settings=view,mode=DeploymentMode(),safeMode=SafeMode });
         if(!IsDisposed&&browser.CoreWebView2!=null)
             browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {settingsApply=display}));
         ContPost(new { @event="settings",settings=display });

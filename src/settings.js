@@ -426,6 +426,20 @@
                 rows: [
                   {
                     type: "button",
+                    label: t("配置目录","Configuration folder"),
+                    desc: t("查看本机设置与窗口布局","View local preferences and window layouts"),
+                    btnText: t("打开目录","Open folder"),
+                    onClick: () => post({type:"action",name:"openConfig"})
+                  },
+                  {
+                    type:"button",
+                    label: t("地震索引缓存","Seismic index cache"),
+                    desc: t("打开当前使用的地震索引目录","Open the active seismic index directory"),
+                    btnText: t("打开目录","Open folder"),
+                    onClick: () => post({type:"action",name:"openCache"})
+                  },
+                  {
+                    type:"button",
                     label: t("恢复副本目录", "Recovery folder"),
                     desc: t("查看软件自动保存的工区恢复副本文件", "Open the directory containing automatic workspace recovery snapshots"),
                     btnText: t("打开目录", "Open folder"),
@@ -617,10 +631,15 @@
     parent.append(tbl);
   }
 
+  let deployment="unknown",safeMode=false;
   function renderAbout(parent) {
     const card = document.createElement("div");
     card.className = "about-card";
     card.innerHTML = `<img src="app.png" alt="GravWeave"><div class="about-meta"><h2>GravWeave beta v0.2.8</h2><p>${t("Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2", "Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2")}</p></div>`;
+    const mode=document.createElement("p");
+    mode.textContent=(deployment==="install"?t("安装版","Installed"):deployment==="portable"?t("便携版","Portable"):t("未识别安装方式","Unknown installation type"))
+      +(safeMode?t(" / 安全模式，外部插件已停用"," / Safe mode, external plugins disabled"):"");
+    card.querySelector(".about-meta").append(mode);
     parent.append(card);
 
     const sec = document.createElement("div");
@@ -810,6 +829,8 @@
   native?.addEventListener("message", ({ data }) => {
     if (!data) return;
     if (data.event === "settings" && data.settings) {
+      deployment=data.mode||deployment;
+      safeMode=data.safeMode??safeMode;
       state = gwSaveSettings(data.settings);
       applyThemeAndMeta();
       render();

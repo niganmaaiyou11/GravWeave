@@ -137,7 +137,11 @@ partial class Desktop {
                 LearningPost(new { @event = "settings", settings = msg["settings"] });
             } else if (type == "action" && msg.ContainsKey("name")) {
                 string name = Convert.ToString(msg["name"]);
-                if (name == "openLogs") {
+                if(name=="openConfig"||name=="openCache"){
+                    string folder=name=="openConfig"?Path.GetDirectoryName(PreferencesFile):IndexRoot();
+                    Directory.CreateDirectory(folder);
+                    Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});
+                }else if (name == "openLogs") {
                     string dir = Program.DiagLogDir();
                     Directory.CreateDirectory(dir);
                     Process.Start("explorer.exe", dir);

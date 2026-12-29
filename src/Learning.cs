@@ -467,7 +467,7 @@ partial class Desktop {
             WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
         info.EnvironmentVariables.Remove("GW_DL_GRANTS");
         if(checkingPlugin!=null)throw new IOException("请先等待插件验证结束");
-        if(pluginPython==python&&pluginSession.Count>0)info.EnvironmentVariables["GW_DL_GRANTS"]=json.Serialize(pluginSession);
+        if(!SafeMode&&pluginPython==python&&pluginSession.Count>0)info.EnvironmentVariables["GW_DL_GRANTS"]=json.Serialize(pluginSession);
         using(var proc=new Process{StartInfo=info}){
             File.Delete(Path.Combine(dir,"cancel.flag"));
             stopRequested=false;
