@@ -38,7 +38,7 @@ const GWSegy=(()=>{
      if((dt&&dt!==interval)||(fixed&&ns!==n))conflicts++;
      traces.push({pos,n,interval,id:i(0),shot:i(8),channel:i(12),cdp:i(20),offset:i(36),scalar,
        x:i(72)*scale,y:i(76)*scale,units:u(88),delay:s(108)*(timeScale<0?-1/timeScale:timeScale||1),
-       inline:i(188),crossline:i(192)});
+       cdpX:i(180)*scale,cdpY:i(184)*scale,inline:i(188),crossline:i(192)});
      min=Math.min(min,n);max=Math.max(max,n);
      pos+=240+n*size;
      if(signal?.aborted)Object.assign(checkpoint,{pos,min,max,conflicts,traces});

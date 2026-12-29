@@ -17,9 +17,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("GravWeave")]
 [assembly: AssemblyProduct("GravWeave")]
-[assembly: AssemblyVersion("0.2.4.0")]
-[assembly: AssemblyFileVersion("0.2.4.0")]
-[assembly: AssemblyInformationalVersion("beta v0.2.4")]
+[assembly: AssemblyVersion("0.2.5.0")]
+[assembly: AssemblyFileVersion("0.2.5.0")]
+[assembly: AssemblyInformationalVersion("beta v0.2.5")]
 static class Program {
     public static string ExportName(string source){
         string file=Path.GetFileName(source);
@@ -234,7 +234,7 @@ sealed class StartupView : Control {
         using(var sub=new Font("Microsoft YaHei UI",12,GraphicsUnit.Pixel))
         using(var small=new Font("Microsoft YaHei UI",12.5f,GraphicsUnit.Pixel))
         using(var rightFmt=new StringFormat{Alignment=StringAlignment.Far}){
-            g.DrawString("GravWeave beta v0.2.4",title,ink,-75f,-55f);
+            g.DrawString("GravWeave beta v0.2.5",title,ink,-75f,-55f);
             g.DrawString("重磁全流程解释平台",sub,subInk,-74f,-29f);
             g.FillRectangle(track,-143f,18f,286f,3f);
             g.FillRectangle(bar,-143f,18f,286f*progress/4f,3f);
@@ -285,7 +285,7 @@ partial class Desktop : Form {
         {"i18n.js","text/javascript; charset=utf-8"},{"palettes.js","text/javascript; charset=utf-8"},{"presentation.js","text/javascript; charset=utf-8"},{"ops.js","text/javascript; charset=utf-8"},{"ui-wiring.js","text/javascript; charset=utf-8"},{"streaming.js","text/javascript; charset=utf-8"},{"qc.js","text/javascript; charset=utf-8"},
         {"workbench.js","text/javascript; charset=utf-8"},{"workbench.css","text/css"},
         {"tensor.js","text/javascript; charset=utf-8"},{"hub.js","text/javascript; charset=utf-8"},{"polyhedron.js","text/javascript"},{"composer.js","text/javascript"},{"igrf14coeffs.txt","text/plain; charset=utf-8"},{"field.js","text/javascript; charset=utf-8"},{"volume.js","text/javascript; charset=utf-8"},{"pcg.js","text/javascript; charset=utf-8"},{"analysis.js","text/javascript; charset=utf-8"},{"imaging.js","text/javascript; charset=utf-8"},
-        {"channels.js","text/javascript; charset=utf-8"},{"archive.js","text/javascript; charset=utf-8"},{"segy-export.js","text/javascript; charset=utf-8"},{"fft.bundle.js","text/javascript"},{"seismic-core.js","text/javascript; charset=utf-8"},{"section.html","text/html; charset=utf-8"},{"ui-theme.css","text/css; charset=utf-8"},{"section.css","text/css; charset=utf-8"},{"section.js","text/javascript; charset=utf-8"},{"seismic-assets.js","text/javascript; charset=utf-8"},{"joint.js","text/javascript; charset=utf-8"},{"joint-core.js","text/javascript; charset=utf-8"},{"joint-solver.js","text/javascript; charset=utf-8"},{"reference.js","text/javascript; charset=utf-8"},{"segy.js","text/javascript"},{"segy-view.js","text/javascript"},{"survey-io.js","text/javascript; charset=utf-8"},{"methods.js","text/javascript; charset=utf-8"},
+        {"channels.js","text/javascript; charset=utf-8"},{"archive.js","text/javascript; charset=utf-8"},{"segy-export.js","text/javascript; charset=utf-8"},{"fft.bundle.js","text/javascript"},{"seismic-core.js","text/javascript; charset=utf-8"},{"section.html","text/html; charset=utf-8"},{"ui-theme.css","text/css; charset=utf-8"},{"section.css","text/css; charset=utf-8"},{"cube.js","text/javascript; charset=utf-8"},{"cube-view.js","text/javascript; charset=utf-8"},{"section.js","text/javascript; charset=utf-8"},{"seismic-assets.js","text/javascript; charset=utf-8"},{"joint.js","text/javascript; charset=utf-8"},{"joint-core.js","text/javascript; charset=utf-8"},{"joint-solver.js","text/javascript; charset=utf-8"},{"reference.js","text/javascript; charset=utf-8"},{"segy.js","text/javascript"},{"segy-view.js","text/javascript"},{"survey-io.js","text/javascript; charset=utf-8"},{"methods.js","text/javascript; charset=utf-8"},
         {"plane.js","text/javascript; charset=utf-8"},{"plane.bundle.js","text/javascript; charset=utf-8"},
         {"THIRD-PARTY.txt","text/plain; charset=utf-8"},
         {"commands.js","text/javascript; charset=utf-8"},{"command-ui.js","text/javascript; charset=utf-8"},{"command-ui.css","text/css"},
@@ -333,7 +333,7 @@ partial class Desktop : Form {
         return path;
     }
     public Desktop() {
-        Text = "GravWeave beta v0.2.4";
+        Text = "GravWeave beta v0.2.5";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         Rectangle work = Screen.PrimaryScreen.WorkingArea;

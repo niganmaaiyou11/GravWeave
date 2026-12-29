@@ -448,5 +448,7 @@
    $(id).onchange=()=>{if(id==="vertical"||id==="model")zoom=null;draw()};
  }
  new ResizeObserver(draw).observe($("paper"));
+ $("cube").onclick=()=>GWCubeView({idx,row,raw,velocity,modelRecord,download,theme});
  mappingMode();params();refresh();
+ if(session.volume)$("cube").click();
 })();

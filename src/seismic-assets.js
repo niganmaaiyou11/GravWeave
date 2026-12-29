@@ -1,7 +1,7 @@
 "use strict";
 const GWAssets=(()=>{
  const linked=new Map();
- const columns="pos n interval id shot channel cdp offset scalar x y units delay inline crossline".split(" ");
+ const columns="pos n interval id shot channel cdp offset scalar x y units delay cdpX cdpY inline crossline".split(" ");
  const packIndex=index=>index.traces.map(r=>columns.map(k=>r[k]));
  function unpackIndex(rows){
    if(!Array.isArray(rows)||rows.length>150000)throw Error("缓存道数超限");
@@ -89,7 +89,7 @@ const GWAssets=(()=>{
    if(index)active=hash;
    return index;
  }
- async function openSection(){
+ async function openSection(volume=false){
    const index=current();
    if(!index)throw Error("请先导入或重新关联 SEG-Y");
    const key=index.hash,channel=crypto.randomUUID(),port=new BroadcastChannel(channel);
@@ -98,7 +98,7 @@ const GWAssets=(()=>{
    port.onmessage=({data})=>{
      try{
        if(p?.id!==scope||current()!==index)throw Error("工区或资料已切换，请重新打开剖面");
-       if(data.ready)port.postMessage({index,icons:{undo:icons.undo,redo:icons.redo,save:icons.save,image:icons.download,fit:icons.fit,draw:icons.reset,add:icons.plus,headers:icons.table,pick:icons.edit},settings:gwLoadSettings(),state:list().find(a=>a.hash===key).state});
+       if(data.ready)port.postMessage({index,volume,icons:{undo:icons.undo,redo:icons.redo,save:icons.save,image:icons.download,fit:icons.fit,draw:icons.reset,add:icons.plus,headers:icons.table,pick:icons.edit},settings:gwLoadSettings(),state:list().find(a=>a.hash===key).state});
        if(data.state){save(key,data.state);if(data.confirm)port.postMessage({saved:true})}
      }catch(e){port.postMessage({error:e.message})}
    };

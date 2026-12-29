@@ -2,6 +2,7 @@
 // Bind actions lazily so startup does not depend on declarations in later scripts.
 const GWCommandUI=(()=>{
   const handlers={
+    "view.seismic.volume": ()=>GWAssets.openSection(true),
     "view.seismic.combined": ()=>GWJoint.setup(),
     "inversion.parameters.seismic": ()=>GWJoint.setup(true),
     "inversion.results.compare": ()=>GWJoint.compare(),
@@ -180,7 +181,7 @@ const GWCommandUI=(()=>{
     try{localStorage.setItem(key,JSON.stringify(values))}catch{toast(t("偏好仅在本次会话有效","Preferences apply for this session only"))}
   }
   function why(c){
-    if(["view.seismic.combined","inversion.parameters.seismic","data.seismic.headers","layout.data.seismic","view.seismic.section","data.seismic.coordinates"].includes(c.id)&&!GWSeismic.ready())return t("请先导入 SEG-Y","Import SEG-Y first");
+    if(["view.seismic.volume","view.seismic.combined","inversion.parameters.seismic","data.seismic.headers","layout.data.seismic","view.seismic.section","data.seismic.coordinates"].includes(c.id)&&!GWSeismic.ready())return t("请先导入 SEG-Y","Import SEG-Y first");
     if(c.id==="inversion.results.compare"&&!p?.jointRuns?.length)return t("请先完成地震约束反演","Run seismic constraints first");
     if(c.planned)return t("计划于 v","Planned for v")+c.planned;
     if(c.id==="processing.pipeline.batch"&&lineTask)return t("请先等待或停止当前测线处理","Finish or stop the current line job first");

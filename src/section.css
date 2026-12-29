@@ -46,3 +46,10 @@ input[type=checkbox]{width:15px;min-height:16px;accent-color:var(--primary)}
 #scale.color b{background:linear-gradient(to right,#205b86,#f8f8f8,#b43b2a)}
 #scale.reverse b{transform:scaleX(-1)}
 @media(max-width:820px){main{grid-template-columns:minmax(0,1fr) 248px}nav{gap:4px}nav input{width:66px}}
+
+#volumeDialog{width:min(1280px,96vw);max-height:95vh;overflow:auto;border:1px solid var(--line);padding:0;background:var(--panel);color:var(--ink);font:inherit}
+#volumeDialog::backdrop{background:#10213166}
+#volumeDialog section,#volumeDialog p{padding:5px 12px;margin:0}
+#volumeDialog header input{width:6em}
+#volumeDialog #vertices{width:auto;flex:1}
+#volumeDialog canvas{display:block;width:100%;height:auto;cursor:crosshair}

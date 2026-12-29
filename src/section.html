@@ -3,7 +3,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'">
 <title>SEG-Y 地震剖面</title><link rel="stylesheet" href="section.css"></head>
 <body>
-<header><img src="app.png" width="19" height="19" alt=""><strong>地震剖面</strong><i></i><span data-gw-fixed id="name"></span><button id="undo">撤销</button><button id="redo">重做</button><button id="image">导出 PNG</button><i></i><button class="primary" id="save">写入工区</button></header>
+<header><img src="app.png" width="19" height="19" alt=""><strong>地震剖面</strong><i></i><span data-gw-fixed id="name"></span><button id="cube">三维切片</button><button id="undo">撤销</button><button id="redo">重做</button><button id="image">导出 PNG</button><i></i><button class="primary" id="save">写入工区</button></header>
 <nav>
 <label>首道<input id="first" type="number" min="1" value="1"></label>
 <label>末道<input id="last" type="number" min="1"></label>
@@ -69,4 +69,4 @@
 </details>
 </aside></main>
 <footer><span id="status"></span><span id="cursor"></span></footer>
-<script src="i18n.js"></script><script src="fft.bundle.js"></script><script src="seismic-core.js"></script><script src="segy.js"></script><script src="segy-export.js"></script><script src="section.js"></script></body></html>
+<script src="i18n.js"></script><script src="fft.bundle.js"></script><script src="seismic-core.js"></script><script src="segy.js"></script><script src="segy-export.js"></script><script src="cube.js"></script><script src="cube-view.js"></script><script src="section.js"></script></body></html>

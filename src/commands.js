@@ -95,7 +95,7 @@ const GWCommands=(()=>{
     ["view.layers.theme","日间 / 夜间","Day / night","","","","",""],
     ["view.spatial.measure","三维距离与面积测量","3D distance and area","","","measure distance area","",""],
     ["view.seismic.section","地震剖面","Seismic section","","","","",""],
-    ["view.seismic.volume","三维地震体","3D seismic volume","","","","","0.2.5"],
+    ["view.seismic.volume","三维地震体","3D seismic volume","","","","",""],
     ["view.seismic.combined","重磁震联合剖面","Integrated profile","","","","",""],
     ["data.line.add","添加测线","Add survey line","","","tjcx line","",""],
     ["data.line.terrain","导入地形","Import terrain","","","drdx terrain","",""],
