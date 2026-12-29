@@ -1,12 +1,31 @@
 # GravWeave
 
-**beta v0.2.4 · Windows x64**　重力、磁法与二维地震桌面工作台
+**beta v0.2.5 · Windows x64**　重力、磁法与二维地震桌面工作台
 
 GravWeave 在本地工区中管理测线、测网和地质模型。可以从实测数据开始做改正、延拓、反演和制图，也可以先搭建合成模型，对照原场、预测场与残差。
 
 [全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.3-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.3-beta/GravWeave-beta-v0.2.3-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
 
-## v0.2.4 本地预览
+## v0.2.5 本地预览
+
+**三维地震体**　导入 SEG-Y 后打开「视图 → 地震与联合 → 三维地震体」，也可在地震剖面工具栏打开「三维切片」。默认使用 CDP 坐标，可切换震源坐标。需有有效的米制坐标、Inline 和 Crossline。平面定位图按线号显示，方位与道距按实际坐标拟合。重复线号、未知单位或偏差过大时请先核实道头。缺道区域留灰，不能作为零振幅解释。
+
+选择主测线、联络测线、时间平面、深度平面或任意折线。折线按东、北坐标输入，分号分隔顶点。先清空默认顶点后可按 Shift 单击定位图追加。深度使用二维剖面中选定的速度模型。CSV 首行记录数据哈希、网格原点与方向向量、时深参数以及折线路径，后续各行为振幅矩阵。当前限规则旋转网格，单幅最多 250 万个样点、平面最多 10 万道，使用原始振幅。三维定位图为轴测示意。
+
+**深度学习**　新建方案增加双层 U-Net、ResNet、GRU、LSTM 和注意力模板。GRU 和 LSTM 沿最后空间轴逐行编码，行之间不共享状态。网络支持通道 LayerNorm、ELU、Mish、Tanh、Sigmoid 和 Softplus。训练器新增 Adamax、RAdam、NAdam、Adadelta、ASGD、Rprop，另有线性预热和余弦重启。梯度累积次数为 1–16，每次参数更新前取各微批损失的平均值。以下配置仅针对重磁训练器，独立断层分割仍使用单独训练流程。
+
+**工作布局与检查**　「视图 → 工作布局」可切换现场质控、解释建模、试验对照和成果制图。保存布局时选择个人或当前工区，工区布局需另存工区。切换布局会替换搜索收藏、面板和剖面视口。交付前运行「成图 → 交付检查」，复核数据权属、单位、缺图与覆盖风险。人工确认记录不能代替数据授权。
+
+**版本与诊断**　「帮助 → 检查更新」由用户手动触发，访问公开 GitHub Release 清单，支持比对所选 ZIP 的 SHA-256，不自动安装。后台任务与脱敏诊断可导出环境、前端日志与最近的原生事件摘要。对外共享前请自行复核。当前本地包未签名。
+
+源码用户可以记录训练环境，精确检查依赖版本、引擎及已选择的插件。清单不复制数据或模型，也不会自动安装依赖。检查含 ONNX 的完整环境时，记录和检查两步都去掉 `--training-only`。
+
+~~~powershell
+python -I scripts/environment-lock.py record training.json --training-only --plugin sdk/example_layer.gmmodule.json
+python -I scripts/environment-lock.py check training.json --training-only --plugin sdk/example_layer.gmmodule.json
+~~~
+
+## v0.2.4 更新
 
 **重磁震联合剖面**　先导入剖面重力或磁力观测和 SEG-Y。在「工区属性」设置测线起点东、北坐标、方位、投影与高程基准。打开「视图 → 地震与联合 → 重磁震联合剖面」，选用投影坐标配准，或按测量记录填写首道里程和有符号道距。反向道集填负道距。手动模式无法检查横向偏离，请核对线号与测线方向。滚轮同步缩放，鼠标联动读取，支持导出 PNG。
 
@@ -144,7 +163,7 @@ npm run build
 
 使用 `scripts/validate-survey.py` 时，`peakShiftMetres` 表示同一组网格范围内的留出测点中，实测与预测最大值所在位置的平面距离。邻域扩大可能改变预测峰的排名。结合 `predictedPeakMargin`（前两名预测差值）和 `predictedAtObservedMax`（实测最大值位置的预测值）判断局部平滑程度。
 
-程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.2.4-win-x64.zip`。
+程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.2.5-win-x64.zip`。
 
 ~~~powershell
 .\scripts\install.ps1 -VerifyOnly
@@ -155,7 +174,7 @@ npm run build
 
 ## 下一版预览
 
-下一阶段计划加入三维地震体与切片，扩展常用网络算子与模板，并完善环境复现和跨设备安装验证。
+下一阶段计划按实测反馈选取算法深化和自动化任务。真实野外数据、磁盘耗尽、第二台干净机器安装和真实用户对照测试仍待专项验收。
 
 ## 数据资料引用声明
 
@@ -166,6 +185,6 @@ npm run build
 
 ## 产品声明
 
-GravWeave beta v0.2.4 为 Windows 测试版本，适用于教学、科研原型和勘探数据初步分析。位场反演具有多解性，正式成果应结合独立观测、地质资料和专业复核。建议保留原始数据及可追溯的工区备份。
+GravWeave beta v0.2.5 为 Windows 测试版本，适用于教学、科研原型和勘探数据初步分析。位场反演具有多解性，正式成果应结合独立观测、地质资料和专业复核。建议保留原始数据及可追溯的工区备份。
 
 第三方组件依各自许可使用，详见 notices/。本仓库供公开查阅，未另行授予本项目代码的商业分发许可。产品名称与版本不代表第三方机构对结果的认可或认证。
