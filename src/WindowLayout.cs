@@ -16,6 +16,13 @@ partial class Desktop {
         public double H {get;set;}
         public bool Maximized {get;set;}
     }
+    void FocusCommands() {
+        if(IsDisposed||browser.CoreWebView2==null)return;
+        if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+        Activate();
+        browser.Focus();
+        browser.CoreWebView2.PostWebMessageAsJson("{\"focusCommands\":true}");
+    }
     void RememberWindow(Form win,string role) {
         string path=Path.Combine(Path.GetDirectoryName(RecentFile),"window-"+role+".json");
         var minimum=win.MinimumSize;

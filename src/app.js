@@ -54,6 +54,15 @@ function send(action, options,files) {
   });
 }
 native?.addEventListener("message",({data})=>{
+  if(data.focusCommands){
+    if($("dialog").open){
+      const query=$("dialog").querySelector("#query");
+      if(query)query.focus();
+      else toast(document.documentElement.lang.startsWith("en")?"Finish the open dialog first":"请先完成当前对话框中的操作");
+    }else if(p)commandPalette();
+    else toast(document.documentElement.lang.startsWith("en")?"Open a workspace first":"请先打开工区");
+    return;
+  }
   if(data.dlRequest)return learningRequest(data.dlRequest);
   if(data.contSync)return syncContinuationWindow();
   if(data.contApply){try{applyContinuationFromWindow(data.contApply);}catch(e){reportFailure(e);}return;}

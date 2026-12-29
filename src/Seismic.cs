@@ -44,6 +44,10 @@ partial class Desktop {
                         env.CreateWebResourceResponse(new MemoryStream(DesktopResource(key)),200,"OK","Content-Type: "+content[key]+"\r\nCache-Control: no-store"):
                         env.CreateWebResourceResponse(null,404,"Not Found","");
                 };
+                core.WebMessageReceived+=(s,e)=>{
+                    if(e.Source.Split('#')[0]==Origin+"section.html"&&e.WebMessageAsJson=="{\"type\":\"focusCommands\"}")
+                        BeginInvoke((Action)FocusCommands);
+                };
                 core.Navigate(target);
             }catch(Exception ex){
                 if(sectionWindow!=null)sectionWindow.Close();

@@ -117,6 +117,7 @@ partial class Desktop {
             var msg = json.Deserialize<Dictionary<string, object>>(raw);
             if (msg == null || !msg.ContainsKey("type")) return;
             string type = Convert.ToString(msg["type"]);
+            if(type=="focusCommands"){FocusCommands();return;}
             if(type=="preference"&&msg.ContainsKey("name")){SetNativePreference(Convert.ToString(msg["name"]));}
             else if(type=="clearTraceCache"){
                 var count=TraceCache("clear","","",IndexRoot(),0);

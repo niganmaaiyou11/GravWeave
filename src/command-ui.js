@@ -180,6 +180,12 @@ const GWCommandUI=(()=>{
     }catch{return []}
   };
   const recent=flags("gwRecentCommands"),pins=flags("gwPinnedCommands");
+  let usage={};
+  try{
+    const saved=JSON.parse(localStorage.getItem("gwCommandUsage")||"{}");
+    for(const c of registry.entries)if(Number.isSafeInteger(saved?.[c.id])&&saved[c.id]>0)
+      usage[c.id]=Math.min(999,saved[c.id]);
+  }catch{}
   function keep(key,values){
     try{localStorage.setItem(key,JSON.stringify(values))}catch{toast(t("偏好仅在本次会话有效","Preferences apply for this session only"))}
   }
@@ -205,6 +211,7 @@ const GWCommandUI=(()=>{
     const reason=why(c);if(reason){toast(reason);return}
     if(c.id!=="help.find.commands"){
       if(recent.includes(c.id))recent.splice(recent.indexOf(c.id),1);
+      usage[c.id]=Math.min(999,(usage[c.id]||0)+1);keep("gwCommandUsage",usage);
       recent.unshift(c.id);recent.splice(12);keep("gwRecentCommands",recent);
     }
     try{
@@ -317,6 +324,9 @@ const GWCommandUI=(()=>{
     const input=$("query"),results=$("results");input.value=query;
     input.placeholder=t("查找命令、旧名、拼音首字母或测线","Find a command, alias or survey line");
     input.setAttribute("aria-label",input.placeholder);
+    input.setAttribute("aria-controls","results");
+    results.setAttribute("role","group");
+    results.setAttribute("aria-label",t("匹配结果","Matches"));
     function render(){
       const q=input.value.trim().toLowerCase();results.replaceChildren();
       const list=[];
@@ -324,7 +334,10 @@ const GWCommandUI=(()=>{
         if(onlyOps&&!c.op)continue;
         if(!initials.has(c.id))initials.set(c.id,libs.initials(c.zh)+" "+libs.initials(c.legacy||c.zh));
         const score=registry.matches(c,q,initials.get(c.id));
-        if(score)list.push({c,score:100*score+(pins.includes(c.id)?40:0)+(why(c)?0:20)+(recent.includes(c.id)?12-recent.indexOf(c.id):0)});
+        if(!score)continue;
+        const pinned=pins.includes(c.id),rank=recent.indexOf(c.id);
+        const boost=(pinned?40:0)+(rank<0?0:12-rank)+Math.min(10,Math.log2(1+(usage[c.id]||0))*2);
+        list.push({c,score:100*score+boost+(why(c)?0:24)});
       }
       const add=(name,detail,reason,action,c)=>{
         const row=document.createElement("div");row.className="cmdHit";
@@ -336,6 +349,7 @@ const GWCommandUI=(()=>{
             const at=pins.indexOf(c.id);if(at<0){pins.unshift(c.id);pins.splice(32)}else pins.splice(at,1);
             keep("gwPinnedCommands",pins);render();input.focus();
           });
+          pin.setAttribute("aria-pressed",String(pins.includes(c.id)));
           pin.title=t("固定或取消固定","Toggle favorite")+" "+name;pin.setAttribute("aria-label",pin.title);row.append(pin);
         }
         results.append(row);
@@ -351,7 +365,8 @@ const GWCommandUI=(()=>{
     }
     input.oninput=render;
     $("dialogBody").onkeydown=e=>{
-      if(!input.isConnected||e.isComposing||!["ArrowUp","ArrowDown"].includes(e.key))return;
+      if(!input.isConnected||e.isComposing)return;
+      if(!["ArrowUp","ArrowDown"].includes(e.key))return;
       const choices=[input,...results.querySelectorAll(".cmdHit > button:first-child")];
       e.preventDefault();choices[(choices.indexOf(e.target)+(e.key==="ArrowDown"?1:choices.length-1))%choices.length].focus();
     };

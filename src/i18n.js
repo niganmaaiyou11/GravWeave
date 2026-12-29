@@ -58,6 +58,14 @@ function gwApplyMotion(settings){
     document.documentElement.dataset.motion=settings.motion||"standard";
 }
 gwApplyMotion(gwLoadSettings());
+function gwCommandShortcut(e){
+  if(!e.ctrlKey||e.altKey||e.shiftKey||e.metaKey||e.isComposing||e.key.toLowerCase()!=="k")return;
+  if(!window.chrome?.webview)return;
+  e.preventDefault();
+  if(!e.repeat)window.chrome.webview.postMessage({type:"focusCommands"});
+}
+if(typeof window!=="undefined"&&/^\/(settings|cont|section|dl)\.html$/.test(window.location?.pathname))
+  window.addEventListener("keydown",gwCommandShortcut,true);
 
 function gwSaveSettings(patch = {}) {
   gwSessionPreferences={...gwLoadSettings(),...patch};

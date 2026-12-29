@@ -24,3 +24,38 @@
  :root[data-motion] :is(#menu,.commandMenu,dialog,#toast,#drawer,.page-head,#hub,button){animation:none!important;transition:none!important}
  :root[data-motion] :is(#menus,.nav-list,#drawerbar,#flow,.theme-pills) button:active{transform:none!important}
 }
+
+@media screen{
+ body{--gw-focus:#126184;--gw-scroll:#948f84;--gw-danger:#a32c21;--gw-warning:#80500b;--gw-success:#246341}
+ body.night{--gw-focus:#82d7ef;--gw-scroll:#727a83;--gw-danger:#ff9188;--gw-warning:#f4c66b;--gw-success:#83d9ae;
+   --warn-bg:#382e1c;--warn-bd:#b18f51;--warn-fg:#ffda91}
+ body :is(button,input,select,textarea,summary,a,[tabindex],[role=switch]):focus-visible{
+   outline:2px solid var(--gw-focus)!important;outline-offset:-2px;box-shadow:0 0 0 1px var(--paper)!important
+ }
+ body :is(button,input,select):disabled{cursor:not-allowed}
+ body :is(.empty,.empty-state,.row-desc,.cmdHit small,.cmdHelp,#dialogError){overflow-wrap:anywhere;line-height:1.45}
+ body :is(#toast,#dialogError,.empty-state,dialog){border-radius:var(--gw-radius)}
+ body :is(#toast,#dialogError){max-width:min(92vw,64ch);white-space:normal;overflow-wrap:anywhere}
+ body :is(#dialogError,#status.error):not(:empty){color:var(--gw-danger)!important}
+ body :is(#dialogError,#status.error,#toast.err):not(:empty)::before{content:"⚠  "}
+ body .badge.warn:not(:empty)::before{content:"⚠  "}
+ body .badge.ok:not(:empty)::before{content:"✓  "}
+ body :is(.cmdHelp,.row-desc,.cmdHit small){font-size:var(--gw-small)}
+ body :is(.cmdItems,.cmdGroups,.nav-list,.content,.empty-state,#results,#left,#right,#dialogBody,#drawer,textarea){
+   scrollbar-color:var(--gw-scroll) transparent;scrollbar-width:thin
+ }
+ body.night :is(#checks.warn,#budgetBar.warn){color:var(--gw-warning)}
+ body.night :is(#status.error,#dialogError){color:var(--gw-danger)}
+}
+@media screen and (max-width:960px){
+ .shell .content .row{flex-wrap:wrap;gap:8px 14px}
+ .shell .row-info{flex:1 1 225px}
+ .shell .row-ctrl{min-width:0;max-width:100%;flex-wrap:wrap}
+ .shell .row-ctrl :is(select,button){max-width:100%}
+ .shell .nav-item{white-space:normal;height:auto;min-height:32px;overflow-wrap:anywhere}
+ body #menu.commandMenu{max-height:calc(100vh - 52px);overflow-y:auto}
+ body #results .cmdHit small{white-space:normal}
+}
+@media (forced-colors:active){
+ body :is(button,input,select,textarea,summary,a,[tabindex]):focus-visible{outline:2px solid Highlight!important}
+}

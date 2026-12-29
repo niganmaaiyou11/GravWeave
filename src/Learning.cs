@@ -304,6 +304,7 @@ partial class Desktop {
             if(raw.Length>1048576)throw new IOException("方案过大");
             var msg=json.Deserialize<Dictionary<string,object>>(raw);
             var type=(string)msg["type"];
+            if(type=="focusCommands"){FocusCommands();return;}
             if(type=="moduleDrop"){RouteModuleDrop(msg);return;}
             if(type=="pluginExample"){
                 string example=(string)msg["role"]=="layerExample"?"example_layer.py":"example_loss.py";

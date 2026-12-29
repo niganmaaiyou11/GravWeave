@@ -89,6 +89,7 @@ partial class Desktop {
             var msg = json.Deserialize<Dictionary<string, object>>(raw);
             if (msg == null || !msg.ContainsKey("type")) throw new IOException("消息缺少 type 字段");
             string type = Convert.ToString(msg["type"]);
+            if(type=="focusCommands"){FocusCommands();return;}
             if (type == "ready") {
                 ContPost(new { @event = "data", payload = contPayload });
             } else if (type == "sync") {
