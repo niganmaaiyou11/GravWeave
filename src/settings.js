@@ -69,7 +69,7 @@
   function applyThemeAndMeta() {
     document.body.classList.toggle("night", state.theme === "dark");
     document.documentElement.lang = isEn() ? "en" : "zh-CN";
-    document.title = t("设置　GravWeave beta v0.2.2", "Settings　GravWeave beta v0.2.2");
+    document.title = t("设置　GravWeave beta v0.2.3", "Settings　GravWeave beta v0.2.3");
     $("backLabel").textContent = t("返回应用", "Back to app");
     $("searchInput").placeholder = t("搜索设置", "Search settings");
   }
@@ -402,8 +402,9 @@
                 title:t("工区与缓存","Workspace and cache"),
                 rows:[
                   {type:"button",label:t("默认工区目录","Default workspace folder"),desc:state.workspacePath||t("使用程序默认位置","Application default"),btnText:t("选择目录","Choose folder"),onClick:()=>post({type:"preference",name:"workspacePath"})},
-                  {type:"button",label:t("外部资料缓存目录","External data cache"),desc:state.cachePath||t("为外部资料索引预留，不改变原始文件位置。","Reserved for external indexes. Source files stay in place."),btnText:t("选择目录","Choose folder"),onClick:()=>post({type:"preference",name:"cachePath"})},
-                  {type:"select",key:"cacheMiB",label:t("磁盘缓存配额","Disk cache limit"),desc:t("用于后续大文件索引，不改变计算内存上限。","For large-file indexes, independent of the RAM limit."),options:[256,512,1024,2048,4096,8192].map(n=>[String(n),n+" MiB"])},
+                  {type:"button",label:t("外部资料缓存目录","External data cache"),desc:state.cachePath||t("存放地震索引，不改变原始文件位置。","Seismic trace index directory. Source files stay in place."),btnText:t("选择目录","Choose folder"),onClick:()=>post({type:"preference",name:"cachePath"})},
+                  {type:"select",key:"cacheMiB",label:t("磁盘缓存配额","Disk cache limit"),desc:t("用于地震道头索引，不改变计算内存上限。","For large-file indexes, independent of the RAM limit."),options:[256,512,1024,2048,4096,8192].map(n=>[String(n),n+" MiB"])},
+                  {type:"button",label:t("地震索引","Seismic indexes"),desc:t("仅清除当前缓存目录的地震索引","Only indexes in this cache directory"),btnText:t("清理","Clear"),onClick:()=>post({type:"clearTraceCache"})},
                   {type:"button",label:t("恢复默认目录","Reset directories"),desc:t("不移除文件","Keeps files in place"),btnText:t("恢复","Reset"),onClick:()=>post({type:"preference",name:"resetFolders"})}
                 ]
               },
@@ -608,7 +609,7 @@
   function renderAbout(parent) {
     const card = document.createElement("div");
     card.className = "about-card";
-    card.innerHTML = `<img src="app.png" alt="GravWeave"><div class="about-meta"><h2>GravWeave beta v0.2.2</h2><p>${t("Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2", "Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2")}</p></div>`;
+    card.innerHTML = `<img src="app.png" alt="GravWeave"><div class="about-meta"><h2>GravWeave beta v0.2.3</h2><p>${t("Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2", "Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2")}</p></div>`;
     parent.append(card);
 
     const sec = document.createElement("div");

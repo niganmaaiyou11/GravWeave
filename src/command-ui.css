@@ -82,3 +82,19 @@ html[lang="en"] #flow{flex-basis:58px}
 #perLine table{width:100%;table-layout:fixed;margin:5px auto}
 #perLine td{padding:3px;overflow-wrap:anywhere;white-space:normal}
 #perLine input,#perLine select{min-width:0;width:100%;margin:0}
+
+#sgReview{width:min(1080px,94vw);max-height:92vh;overflow:auto;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 12px 12px;font:var(--gw-ui-font,13px)/1.45 var(--font-ui)}
+#sgReview header{margin:0 -12px 10px;padding:4px 12px;display:flex;align-items:center;justify-content:space-between}
+#sgReview section{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+#sgReview :is(button,select,input){background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:3px;min-height:26px;padding:2px 8px;font:inherit}
+#sgReview button:hover{background:var(--pale);color:var(--primary);border-color:var(--primary)}
+#sgReview input[type=number]{width:88px}
+#sgReview pre,#sgReview article{max-height:206px;overflow:auto;user-select:text;background:var(--paper);border:1px solid var(--line-soft)}
+#sgReview canvas{position:static;width:100%;height:155px;cursor:crosshair;background:var(--canvas);border:1px solid var(--line)}
+#sgReview table{width:100%;font:var(--gw-ui-font,13px) var(--font-mono);border-collapse:collapse;cursor:pointer}
+#sgReview :is(td,th){text-align:right;padding:4px 7px;white-space:nowrap;border-bottom:1px solid var(--line-soft)}
+#sgReview tr.active,#sgReview tr:hover{background:var(--pale);color:var(--primary)}
+#sgReview th{position:sticky;top:0;background:var(--chrome);font-weight:600}
+#sgReview output,#sgReview p{font-variant-numeric:tabular-nums;user-select:text}
+#sgReview small,#sgReview summary{color:var(--muted)}
+#sgReview section span{flex:1;min-width:140px;overflow-wrap:anywhere}

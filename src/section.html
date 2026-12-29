@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'">
+<title>SEG-Y 地震剖面</title><link rel="stylesheet" href="section.css"></head>
+<body>
+<header><img src="app.png" width="19" height="19" alt=""><strong>地震剖面</strong><i></i><span data-gw-fixed id="name"></span><button id="undo">撤销</button><button id="redo">重做</button><button id="image">导出 PNG</button><i></i><button class="primary" id="save">写入工区</button></header>
+<nav>
+<label>首道<input id="first" type="number" min="1" value="1"></label>
+<label>末道<input id="last" type="number" min="1"></label>
+<button id="left" title="向左平移十道">‹</button><button id="right" title="向右平移十道">›</button><button id="fit">全览</button><i></i>
+<select id="axis" aria-label="横轴"><option>道序</option><option>CDP</option><option>里程 m</option></select>
+<select id="vertical" aria-label="纵轴"><option>双程时 ms</option><option>深度 m</option><option>高程 m</option></select>
+<i></i><select id="tool" aria-label="交互工具"><option>读数</option><option>框选</option><option>平移</option><option>测量</option><option>拾取</option><option>移动</option><option>删除</option></select>
+<button id="draw">刷新</button></nav>
+<main><div id="paper"><canvas id="plot"></canvas><div id="selection" hidden></div></div>
+<aside>
+<details open><summary>显示与对照</summary>
+<label>数据<select id="source"><option>处理后</option><option>原始</option><option>左右对照</option></select></label>
+<label>底色<select id="palette"><option>灰度</option><option>蓝白红</option><option>空白</option></select></label>
+<label>波形<select id="wiggle"><option>无</option><option>波形</option><option>正变面积</option><option>负变面积</option></select></label>
+<label>显示增益<input id="gain" type="number" value="1" step="0.25" min="0.01"></label>
+<label>裁剪 / RMS<input id="clip" type="number" min=".1" value="3"></label>
+<div id="scale"><span></span><b></b><span></span></div>
+<label>反转极性<input id="flip" type="checkbox"></label>
+<label>道距 / px（0 自适应）<input id="pitch" type="number" min="0" value="0"></label>
+<small>滚轮缩放，双击恢复。显示调整不写入振幅。</small></details>
+<details><summary>道头与坐标</summary>
+<label>筛选 / 修改<select id="field"></select></label>
+<label>筛选值<input id="match" placeholder="留空显示全部"></label>
+<label>赋值来源<select id="mapping"><option value="">首值与增量</option></select></label>
+<label>首值<input id="value" type="number" value="1"></label>
+<label>每道递增<input id="step" type="number" value="1"></label>
+<button id="edit">预览区间修改</button><button id="headers">道头 CSV</button>
+<label>里程原点 m<input id="origin" type="number" value="0"></label>
+<label>道间距 m<input id="spacing" type="number" placeholder="未标定"></label>
+<p id="head"></p></details>
+<details open><summary>信号处理</summary>
+<select id="op" aria-label="处理步骤"><option value="dc">去直流</option><option value="trend">去线性趋势</option><option value="band">带通 Hz</option><option value="notch">陷波 Hz</option><option value="gain">时间增益 tⁿ</option><option value="agc">AGC 窗长 ms</option></select>
+<label id="labelA">参数<input id="a" type="number" value="10"></label><label id="labelB">上限 Hz<input id="b" type="number" value="60"></label>
+<button class="primary" id="add">添加步骤</button><div id="chain"></div>
+<small>按整道处理，镜像扩边、零相位频域滤波。增益会改变相对振幅，时间窗在处理后截取。</small>
+<label>分析道序<input id="single" type="number" min="1" value="1"></label>
+<label>窗函数<select id="window"><option value="hann">Hann</option><option value="rect">矩形</option></select></label>
+<button id="spectrum">单道频谱</button><button id="average">区间平均谱</button>
+<canvas id="freq" hidden></canvas><p id="peak"></p></details>
+<details><summary>层位与断层</summary>
+<label>类型<select id="kind"><option>层位</option><option>断层</option></select></label>
+<label>段名<input id="segment" value="H1" maxlength="48"></label>
+<label>吸附<select id="snap"><option value="free">自由</option><option value="peak">波峰</option><option value="trough">波谷</option><option value="zero">过零</option></select></label>
+<label>解释人<input id="author" maxlength="48" value="本地用户"></label>
+<label>置信度<input id="confidence" type="number" value="1" step=".1" min="0" max="1"></label>
+<button id="pick">开始拾取</button><button id="track">向右追踪</button>
+<button id="snapshot">记录版本</button><button id="points">解释 JSON</button>
+<label>对照版本<select id="compare"></select></label>
+<small>移动时先点选再点目标。分段请使用不同段名。灰色为对照版本。</small></details>
+<details><summary>时深转换</summary>
+<label>区间速度<select id="model"><option value="constant">常速</option><option value="gradient">线性梯度 v(z)</option><option value="layers">分层</option></select></label>
+<label>初速 m/s<input id="velocity" type="number" value="2500"></label>
+<label>梯度 s⁻¹<input id="gradient" type="number" step=".1" value=".5"></label>
+<label>界面 ms:下层 m/s<input id="layers" value="80:3000,160:3800"></label>
+<label>基准高程 m<input id="datum" type="number" value="0"></label>
+<label>深度步长 m<input id="dz" type="number" value="1" min=".001"></label>
+<button id="depth">整道深度 CSV</button></details>
+<details open><summary>区间导出</summary>
+<label>起始 ms<input id="lo" type="number" placeholder="不限"></label>
+<label>结束 ms<input id="hi" type="number" placeholder="不限"></label>
+<button id="raw">原样整道</button><button class="primary" id="encoded">处理后 SEG-Y</button><button id="stop">取消</button>
+<small>按首末道输出，忽略显示筛选。重编码保留字节序，写入修改的道头、样点数与延迟，更新为 Rev 1 IEEE Float32。原文本说明不改。</small>
+</details>
+</aside></main>
+<footer><span id="status"></span><span id="cursor"></span></footer>
+<script src="i18n.js"></script><script src="fft.bundle.js"></script><script src="seismic-core.js"></script><script src="segy.js"></script><script src="segy-export.js"></script><script src="section.js"></script></body></html>

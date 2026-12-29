@@ -35,11 +35,11 @@ partial class Desktop {
         if (patch.ContainsKey("lang")) {
             uiEnglish = Convert.ToString(patch["lang"]) == "en-US";
             if (settingsForm != null && !settingsForm.IsDisposed)
-                settingsForm.Text = uiEnglish ? "Settings　GravWeave beta v0.2.2" : "设置　GravWeave beta v0.2.2";
+                settingsForm.Text = uiEnglish ? "Settings　GravWeave beta v0.2.3" : "设置　GravWeave beta v0.2.3";
             if (contForm != null && !contForm.IsDisposed)
-                contForm.Text = uiEnglish ? "Drape Continuation　GravWeave beta v0.2.2" : "沿地形延拓对比　GravWeave beta v0.2.2";
+                contForm.Text = uiEnglish ? "Drape Continuation　GravWeave beta v0.2.3" : "沿地形延拓对比　GravWeave beta v0.2.3";
             if (learning != null && !learning.IsDisposed)
-                learning.Text = uiEnglish ? "Deep Learning Inversion　GravWeave beta v0.2.2" : "深度学习反演　GravWeave beta v0.2.2";
+                learning.Text = uiEnglish ? "Deep Learning Inversion　GravWeave beta v0.2.3" : "深度学习反演　GravWeave beta v0.2.3";
         }
     }
 
@@ -58,7 +58,7 @@ partial class Desktop {
             int w = Math.Min((int)(960 * scale), work.Width - (int)(60 * scale));
             int h = Math.Min((int)(660 * scale), work.Height - (int)(60 * scale));
             var win = settingsForm = new Form {
-                Text = uiEnglish ? "Settings　GravWeave beta v0.2.2" : "设置　GravWeave beta v0.2.2",
+                Text = uiEnglish ? "Settings　GravWeave beta v0.2.3" : "设置　GravWeave beta v0.2.3",
                 Icon = Icon,
                 AutoScaleMode = AutoScaleMode.None,
                 Width = Math.Min(Math.Max((int)(720 * scale), w), work.Width),
@@ -117,6 +117,10 @@ partial class Desktop {
             if (msg == null || !msg.ContainsKey("type")) return;
             string type = Convert.ToString(msg["type"]);
             if(type=="preference"&&msg.ContainsKey("name")){SetNativePreference(Convert.ToString(msg["name"]));}
+            else if(type=="clearTraceCache"){
+                var count=TraceCache("clear","","",IndexRoot(),0);
+                SettingsPost(new { @event="toast",text=uiEnglish?"Removed indexes: "+count:"已清理索引 "+count });
+            }
             else if (type == "ready") {
                 SendPreferences();
             } else if (type == "close") {

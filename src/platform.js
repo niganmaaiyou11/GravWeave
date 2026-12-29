@@ -1541,6 +1541,7 @@ function applyAppSettings(patch={},fromHost=false){
   const s=gwSaveSettings(patch);
   document.body.classList.toggle("night",s.theme==="dark");
   document.documentElement.style.setProperty("--gw-ui-font",s.fontSize+"px");
+  GWAssets.settings(s);
   visible.patterns=!!s.showPatterns;
   visible.crosshair=!!s.showCrosshair;
   translateAppChrome(s.lang);

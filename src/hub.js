@@ -60,7 +60,7 @@ function hubAction(fn){
 async function startHub(){
   if(p)return;
   const hub=$("hub");document.body.classList.add("atHub");
-  hub.innerHTML='<div class="hubBar"><img src="app.png" alt=""><strong>GravWeave beta v0.2.2</strong><span class="grow"></span></div>'+
+  hub.innerHTML='<div class="hubBar"><img src="app.png" alt=""><strong>GravWeave beta v0.2.3</strong><span class="grow"></span></div>'+
     '<div class="hubBody"><div class="hubTitle"><h1>工区</h1><p>打开本地工区，或从测线与测网开始。</p></div>'+
     '<div id="hubNotice" role="status"></div><div id="hubRecovery"></div><div class="hubColumns"><div><h2>开始</h2><div id="hubActions"></div></div>'+
     '<div><h2>最近工区</h2><div id="hubRecent"></div></div></div></div>';
