@@ -235,7 +235,7 @@ sealed class StartupView : Control {
         using(var small=new Font("Microsoft YaHei UI",12.5f,GraphicsUnit.Pixel))
         using(var rightFmt=new StringFormat{Alignment=StringAlignment.Far}){
             g.DrawString("GravWeave beta v0.2.7",title,ink,-75f,-55f);
-            g.DrawString("重磁全流程解释平台",sub,subInk,-74f,-29f);
+            g.DrawString(English?"Geophysical workbench":"重磁全流程解释平台",sub,subInk,-74f,-29f);
             g.FillRectangle(track,-143f,18f,286f,3f);
             g.FillRectangle(bar,-143f,18f,286f*progress/4f,3f);
             g.DrawString(label,small,subInk,-144f,32f);
@@ -348,7 +348,11 @@ partial class Desktop : Form {
         splash.English=uiEnglish;
         if(uiEnglish)splash.Stage(0,"Preparing local resources");
         try{splash.SetNight(preferences.ContainsKey("theme")?Preference("theme")=="dark":File.Exists(ThemeFile)&&File.ReadAllText(ThemeFile)=="night");}
-        catch(IOException){splash.SetNight(false);}
+        catch(Exception ex){
+            if(!(ex is IOException || ex is UnauthorizedAccessException))throw;
+            Program.AppendDiagnosticLog("warning","theme","Unable to read legacy theme",ex);
+            splash.SetNight(false);
+        }
         BackColor=splash.BackColor;
         browser.DefaultBackgroundColor=BackColor;
         Controls.Add(browser);Controls.Add(splash);splash.BringToFront();
@@ -377,7 +381,7 @@ partial class Desktop : Form {
             string lib=Path.Combine(home,"field-"+hash+".dll");
             if(!File.Exists(lib)||!File.ReadAllBytes(lib).SequenceEqual(code)) WriteAtomic(lib,code);
             var module=LoadLibrary(lib);
-            if(module==IntPtr.Zero)throw new InvalidOperationException("原生计算库加载失败。");
+            if(module==IntPtr.Zero)throw new InvalidOperationException(uiEnglish?"Unable to load the native solver.":"原生计算库加载失败。");
             compute=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"compute"),typeof(Kernel));
             briggs=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"briggs"),typeof(Kernel));
             planeFft=(Kernel)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"plane_fft"),typeof(Kernel));
@@ -416,7 +420,8 @@ partial class Desktop : Form {
             core.Navigate(Origin+"index.html");
         } catch (Exception ex) {
             Program.AppendDiagnosticLog("error", "init", "Startup initialization failed", ex);
-            MessageBox.Show(this,"请检查 Microsoft Edge WebView2 运行时及用户目录权限。\n"+Program.SanitizeDiagText(ex.Message),"启动失败");
+            string hint=uiEnglish?"Check the Microsoft Edge WebView2 Runtime and your user folder permissions.":"请检查 Microsoft Edge WebView2 运行时及用户目录权限。";
+            MessageBox.Show(this,hint+Environment.NewLine+Program.SanitizeDiagText(ex.Message),uiEnglish?"Startup failed":"启动失败");
             Close();
         }
     }

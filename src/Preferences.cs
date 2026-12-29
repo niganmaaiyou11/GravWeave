@@ -60,7 +60,7 @@ partial class Desktop {
     }
     byte[] DesktopResource(string key) {
         var bytes=Program.Resource(key);
-        if(key!="i18n.js"||!preferences.ContainsKey("theme"))return bytes;
+        if(key!="i18n.js"||preferences.Count==0)return bytes;
         // Share precisely the same initial settings with all four documents before first render.
         string text="window.gwNativePreferences=JSON.parse("+json.Serialize(json.Serialize(preferences))+");\n";
         return Encoding.UTF8.GetBytes(text+Encoding.UTF8.GetString(bytes));
