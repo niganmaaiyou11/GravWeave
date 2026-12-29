@@ -39,7 +39,33 @@ const uiCvdOptions = [
   ["protanopia", "红色盲预览（Protanopia）"],
   ["deuteranopia", "绿色盲预览（Deuteranopia）"],
   ["tritanopia", "蓝色盲预览（Tritanopia）"],
+  ["grayscale", "灰度预览"],
 ];
+
+function appendPrintPreview(selector){
+  const en=document.documentElement.lang==="en";
+  const box=document.createElement("section");
+  box.id="printChecks";
+  $("dialogBody").append(box);
+  function render(){
+    box.replaceChildren();
+    for(const [mode,label] of [["none",en?"Color":"原色"],["grayscale",en?"Grayscale":"灰度"],
+        ["deuteranopia",en?"Deuteranopia":"绿色盲"],["protanopia",en?"Protanopia":"红色盲"],["tritanopia",en?"Tritanopia":"蓝色盲"]]){
+      const stops=getPaletteStops(selector.value,false,mode);
+      const row=document.createElement("div"),bar=document.createElement("span");
+      row.className="row";
+      row.textContent=label;
+      bar.style.cssText="flex:1;height:14px;background:linear-gradient(to right,"+stops.join(",")+")";
+      row.append(bar);box.append(row);
+    }
+    const note=document.createElement("p");
+    note.textContent=scientificPalettes[selector.value]?.diverging?
+      (en?"Opposite signs can look alike in grayscale. Add signed labels or contours.":"发散色带两侧在灰度下可能相近，建议标注正负值或叠加等值线。"):
+      (en?"Check adjacent levels in grayscale and color-vision previews before export.":"导出前请对照灰度和色盲预览，确认相邻色阶可区分。");
+    box.append(note);
+  }
+  selector.addEventListener("change",render);render();
+}
 
 function openPaletteDialog() {
   check(p, "请先打开或创建工区");
@@ -64,6 +90,7 @@ function openPaletteDialog() {
     redrawAux();
     toast("已应用配色：" + paletteId + (cbMode === "none" ? "" : "（" + cbMode + "）"));
   }, "应用");
+  appendPrintPreview($("arg0"));
 }
 
 function cartographySpecDialog() {

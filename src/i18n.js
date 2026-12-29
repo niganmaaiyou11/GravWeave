@@ -244,6 +244,7 @@ const GW_ZH_TO_EN = {
   "进入出图编辑（PPT 式）": "Figure Studio (PPT-style)", "图件排版": "Figure Layout",
   "技术报告": "Technical Report", "模型 DXF": "Model DXF", "成果包 ZIP": "Export ZIP",
   "多测线批量出图": "Batch Multi-Line Plot", "批量图册缺图检查": "Atlas Check",
+  "灰度预览": "Grayscale preview",
   "全局命令": "Command Palette", "后台任务与脱敏诊断": "Jobs & Diagnostics",
   "地磁场计算器": "Geomagnetic Calc", "单位换算": "Unit Converter", "使用说明": "User Guide",
 

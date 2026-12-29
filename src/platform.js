@@ -1500,6 +1500,7 @@ function configureColors(){
     $("undo").disabled=false;$("redo").disabled=true;
     updateDirty();refresh();redrawAux();
   });
+  appendPrintPreview($("arg3"));
 }
 function cloneUnit(){
   const body=p.bodies[selected];check(body,"请先选择一个单元");

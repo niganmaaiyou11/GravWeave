@@ -253,7 +253,7 @@ function validate(data) {
   check([300,600].includes(data.dpi??300),"PNG 分辨率应为 300 或 600 dpi");
   if(data.stretch!=null)check(Object.hasOwn(stretchLabels,data.stretch),"未知色标模式");
   if(data.palette!=null)check(typeof scientificPalettes==="undefined"||Object.hasOwn(scientificPalettes,data.palette),"未知科研配色");
-  if(data.cbMode!=null)check(["none","protanopia","deuteranopia","tritanopia"].includes(data.cbMode),"未知色盲预览模式");
+  if(data.cbMode!=null)check(["none","protanopia","deuteranopia","tritanopia","grayscale"].includes(data.cbMode),"未知色盲预览模式");
   if(data.cartography!=null){
     const c=data.cartography;
     check(c&&typeof c==="object"&&(typeof PAPER_SIZES==="undefined"||Object.hasOwn(PAPER_SIZES,c.paper))&&(typeof LABELS_I18N==="undefined"||Object.hasOwn(LABELS_I18N,c.lang))&&(!c.annotations||Array.isArray(c.annotations)&&c.annotations.length<=50),"制图规范无效");

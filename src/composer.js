@@ -85,7 +85,7 @@ function validateLayoutElement(el, pageW, pageH) {
       (!hasRange || el.max > el.min) &&
       (el.label == null || (typeof el.label === "string" && el.label.length <= 80)) &&
       (el.unit == null || (typeof el.unit === "string" && el.unit.length <= 40)) &&
-      (el.cbMode == null || ["none", "protanopia", "deuteranopia", "tritanopia"].includes(el.cbMode));
+      (el.cbMode == null || ["none", "protanopia", "deuteranopia", "tritanopia", "grayscale"].includes(el.cbMode));
   }
   if (el.kind === "legend") {
     return [undefined, "vertical", "horizontal"].includes(el.layout) &&
@@ -1189,7 +1189,7 @@ function composeMap(preset = null) {
       }));
       const palOpts = typeof scientificPalettes !== "undefined" ? Object.entries(scientificPalettes).map(([k, v]) => [k, v.label]) : [["diverging-rdbu", "红蓝发散"]];
       addProp("配色方案", mkSelIn(palOpts, it.paletteId || "diverging-rdbu", v => { it.paletteId = v; })).className = "wide";
-      addProp("色盲预览", mkSelIn([["none", "正常"], ["protanopia", "红色盲"], ["deuteranopia", "绿色盲"], ["tritanopia", "蓝色盲"]], it.cbMode || "none", v => { it.cbMode = v; }));
+      addProp("色盲预览", mkSelIn([["none", "正常"], ["protanopia", "红色盲"], ["deuteranopia", "绿色盲"], ["tritanopia", "蓝色盲"], ["grayscale","灰度"]], it.cbMode || "none", v => { it.cbMode = v; }));
       const autoChk = document.createElement("input");
       autoChk.type = "checkbox"; autoChk.checked = !!it.autoRange;
       autoChk.onchange = () => { pushUndo(); it.autoRange = autoChk.checked; if (it.autoRange) { const b = composerBindRange(it.source); it.min = b.min; it.max = b.max; } render(); };

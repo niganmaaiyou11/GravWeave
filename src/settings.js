@@ -284,7 +284,8 @@
                       ["none", t("正常视力", "Normal vision")],
                       ["protanopia", t("红色盲模拟 (Protanopia)", "Protanopia simulation")],
                       ["deuteranopia", t("绿色盲模拟 (Deuteranopia)", "Deuteranopia simulation")],
-                      ["tritanopia", t("蓝色盲模拟 (Tritanopia)", "Tritanopia simulation")]
+                      ["tritanopia", t("蓝色盲模拟 (Tritanopia)", "Tritanopia simulation")],
+                      ["grayscale", t("灰度预览","Grayscale preview")]
                     ]
                   }
                 ]
