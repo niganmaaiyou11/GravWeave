@@ -327,14 +327,17 @@ function opsCenterDialog() {
       opsCenterDialog();
     };
   });
-  $("opsExport").onclick = () => {
+  $("opsExport").onclick = async () => {
+    try{
+    const host=await send("nativeReport",{});
     const bundle = buildDiagnosticBundle({
       logger: appLogger,
-      system: { userAgent: navigator.userAgent, dpr: window.devicePixelRatio, viewport: [window.innerWidth, window.innerHeight] },
+      system: { host, userAgent: navigator.userAgent, dpr: window.devicePixelRatio, viewport: [window.innerWidth, window.innerHeight] },
       workspaceMeta: p ? { hasImaging: !!p.imaging, lineCount: 1 + (p.lines?.length || 0), palette: p.palette || "diverging-rdbu", cbMode: p.cbMode || "none" } : {},
       crashedJobs: appJobQueue.list().filter(j => j.status === "failed" || j.status === "interrupted"),
     });
     exportText("gravweave-diagnostic", JSON.stringify(bundle, null, 2), "json");
+    }catch(e){reportFailure(e)}
   };
   $("opsClearLog").onclick = () => { appLogger.clear(); opsCenterDialog(); };
   $("opsCheckFile").onclick = () => {

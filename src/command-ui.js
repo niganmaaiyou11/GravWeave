@@ -45,6 +45,9 @@ const GWCommandUI=(()=>{
     "view.canvas.fit": ()=>$("fit").click(),
     "view.canvas.scale": ()=>$("lockRatio").click(),
     "view.canvas.zoom": ()=>toolByName("box"),
+    "view.canvas.layouts": ()=>GWDelivery.layouts(),
+    "layout.reports.review": ()=>GWDelivery.review(),
+    "help.diagnostics.updates": ()=>GWDelivery.updates(),
     "view.canvas.focus": ()=>focusMode(),
     "view.layers.options": ()=>$("layers").click(),
     "view.layers.palette": ()=>openPaletteDialog(),
@@ -368,7 +371,14 @@ const GWCommandUI=(()=>{
   document.addEventListener("pointerdown",e=>{if(!menu.contains(e.target)&&!anchor?.contains(e.target))close()},true);
   document.addEventListener("focusin",e=>{if(anchor&&!menu.contains(e.target)&&e.target!==anchor)close()});
   window.addEventListener("resize",()=>close());
-  return {run,button,stage,mount,language,palette,close};
+  function favorites(next){
+    if(next){
+      pins.splice(0,pins.length,...next.filter(k=>registry.find(k)?.id===k).slice(0,32));
+      keep("gwPinnedCommands",pins);
+    }
+    return pins.slice();
+  }
+  return {run,button,stage,mount,language,palette,close,favorites};
 })();
 function runCommand(id){return GWCommandUI.run(id)}
 function commandPalette(query="",onlyOps=false){GWCommandUI.palette(query,onlyOps)}

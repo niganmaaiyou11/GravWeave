@@ -13,8 +13,8 @@ for(const page of ["index","cont","dl","settings","dl-panel","section"]){
   for(const file of sources)assert(scripts.includes("'"+file+"'"),file+" not in build");
   new vm.Script(sources.map(s=>read("src/"+s)).join("\n;\n"),{filename:page+".html"});
 }
-for(const file of ["commands.js","command-ui.js","command-ui.css","ui-theme.css","section.css","section.html","section.js","fft.bundle.js","seismic-core.js","segy-export.js","joint-core.js","joint.js","joint-solver.js","reference.js"])assert(desktop.includes('"'+file+'"'));
-assert.equal(registry.entries.length,160);
+for(const file of ["commands.js","command-ui.js","command-ui.css","ui-theme.css","section.css","section.html","section.js","fft.bundle.js","seismic-core.js","segy-export.js","joint-core.js","joint.js","joint-solver.js","reference.js","cube.js","cube-view.js","delivery.js"])assert(desktop.includes('"'+file+'"'));
+assert.equal(registry.entries.length,163);
 assert.equal(registry.tree.length,9);
 const paths=new Set(),shortcuts=new Set();
 for (const tab of registry.tree){
@@ -34,6 +34,6 @@ for (const tab of registry.tree){
     }
   }
 }
-assert.equal(paths.size,320);
+assert.equal(paths.size,326);
 assert.equal(registry.find("沿地形延拓对比图").id,"processing.profile.continuation");
-console.log("PASS: 6 document script scopes, 160 unique bilingual command paths and handlers");
+console.log("PASS: 6 document script scopes, 163 unique bilingual command paths and handlers");

@@ -89,6 +89,7 @@ const GWCommands=(()=>{
     ["view.canvas.fit","适应测线","Fit survey line","","Home","","",""],
     ["view.canvas.scale","真倾角 1:1","True dip 1:1","","L","","",""],
     ["view.canvas.zoom","框选放大","Zoom to rectangle","","Z","","",""],
+    ["view.canvas.layouts","工作布局","Workspace layouts","","","现场质控 解释建模 试验对照 成果制图","",""],
     ["view.canvas.focus","专注画布","Focus canvas","","F11","","",""],
     ["view.layers.options","图层设置","Layer visibility","","","","",""],
     ["view.layers.palette","配色与色盲预览","Color palettes and accessibility","","","palette colorblind 科研配色与色盲预览","",""],
@@ -209,12 +210,14 @@ const GWCommands=(()=>{
     ["layout.reports.report","技术报告","Technical report","","","","",""],
     ["layout.reports.bundle","成果包 ZIP","Results bundle (ZIP)","","","","",""],
     ["layout.reports.atlas","多测线批量出图","Batch plot lines","","","","",""],
+    ["layout.reports.review","交付检查","Delivery review","","","核对 权属 单位 覆盖","",""],
     ["layout.reports.check","批量图册缺图检查","Check missing atlas plots","","","atlas check","",""],
     ["help.find.commands","搜索命令","Find command","全局命令","Ctrl+K","","",""],
     ["help.find.manual","使用说明","User guide","","F1","","",""],
     ["help.find.settings","设置…","Settings…","","Ctrl+,","settings preferences 设置 语言 主题","",""],
     ["help.tools.field","地磁场计算器","Geomagnetic field calculator","","","wmm dccjsq","",""],
     ["help.tools.convert","单位换算","Unit converter","","","","",""],
+    ["help.diagnostics.updates","检查更新","Check for updates","","","SHA-256 GitHub release","",""],
     ["help.diagnostics.jobs","后台任务与脱敏诊断","Background jobs and diagnostics","","","ops queue log diagnostic","",""],
     ["help.diagnostics.index","视口空间索引检视","Inspect viewport index","","","streaming spatial index","",""]
   ];
