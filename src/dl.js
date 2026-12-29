@@ -958,9 +958,11 @@ host.addEventListener("sharedbufferreceived",e=>{
     if(current.task==="export")save("network.onnx");
   }finally{host.releaseBuffer(buf);}
 });
+const scenePatterns=[[46,38,29,38,46],[25,35,47,35,25],[40,20,40,20,40],[19,24,31,40,48],[16,16,16,16,16],
+ [50,30,12,30,50],[29,45,29,45,29],[32,32,32,32,32],[45,45,45,45,45],[14,22,51,18,34]];
 for(const [i,title] of scenes.entries()){
   const card=button($("cards"),"",()=>create(i));
-  card.innerHTML='<svg viewBox="0 0 160 75"><path d="M5 36 H155"/>'+tone.map((color,j)=>'<rect x="'+(j*32+3)+'" y="'+(i===4?28:14+Math.abs(i%5-j)*4)+'" width="24" height="'+(i===4?16:44-Math.abs(i%5-j)*8)+'" rx="4" fill="'+color+'"/>').join("")+'</svg>';
+  card.innerHTML='<svg viewBox="0 0 160 75"><path d="M5 36 H155"/>'+tone.map((color,j)=>'<rect x="'+(j*32+3)+'" y="'+((75-scenePatterns[i][j])/2)+'" width="24" height="'+(scenePatterns[i][j])+'" rx="4" fill="'+color+'"/>').join("")+'</svg>';
   el(card,"b",title);el(card,"small",["剖面　U-Net","平面观测　3D","双物性　交叉梯度","坐标编码　PINN","自行连接模块","两级编码与跳接","双残差块","沿末轴逐行编码","沿末轴长短期记忆","残差与门控融合"][i]);
 }
 stages.forEach(s=>el($("lanes"),"span",s));

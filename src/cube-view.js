@@ -75,7 +75,7 @@ function GWCubeView({idx,row,raw,velocity,modelRecord,download,theme}){
    c.putImageData(img,0,0);
    cv.width=2400;cv.height=1320;ctx.scale(2,2);ctx.fillStyle="#fff";ctx.fillRect(0,0,1200,660);
    ctx.font="15px Microsoft YaHei UI";ctx.fillStyle="#1d1f21";ctx.fillText(title,30,28);
-   ctx.drawImage(tmp,395,74,770,515);
+   ctx.imageSmoothingEnabled=false;ctx.drawImage(tmp,395,74,770,515);
    const u=(j-j0)/dj/(nj-1),v=(i-i0)/di/(ni-1),f=(t-time0)/(time1-time0);
    const line=(a,b,color="#687c85")=>{ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke()};
    const xyz=(a,b,z)=>[165+144*a-120*b,336+64*a+80*b+144*z];
