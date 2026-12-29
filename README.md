@@ -4,9 +4,9 @@
 
 GravWeave 在本地工区中管理测线、测网和地质模型。可以从实测数据开始做改正、延拓、反演和制图，也可以先搭建合成模型，对照原场、预测场与残差。
 
-[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.3-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.3-beta/GravWeave-beta-v0.2.3-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
+[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.5-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.5-beta/GravWeave-beta-v0.2.5-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
 
-## v0.2.5 本地预览
+## v0.2.5 更新
 
 **三维地震体**　导入 SEG-Y 后打开「视图 → 地震与联合 → 三维地震体」，也可在地震剖面工具栏打开「三维切片」。默认使用 CDP 坐标，可切换震源坐标。需有有效的米制坐标、Inline 和 Crossline。平面定位图按线号显示，方位与道距按实际坐标拟合。重复线号、未知单位或偏差过大时请先核实道头。缺道区域留灰，不能作为零振幅解释。
 
@@ -16,7 +16,7 @@ GravWeave 在本地工区中管理测线、测网和地质模型。可以从实�
 
 **工作布局与检查**　「视图 → 工作布局」可切换现场质控、解释建模、试验对照和成果制图。保存布局时选择个人或当前工区，工区布局需另存工区。切换布局会替换搜索收藏、面板和剖面视口。交付前运行「成图 → 交付检查」，复核数据权属、单位、缺图与覆盖风险。人工确认记录不能代替数据授权。
 
-**版本与诊断**　「帮助 → 检查更新」由用户手动触发，访问公开 GitHub Release 清单，支持比对所选 ZIP 的 SHA-256，不自动安装。后台任务与脱敏诊断可导出环境、前端日志与最近的原生事件摘要。对外共享前请自行复核。当前本地包未签名。
+**版本与诊断**　「帮助 → 检查更新」由用户手动触发，访问公开 GitHub Release 清单，支持比对所选 ZIP 的 SHA-256，不自动安装。后台任务与脱敏诊断可导出环境、前端日志与最近的原生事件摘要。对外共享前请自行复核。当前预发布包未签名。
 
 源码用户可以记录训练环境，精确检查依赖版本、引擎及已选择的插件。清单不复制数据或模型，也不会自动安装依赖。检查含 ONNX 的完整环境时，记录和检查两步都去掉 `--training-only`。
 
@@ -43,7 +43,7 @@ python -I scripts/environment-lock.py check training.json --training-only --plug
 - **资料管理**　工区保存文件指纹和解释记录。支持重新定位、迁移打包、索引缓存和中断后接续扫描。
 - **界面统一**　地震窗口与主工作台共用配色、图标和字体设置。明暗主题切换时，振幅色标的正负含义保持一致。
 
-[查看版本说明与已知限制](https://github.com/niganmaaiyou11/GravWeave/releases/tag/v0.2.3-beta)
+[查看 v0.2.5 版本说明与已知限制](https://github.com/niganmaaiyou11/GravWeave/releases/tag/v0.2.5-beta)
 
 ## 快速开始
 
