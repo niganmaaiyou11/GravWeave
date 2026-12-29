@@ -2,9 +2,9 @@
 # Compatible with Windows PowerShell 5.1 and PowerShell 7+. Never deletes user data on upgrade.
 param(
     [ValidateSet('install', 'portable')][string]$Mode = 'install',
-    [string]$ZipPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.2.3-win-x64.zip'),
+    [string]$ZipPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.2.4-win-x64.zip'),
     [string]$TargetDir = '',
-    [string]$Version = '0.2.3-beta',
+    [string]$Version = '0.2.4-beta',
     [switch]$VerifyOnly,
     [switch]$Rollback,
     [switch]$SimulateFailure,

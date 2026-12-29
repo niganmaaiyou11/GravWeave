@@ -1098,7 +1098,7 @@ function draw(canvas=$("chart"),requested=view){
     const [I,D,F,A]=p.field;
     caption(ctx,p.name,16,h-36,"#1b354b",16,"left",true);
     if(mode!=="g")caption(ctx,"I = "+fmt(I)+"°    D = "+fmt(D)+"°    F = "+fmt(F)+" nT    测线方位 "+A+"°",w-20,h-36,"#374d64",16,"right");
-    caption(ctx,(typeof OPS_VERSION!=="undefined"?"GravWeave beta v0.2.3 ("+OPS_VERSION+")":"GravWeave beta v0.2.3")+"　高程向上为正　Δg 向下为正",16,h-14,"#53667d",16);
+    caption(ctx,(typeof OPS_VERSION!=="undefined"?"GravWeave beta v0.2.4 ("+OPS_VERSION+")":"GravWeave beta v0.2.4")+"　高程向上为正　Δg 向下为正",16,h-14,"#53667d",16);
   } else {
     panels=list;
     placeSashes();

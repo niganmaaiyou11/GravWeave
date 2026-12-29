@@ -1675,7 +1675,7 @@ function check(ok,message){if(!ok)throw Error(message);}
     }
     const isEn = typeof gwLoadSettings === "function" && gwLoadSettings().lang === "en-US";
     if (typeof gwTranslateDom === "function") gwTranslateDom(isEn ? "en-US" : "zh-CN", sel);
-    document.title = `${payload.lineName ? payload.lineName + " · " : ""}${isEn ? "Drape Continuation" : "沿地形延拓对比"}　GravWeave beta v0.2.3`;
+    document.title = `${payload.lineName ? payload.lineName + " · " : ""}${isEn ? "Drape Continuation" : "沿地形延拓对比"}　GravWeave beta v0.2.4`;
     refreshInput();
   }
 
