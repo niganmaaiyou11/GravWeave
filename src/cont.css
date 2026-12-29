@@ -27,7 +27,7 @@ html, body {
   overflow: hidden;
   background: var(--bg);
   color: var(--ink);
-  font: 12px/1.4 "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+  font: var(--gw-ui-font,13px)/1.4 var(--font-ui);
   user-select: none;
 }
 

@@ -1544,6 +1544,8 @@ function translateAppChrome(lang){
     el.textContent=lang==="en-US"?gwTr(el.dataset.gwZh,"en-US"):el.dataset.gwZh;
   });
   if(typeof gwTranslateDom==="function")gwTranslateDom(lang,document.body);
+  $("splitL").setAttribute("aria-label",lang==="en-US"?"Left panel":"左栏");
+  $("splitR").setAttribute("aria-label",lang==="en-US"?"Right panel":"右栏");
   GWCommandUI.language();
 }
 function applyAppSettings(patch={},fromHost=false){
@@ -1607,7 +1609,8 @@ function initializeWorkbench(){
     const size=width=>{ratio=Math.min(.32,Math.max(219,width)/innerWidth);restore()};
     const persist=()=>{try{localStorage.setItem(key,String(ratio))}catch{}};
     el.tabIndex=0;el.setAttribute("role","separator");el.setAttribute("aria-orientation","vertical");
-    el.setAttribute("aria-controls",side);el.setAttribute("aria-label",side==="left"?"Left panel / 左栏":"Right panel / 右栏");
+    el.setAttribute("aria-controls",side);
+    el.setAttribute("aria-label",side==="left"?"左栏":"右栏");
     restore();window.addEventListener("resize",restore);
     el.onpointerdown=e=>{
       el.setPointerCapture(e.pointerId);

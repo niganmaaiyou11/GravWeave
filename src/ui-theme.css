@@ -17,6 +17,8 @@
  :root[data-motion=reduced] :is(#menu,dialog[open],#toast):not([hidden]){animation:gw-fade var(--dur-fast) ease-out}
  :root[data-motion=standard] :is(#menus,.nav-list,#drawerbar,#flow,.theme-pills) button{transition:transform var(--dur-fast) var(--ease-ui)}
  :root[data-motion=standard] :is(#menus,.nav-list,#drawerbar,#flow,.theme-pills) button:active:not(:disabled){transform:translateY(1px)}
+ :root[data-motion=standard] body:not(.atHub) #flow .stage.on{animation:gw-fade var(--dur-fast) var(--ease-ui)}
+ :root[data-motion=standard] body:not(.atHub) #drawerbar{animation:gw-fade var(--dur-med) var(--ease-ui)}
  .dockview-theme-light{--dv-transition-duration:0ms!important}
 }
 @media (prefers-reduced-motion:reduce){
@@ -33,12 +35,15 @@
    outline:2px solid var(--gw-focus)!important;outline-offset:-2px;box-shadow:0 0 0 1px var(--paper)!important
  }
  body :is(button,input,select):disabled{cursor:not-allowed}
+ body.night :is(button,input,select):disabled{opacity:1;color:#a7aaa6;background-color:#24272b}
+ body:not(.night) :is(button,input,select):disabled{opacity:1;color:#666863;background-color:#ebe9e3}
+ body.night .badge.err{--err-bg:#382123;--err-fg:#ffbbb4;--err-bd:#b86259}
  body :is(.empty,.empty-state,.row-desc,.cmdHit small,.cmdHelp,#dialogError){overflow-wrap:anywhere;line-height:1.45}
  body :is(#toast,#dialogError,.empty-state,dialog){border-radius:var(--gw-radius)}
  body :is(#toast,#dialogError){max-width:min(92vw,64ch);white-space:normal;overflow-wrap:anywhere}
  body :is(#dialogError,#status.error):not(:empty){color:var(--gw-danger)!important}
  body :is(#dialogError,#status.error,#toast.err):not(:empty)::before{content:"⚠  "}
- body .badge.warn:not(:empty)::before{content:"⚠  "}
+ body :is(.badge.warn,.badge.err):not(:empty)::before{content:"⚠  "}
  body .badge.ok:not(:empty)::before{content:"✓  "}
  body :is(.cmdHelp,.row-desc,.cmdHit small){font-size:var(--gw-small)}
  body :is(.cmdItems,.cmdGroups,.nav-list,.content,.empty-state,#results,#left,#right,#dialogBody,#drawer,textarea){

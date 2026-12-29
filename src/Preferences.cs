@@ -61,12 +61,20 @@ partial class Desktop {
     byte[] DesktopResource(string key) {
         var bytes=Program.Resource(key);
         if(key!="i18n.js"||preferences.Count==0)return bytes;
-        // Share precisely the same initial settings with all four documents before first render.
-        string text="window.gwNativePreferences=JSON.parse("+json.Serialize(json.Serialize(preferences))+");\n";
+        // Bootstrap display preferences without exposing paths or plugin grants to every view.
+        var initial=DisplayPreferences();
+        if(initial.Count==0)return bytes;
+        string text="window.gwNativePreferences=JSON.parse("+json.Serialize(json.Serialize(initial))+");\n";
         return Encoding.UTF8.GetBytes(text+Encoding.UTF8.GetString(bytes));
     }
+    Dictionary<string,object> DisplayPreferences(){
+        var result=new Dictionary<string,object>();
+        foreach(var entry in preferences)if(PreferenceKeys.Contains(entry.Key))result[entry.Key]=entry.Value;
+        return result;
+    }
     void SendPreferences() {
-        var view=new Dictionary<string,object>(preferences);
+        var display=DisplayPreferences();
+        var view=new Dictionary<string,object>(display);
         view["workspacePath"]=Preference("workspacePath");
         view["cachePath"]=Preference("cachePath");
         view["configuredPython"]=ReadConfiguredPython()??"";
@@ -74,9 +82,9 @@ partial class Desktop {
         view["pluginGrantCount"]=grants==null?0:grants.Count;
         SettingsPost(new { @event="settings",settings=view });
         if(!IsDisposed&&browser.CoreWebView2!=null)
-            browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {settingsApply=preferences}));
-        ContPost(new { @event="settings",settings=preferences });
-        LearningPost(new { @event="settings",settings=preferences });
+            browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {settingsApply=display}));
+        ContPost(new { @event="settings",settings=display });
+        LearningPost(new { @event="settings",settings=display });
     }
     void SetNativePreference(string name) {
         if(name=="workspacePath"||name=="cachePath"){

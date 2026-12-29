@@ -58,6 +58,8 @@ function gwApplyMotion(settings){
     document.documentElement.dataset.motion=settings.motion||"standard";
 }
 gwApplyMotion(gwLoadSettings());
+if(typeof document!=="undefined"&&document.body?.classList&&gwSessionPreferences?.theme==="dark")
+  document.body.classList.add("night");
 function gwCommandShortcut(e){
   if(!e.ctrlKey||e.altKey||e.shiftKey||e.metaKey||e.isComposing||e.key.toLowerCase()!=="k")return;
   if(!window.chrome?.webview)return;

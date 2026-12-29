@@ -64,7 +64,17 @@ partial class Desktop {
                 WriteAtomic(path,Encoding.UTF8.GetBytes(json.Serialize(saved)));
             }catch(Exception ex){Program.AppendDiagnosticLog("warning","layout","Cannot save "+role,ex);}
         };
-        win.FormClosing+=(s,e)=>save();
+        var delayed=new System.Windows.Forms.Timer{Interval=450};
+        delayed.Tick+=(s,e)=>{delayed.Stop();save();};
+        EventHandler schedule=(s,e)=>{
+            if(!win.Visible||win.WindowState==FormWindowState.Minimized)return;
+            delayed.Stop();delayed.Start();
+        };
+        win.Shown+=schedule;
+        win.LocationChanged+=schedule;
+        win.Resize+=schedule;
+        win.FormClosing+=(s,e)=>{delayed.Stop();save();};
+        win.Disposed+=(s,e)=>delayed.Dispose();
         EventHandler displays=(s,e)=>{
             if(!win.IsHandleCreated||win.IsDisposed)return;
             try{

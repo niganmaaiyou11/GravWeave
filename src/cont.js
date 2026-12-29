@@ -2480,6 +2480,7 @@ function check(ok,message){if(!ok)throw Error(message);}
     const s = patch && typeof gwSaveSettings === "function" ? gwSaveSettings(patch)
       : (typeof gwLoadSettings === "function" ? gwLoadSettings() : { theme: "light", lang: "zh-CN" });
     document.body.classList.toggle("night", s.theme === "dark");
+    document.documentElement.style.setProperty("--gw-ui-font",s.fontSize+"px");
     document.documentElement.lang = s.lang === "en-US" ? "en" : "zh-CN";
     document.title = s.lang === "en-US" ? "Drape Continuation" : "沿地形延拓对比";
     if (typeof gwTranslateDom === "function") gwTranslateDom(s.lang, document.body);

@@ -75,11 +75,13 @@
   }
 
   function commitPatch(patch) {
+    const focusKey=document.activeElement?.closest("[data-setting]")?.dataset.setting;
     state = gwSaveSettings(patch);
     confirmReset = false;
     confirmClearRecent = false;
     applyThemeAndMeta();
     render();
+    if(focusKey)document.querySelector('[data-setting="'+CSS.escape(focusKey)+'"] :is(select,input,button.active,button:not(.theme-pill))')?.focus({preventScroll:true});
     post({ type: "update", settings: state });
   }
 
@@ -485,6 +487,7 @@
   function buildControl(row) {
     const wrap = document.createElement("div");
     wrap.className = "row-ctrl";
+    if(row.key)wrap.dataset.setting=row.key;
 
     if (row.type === "theme") {
       const box = document.createElement("div");
@@ -665,6 +668,7 @@
         b.innerHTML = svgIcon(item.icon) + `<span></span>`;
         b.lastElementChild.textContent = item.label;
         b.dataset.cat = item.id;
+        if(b.classList.contains("active"))b.setAttribute("aria-current","page");
         b.onclick = () => {
           searchText = "";
           $("searchInput").value = "";
@@ -673,6 +677,7 @@
           confirmClearRecent = false;
           render();
           $("detail").scrollTop = 0;
+          nav.querySelector(".nav-item.active")?.focus({preventScroll:true});
         };
         nav.append(b);
       }

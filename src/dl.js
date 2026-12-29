@@ -203,6 +203,7 @@ function dlTr(s){return typeof gwTr==="function"?gwTr(s,dlLang()):s;}
 function applyDlSettings(patch=null){
   const s=patch&&typeof gwSaveSettings==="function"?gwSaveSettings(patch):(typeof gwLoadSettings==="function"?gwLoadSettings():{theme:localStorage.getItem("scheme")==="night"?"dark":"light",lang:"zh-CN"});
   document.body.classList.toggle("night",s.theme==="dark");
+  document.documentElement.style.setProperty("--gw-ui-font",s.fontSize+"px");
   document.documentElement.lang=s.lang==="en-US"?"en":"zh-CN";
   document.title=s.lang==="en-US"?"Deep Learning Inversion":"深度学习反演";
   if(typeof gwTranslateDom==="function")gwTranslateDom(s.lang,document.body);
