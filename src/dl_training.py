@@ -1,12 +1,15 @@
 """Training primitives shared by the isolated worker and the reference checks."""
 
-OPTIMIZERS = ("adamw", "adam", "sgd", "rmsprop", "adagrad")
+OPTIMIZERS = ("adamw", "adam", "sgd", "rmsprop", "adagrad", "adamax", "radam", "nadam", "adadelta", "asgd", "rprop")
 REGRESSION = ("mse", "mae", "huber", "smooth_l1")
 
 
 def check_training_options(plan):
     if plan.get("optimizer", "adamw") not in OPTIMIZERS:
         raise ValueError("不支持的优化器")
+    steps=plan.get("accumulate",1)
+    if type(steps) is not int or not 1<=steps<=16:
+        raise ValueError("梯度累积次数应为 1–16 的整数")
     loss = plan.get("dataLoss", "mse")
     if loss not in REGRESSION:
         raise ValueError("不支持的监督损失")
@@ -20,7 +23,9 @@ def check_training_options(plan):
 def make_optimizer(torch, parameters, name, lr):
     optim = torch.optim
     classes = {"adamw": optim.AdamW, "adam": optim.Adam, "sgd": optim.SGD,
-               "rmsprop": optim.RMSprop, "adagrad": optim.Adagrad}
+               "rmsprop": optim.RMSprop, "adagrad": optim.Adagrad,
+               "adamax": optim.Adamax, "radam": optim.RAdam, "nadam": optim.NAdam,
+               "adadelta": optim.Adadelta, "asgd": optim.ASGD, "rprop": optim.Rprop}
     return classes[name](parameters, lr=lr, **({"momentum": 0.9} if name == "sgd" else {}))
 
 

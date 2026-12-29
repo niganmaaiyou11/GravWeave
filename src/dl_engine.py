@@ -401,7 +401,7 @@ def validate(plan):
     if not isinstance(plan.get("amp", False), bool):
         raise ValueError("amp 应为布尔值")
     check_training_options(plan)
-    if plan.get("scheduler", "none") not in ("none", "cosine", "plateau", "step", "exponential"):
+    if plan.get("scheduler", "none") not in ("none", "cosine", "plateau", "step", "exponential", "warmup", "restart"):
         raise ValueError("不支持的学习率调度")
     patience = plan.get("patience", 0)
     if type(patience) is not int or not 0 <= patience <= 500:
@@ -1685,10 +1685,12 @@ def run(job,root,dll):
         cancel=root/"cancel.flag"
         recovering=job["action"]=="resume" and recovery.is_file() and (
             not checkpoint.is_file() or recovery.stat().st_mtime_ns>checkpoint.stat().st_mtime_ns)
+        accumulation=plan.get("accumulate",1)
         resume_config=dict(optimizer=opt_name,scheduler=sched_name,patience=patience,
                            samples=plan["samples"],noise=plan["noise"],amp=use_amp,
                            physics=plan["physics"],smooth=plan["smooth"],cross=plan["cross"],
                            pinn=bool(plan.get("pinn")))
+        if accumulation!=1:resume_config["accumulate"]=accumulation
         if custom_loss is not None:
             resume_config.update(customLoss=plan["customLoss"])
         if plan.get("dataLoss", "mse") != "mse":
@@ -1795,10 +1797,16 @@ def run(job,root,dll):
             sched=torch.optim.lr_scheduler.StepLR(opt,step_size=10,gamma=0.5)
         elif sched_name=="exponential" and epochs>0:
             sched=torch.optim.lr_scheduler.ExponentialLR(opt,gamma=0.95)
+        elif sched_name=="warmup" and epochs>0:
+            sched=torch.optim.lr_scheduler.LinearLR(opt,start_factor=.1,total_iters=5)
+        elif sched_name=="restart" and epochs>0:
+            sched=torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(opt,T_0=10)
         elif sched_name=="plateau" and epochs>0:
             sched=torch.optim.lr_scheduler.ReduceLROnPlateau(opt,patience=max(1,patience//2 if patience else 5),factor=0.5)
         if job["action"]=="resume" and sched and state.get("schedule"):
             sched.load_state_dict(state["schedule"])
+            for group, saved in zip(opt.param_groups,state["optimizer"]["param_groups"]):
+                group["lr"]=saved["lr"]
         physics_only=plan.get("pinn") or job["action"]=="tune" or (recovering and state.get("tuning",False))
 
         def save_progress(path, last_model=None):
@@ -1829,58 +1837,66 @@ def run(job,root,dll):
             opt.zero_grad()
             if use_amp:
                 batch_rng=torch.cuda.get_rng_state()
-            batch=torch.randint(train,(min(train,8),),device=device)
-            with torch.amp.autocast(device_type=device.type,enabled=use_amp):
-                raw_model=net(real_t)
-                raw_data=net(x[batch]) if not physics_only else None
-            with torch.amp.autocast(device_type=device.type,enabled=False):
-                mu_r,_=split_head_t(raw_model.float())
-                if output_mode=="interface":
-                    z_surf=top_val-mu_r.reshape(1,1,1,*col_shape)*depth
-                    result=(contrast*torch.sigmoid((z_surf-z_cell_t)/soft_w)).reshape(1,m)*active
-                    reg_field=mu_r.reshape(1,*col_shape)
-                else:
-                    model=mu_r.reshape(out_ch,m)
-                    result=(model*scale_t+center_t)*active
-                    if has_fix:result=result*(1.0-fix_mask_t)+fix_vals_t*fix_mask_t
-                    reg_field=((result-center_t)/scale_t*active).reshape(out_ch,*shape)
-                if output_mode=="mvi":
-                    if use_mf:forward=NativeMviForward.apply(result,mvi_kernels,mask,dll,n,m)
-                    else:forward=torch.einsum("cm,cnm->n",result,matrices_mvi).unsqueeze(0)
-                elif use_mf:
-                    forward=NativeForward.apply(result,kernel,mask,dll,ch_mode,n,m)
-                else:
-                    forward=torch.einsum("cm,cnm->cn",result,matrices)
-                physics=(((forward-obs_t)/scale_y_t)**2).mean()
-                if ftg_in:
-                    ftg_pred_t=torch.einsum("m,knm->kn",result[0],ftg_G_t)
-                    physics=physics+(((ftg_pred_t-ftg_obs_t)/ftg_sigma_t)**2).mean()
-                if physics_only:
-                    data=physics*0
-                else:
-                    mu_d,lv_d=split_head_t(raw_data.float())
-                    if hetero:
-                        sq=(mu_d-y_t[batch]).square()
-                        elem=0.5*(torch.exp(-lv_d)*sq+lv_d)
+            totals=torch.zeros(5,dtype=torch.float64,device=device)
+            for micro in range(accumulation):
+                batch=torch.randint(train,(min(train,8),),device=device)
+                with torch.amp.autocast(device_type=device.type,enabled=use_amp):
+                    raw_model=net(real_t)
+                    raw_data=net(x[batch]) if not physics_only else None
+                with torch.amp.autocast(device_type=device.type,enabled=False):
+                    mu_r,_=split_head_t(raw_model.float())
+                    if output_mode=="interface":
+                        z_surf=top_val-mu_r.reshape(1,1,1,*col_shape)*depth
+                        result=(contrast*torch.sigmoid((z_surf-z_cell_t)/soft_w)).reshape(1,m)*active
+                        reg_field=mu_r.reshape(1,*col_shape)
                     else:
-                        elem=pointwise_loss(torch, mu_d, y_t[batch], plan)
-                    if custom_loss is not None:
-                        weight=torch.ones_like(mu_d)*data_mask_t
-                        data=custom_loss(mu_d,y_t[batch],weight)
-                        if data.ndim!=0:
-                            raise ValueError("自定义损失必须返回标量")
-                    elif output_mode=="interface":
-                        data=elem.mean()
+                        model=mu_r.reshape(out_ch,m)
+                        result=(model*scale_t+center_t)*active
+                        if has_fix:result=result*(1.0-fix_mask_t)+fix_vals_t*fix_mask_t
+                        reg_field=((result-center_t)/scale_t*active).reshape(out_ch,*shape)
+                    if output_mode=="mvi":
+                        if use_mf:forward=NativeMviForward.apply(result,mvi_kernels,mask,dll,n,m)
+                        else:forward=torch.einsum("cm,cnm->n",result,matrices_mvi).unsqueeze(0)
+                    elif use_mf:
+                        forward=NativeForward.apply(result,kernel,mask,dll,ch_mode,n,m)
                     else:
-                        data=(elem*data_mask_t).sum()/torch.clamp(data_mask_t.sum()*len(batch),min=1.0)
-                reg_dims=tuple(range(1,reg_field.ndim))
-                grads=torch.gradient(reg_field,dim=reg_dims)
-                smooth=sum(v.square().mean() for v in grads)
-                cross=sum((a[0]*b[1]-a[1]*b[0]).square().mean() for i,a in enumerate(grads) for b in grads[i+1:]) if (output_mode=="scalar" and out_ch==2) else smooth*0
-                loss=data+physics*plan["physics"]+smooth*plan["smooth"]+cross*plan["cross"]
-            if not torch.isfinite(loss):raise ValueError("损失发散，请降低学习率")
+                        forward=torch.einsum("cm,cnm->cn",result,matrices)
+                    physics=(((forward-obs_t)/scale_y_t)**2).mean()
+                    if ftg_in:
+                        ftg_pred_t=torch.einsum("m,knm->kn",result[0],ftg_G_t)
+                        physics=physics+(((ftg_pred_t-ftg_obs_t)/ftg_sigma_t)**2).mean()
+                    if physics_only:
+                        data=physics*0
+                    else:
+                        mu_d,lv_d=split_head_t(raw_data.float())
+                        if hetero:
+                            sq=(mu_d-y_t[batch]).square()
+                            elem=0.5*(torch.exp(-lv_d)*sq+lv_d)
+                        else:
+                            elem=pointwise_loss(torch, mu_d, y_t[batch], plan)
+                        if custom_loss is not None:
+                            weight=torch.ones_like(mu_d)*data_mask_t
+                            data=custom_loss(mu_d,y_t[batch],weight)
+                            if data.ndim!=0:
+                                raise ValueError("自定义损失必须返回标量")
+                        elif output_mode=="interface":
+                            data=elem.mean()
+                        else:
+                            data=(elem*data_mask_t).sum()/torch.clamp(data_mask_t.sum()*len(batch),min=1.0)
+                    reg_dims=tuple(range(1,reg_field.ndim))
+                    grads=torch.gradient(reg_field,dim=reg_dims)
+                    smooth=sum(v.square().mean() for v in grads)
+                    cross=sum((a[0]*b[1]-a[1]*b[0]).square().mean() for i,a in enumerate(grads) for b in grads[i+1:]) if (output_mode=="scalar" and out_ch==2) else smooth*0
+                    loss=data+physics*plan["physics"]+smooth*plan["smooth"]+cross*plan["cross"]
+                if not torch.isfinite(loss):raise ValueError("损失发散，请降低学习率")
+                totals+=torch.stack([v.detach().double().reshape(()) for v in (loss,data,physics,smooth,cross)])
+                objective=loss/accumulation
+                if scaler is not None and use_amp:
+                    scaler.scale(objective).backward()
+                else:
+                    objective.backward()
+            loss,data,physics,smooth,cross=totals/accumulation
             if scaler is not None and use_amp:
-                scaler.scale(loss).backward()
                 scaler.unscale_(opt)
                 torch.nn.utils.clip_grad_norm_(net.parameters(),1.)
                 old_scale=scaler.get_scale()
@@ -1896,7 +1912,6 @@ def run(job,root,dll):
                     continue
                 overflow_retries=0
             else:
-                loss.backward()
                 torch.nn.utils.clip_grad_norm_(net.parameters(),1.)
                 opt.step()
             epoch+=1

@@ -226,7 +226,7 @@ function create(index){
   const volume=index===1,pinn=index===3;
   const p={name:scenes[index],volume,pinn,prior:false,mask:!volume,target:index===2?"both":info.gravity?"grav":"mag",
     outputMode:"scalar",ftgInput:false,seismicInput:false,contrast:400,heteroscedastic:false,useBoreholes:false,
-    nx:volume?12:32,ny:12,nz:volume?8:16,depth:300,epochs:30,samples:32,lr:.002,optimizer:"adamw",scheduler:"none",amp:false,patience:0,noise:.02,physics:pinn?1:.1,smooth:.01,cross:.1,mc:1,norm:"zscore",nodes:[]};
+    nx:volume?12:32,ny:12,nz:volume?8:16,depth:300,epochs:30,accumulate:1,samples:32,lr:.002,optimizer:"adamw",scheduler:"none",amp:false,patience:0,noise:.02,physics:pinn?1:.1,smooth:.01,cross:.1,mc:1,norm:"zscore",nodes:[]};
   if(index!==4){
     const blocks=[["unet2"],["residual","residual"],["gru","channelnorm"],["lstm","channelnorm"],["residual","attention","gate"]][index-5]||[pinn?"mlp":"unet"];
     for(const k of ["input","features",...blocks,"dropout","head","loss","train"]){
@@ -267,10 +267,11 @@ function addTab(p,slot=crypto.randomUUID()){
   validateNodeList(p.nodes,0);
   if(p.norm!=null&&!["zscore","minmax","symlog"].includes(p.norm))throw Error("归一化参数无效");
   if(p.outputMode!=null&&!["scalar","mvi","interface"].includes(p.outputMode))throw Error("输出模式无效");
-  if(p.optimizer!=null&&!["adamw","adam","sgd","rmsprop","adagrad"].includes(p.optimizer))throw Error("优化器参数无效");
+  if(p.accumulate!=null&&(!Number.isInteger(p.accumulate)||p.accumulate<1||p.accumulate>16))throw Error("梯度累积次数应为 1–16 的整数");
+  if(p.optimizer!=null&&!["adamw","adam","sgd","rmsprop","adagrad","adamax","radam","nadam","adadelta","asgd","rprop"].includes(p.optimizer))throw Error("优化器参数无效");
   if(p.dataLoss!=null&&!Object.hasOwn(options.dataLoss,p.dataLoss))throw Error("不支持的监督损失");
   if(p.lossScale!=null&&(!Number.isFinite(p.lossScale)||p.lossScale<.001||p.lossScale>100))throw Error("损失阈值超出范围");
-  if(p.scheduler!=null&&!["none","cosine","plateau","step","exponential"].includes(p.scheduler))throw Error("学习率调度参数无效");
+  if(p.scheduler!=null&&!["none","cosine","plateau","step","exponential","warmup","restart"].includes(p.scheduler))throw Error("学习率调度参数无效");
   if(p.patience!=null&&(typeof p.patience==="boolean"||p.patience===""||Array.isArray(p.patience)||!Number.isInteger(+p.patience)||+p.patience<0||+p.patience>500))throw Error("早停容忍轮数应为 0–500 的整数");
   if(["nx","ny","nz","depth","contrast","epochs","samples","lr","noise","physics","smooth","cross","mc"].some(k=>p[k]!=null&&(typeof p[k]==="boolean"||p[k]===""||Array.isArray(p[k])||!Number.isFinite(+p[k]))))throw Error("方案数值参数无效");
   if(p.contrast!=null&&+p.contrast===0)throw Error("界面物性差不得为 0");
@@ -356,8 +357,8 @@ function graph(){
   for(const [node,shp] of sizes){const oid=origin.get(node.id);if(oid)topSizes.set(oid,shp);}
   return {list,sizes:topSizes,origin,originPath};
 }
-const labels={groups:"分组数",target:"目标",outputMode:"输出模式",seismicInput:"地震振幅、层位、断层与覆盖（二维无标签）",ftgInput:"FTG 六分量输入",contrast:"界面物性差",heteroscedastic:"异方差输出 (μ,σ²)",useBoreholes:"直孔硬约束",volume:"三维",nx:"北向 / 剖面",ny:"东向",nz:"垂向",mask:"地形掩膜",depth:"厚度 m",prior:"成像先验",norm:"归一化",width:"通道",kernel:"卷积核",drop:"失活率",physics:"物理权重",smooth:"平滑权重",cross:"交叉梯度",pinn:"无标签",samples:"样本数",lr:"学习率",dataLoss:"监督损失",lossScale:"损失阈值 δ / β",optimizer:"优化器",scheduler:"学习率调度",amp:"CUDA 混合精度",patience:"早停容忍",epochs:"轮数",noise:"噪声比",mc:"MC 随机推理",freeze:"冻结"};
-const options={target:{grav:"重力",mag:"磁力",both:"重磁"},outputMode:{scalar:"标量物性",mvi:"磁化矢量 (MVI)",interface:"界面深度"},norm:{zscore:"标准化",minmax:"极差",symlog:"对称对数"},optimizer:{adamw:"AdamW",adam:"Adam",sgd:"SGD 动量",rmsprop:"RMSprop",adagrad:"Adagrad"},dataLoss:{mse:"MSE",mae:"MAE",huber:"Huber",smooth_l1:"Smooth L1"},scheduler:{none:"常量",cosine:"余弦退火",plateau:"平台衰减",step:"StepLR · 10 轮 × 0.5",exponential:"指数衰减 × 0.95"}};
+const labels={accumulate:"梯度累积次数 1–16",groups:"分组数",target:"目标",outputMode:"输出模式",seismicInput:"地震振幅、层位、断层与覆盖（二维无标签）",ftgInput:"FTG 六分量输入",contrast:"界面物性差",heteroscedastic:"异方差输出 (μ,σ²)",useBoreholes:"直孔硬约束",volume:"三维",nx:"北向 / 剖面",ny:"东向",nz:"垂向",mask:"地形掩膜",depth:"厚度 m",prior:"成像先验",norm:"归一化",width:"通道",kernel:"卷积核",drop:"失活率",physics:"物理权重",smooth:"平滑权重",cross:"交叉梯度",pinn:"无标签",samples:"样本数",lr:"学习率",dataLoss:"监督损失",lossScale:"损失阈值 δ / β",optimizer:"优化器",scheduler:"学习率调度",amp:"CUDA 混合精度",patience:"早停容忍",epochs:"轮数",noise:"噪声比",mc:"MC 随机推理",freeze:"冻结"};
+const options={target:{grav:"重力",mag:"磁力",both:"重磁"},outputMode:{scalar:"标量物性",mvi:"磁化矢量 (MVI)",interface:"界面深度"},norm:{zscore:"标准化",minmax:"极差",symlog:"对称对数"},optimizer:{adamw:"AdamW",adam:"Adam",sgd:"SGD 动量",rmsprop:"RMSprop",adagrad:"Adagrad",adamax:"Adamax",radam:"RAdam",nadam:"NAdam",adadelta:"Adadelta",asgd:"ASGD",rprop:"Rprop"},dataLoss:{mse:"MSE",mae:"MAE",huber:"Huber",smooth_l1:"Smooth L1"},scheduler:{none:"常量",cosine:"余弦退火",plateau:"平台衰减",step:"StepLR · 10 轮 × 0.5",exponential:"指数衰减 × 0.95",warmup:"线性预热 · 5 轮",restart:"余弦重启 · 10 轮"}};
 function field(parent,n,key){
   const owner=["width","kernel","drop","freeze","groups"].includes(key)?n:plan;
   const label=el(parent,"label",labels[key]);
@@ -368,7 +369,7 @@ function field(parent,n,key){
   }else if(typeof owner[key]==="boolean"||["freeze","seismicInput","ftgInput","heteroscedastic","useBoreholes","amp"].includes(key)){
     input.type="checkbox";input.checked=!!owner[key];
   }else{
-    input.type="number";input.step="any";input.value=owner[key]??(key==="lossScale"?1:key==="contrast"?400:0);
+    input.type="number";input.step="any";input.value=owner[key]??(key==="lossScale"||key==="accumulate"?1:key==="contrast"?400:0);
     input.onwheel=e=>{if(e.shiftKey){e.preventDefault();input.value=+(+input.value-Math.sign(e.deltaY)*(["lr","drop","physics","smooth","cross","noise"].includes(key)?.001:1)).toFixed(6);}};
     input.onkeydown=e=>{if(e.key==="Enter")input.blur();};
     input.onblur=()=>{if(input.isConnected&&+input.value!==owner[key])input.onchange();};
@@ -377,7 +378,7 @@ function field(parent,n,key){
   input.onchange=()=>edit(()=>{owner[key]=options[key]?input.value:input.type==="checkbox"?input.checked:+input.value;if(key==="dataLoss")delete plan.customLoss});
 }
 function params(n){
-  return ({gru:["width","freeze"],lstm:["width","freeze"],channelnorm:["freeze"],elu:[],tanh:[],sigmoid:[],softplus:[],mish:[],maxpool:[],relu:[],gelu:[],leakyrelu:[],transpose:["width","freeze"],custom:["freeze"],groupnorm:["groups","freeze"],silu:[],input:["target","volume","ftgInput","seismicInput","useBoreholes","mask","nx","ny","nz","depth","prior"],features:["width","norm","kernel","freeze"],cont:["width","freeze"],deriv:["width","freeze"],patch:["width","freeze"],gate:["width","kernel","freeze"],group:[],head:["outputMode","heteroscedastic","mc","contrast","freeze"],loss:["dataLoss","lossScale","physics","smooth","cross","pinn"],train:["epochs","lr","optimizer","scheduler","amp","patience","samples","noise"],dropout:["drop"],pool:[],upsample:[],attention:["freeze"],mlp:["width","freeze"]})[n.kind]||["width","kernel","freeze"];
+  return ({gru:["width","freeze"],lstm:["width","freeze"],channelnorm:["freeze"],elu:[],tanh:[],sigmoid:[],softplus:[],mish:[],maxpool:[],relu:[],gelu:[],leakyrelu:[],transpose:["width","freeze"],custom:["freeze"],groupnorm:["groups","freeze"],silu:[],input:["target","volume","ftgInput","seismicInput","useBoreholes","mask","nx","ny","nz","depth","prior"],features:["width","norm","kernel","freeze"],cont:["width","freeze"],deriv:["width","freeze"],patch:["width","freeze"],gate:["width","kernel","freeze"],group:[],head:["outputMode","heteroscedastic","mc","contrast","freeze"],loss:["dataLoss","lossScale","physics","smooth","cross","pinn"],train:["epochs","accumulate","lr","optimizer","scheduler","amp","patience","samples","noise"],dropout:["drop"],pool:[],upsample:[],attention:["freeze"],mlp:["width","freeze"]})[n.kind]||["width","kernel","freeze"];
 }
 function preview(n){
   selected=n.id;
@@ -817,8 +818,8 @@ function openSearchDialog(){
     const lrs=nums($("srchLr").value).filter(v=>v>=1e-6&&v<=.1);
     const phys=nums($("srchPhys").value).filter(v=>v<=100);
     const sms=nums($("srchSmooth").value).filter(v=>v<=50);
-    const opts=strs($("srchOpt").value,["adamw","adam","sgd","rmsprop","adagrad"]);
-    const schs=strs($("srchSched").value,["none","cosine","plateau","step","exponential"]);
+    const opts=strs($("srchOpt").value,["adamw","adam","sgd","rmsprop","adagrad","adamax","radam","nadam","adadelta","asgd","rprop"]);
+    const schs=strs($("srchSched").value,["none","cosine","plateau","step","exponential","warmup","restart"]);
     const combos=[];
     for(const lr of lrs)for(const p of phys)for(const sm of sms)for(const o of opts)for(const sc of schs)combos.push({lr,physics:p,smooth:sm,optimizer:o,scheduler:sc});
     if(!combos.length)return srchErr("请输入有效的多参数搜索范围");
