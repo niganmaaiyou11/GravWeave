@@ -652,6 +652,7 @@ const RELEASE_WHITELIST = [
   "sdk/geomodel.py",
   "sdk/field.dll",
   "sdk/workflow.cjs",
+  "notices/SBOM.json",
   "notices/THIRD-PARTY.txt",
   "notices/WebView2-LICENSE.txt",
   "SHA256SUMS.txt",

@@ -13,10 +13,13 @@ function Get-PackageSource([string]$relative) {
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Split-Path -Parent $PSScriptRoot
+& node (Join-Path $root 'scripts/sbom.cjs')
+if($LASTEXITCODE){throw 'SBOM audit failed'}
+$fixedDate = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
 $files = @(
     'dist/GravWeave.exe', 'README.md', 'requirements.txt',
     'sdk/geomodel.py', 'sdk/field.dll', 'sdk/workflow.cjs',
-    'notices/THIRD-PARTY.txt', 'notices/WebView2-LICENSE.txt'
+    'notices/SBOM.json', 'notices/THIRD-PARTY.txt', 'notices/WebView2-LICENSE.txt'
 )
 $target = Join-Path $root 'dist/GravWeave-beta-v0.2.8-win-x64.zip'
 if($SignedDirectory){$target=Join-Path $SignedDirectory (Split-Path -Leaf $target)}
@@ -34,10 +37,18 @@ try {
         foreach ($item in $files) {
             $path = Get-PackageSource $item
             $name = $item -replace '^dist/', ''
-            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $path, $name) | Out-Null
+            $entry = $archive.CreateEntry($name)
+            $entry.LastWriteTime = $fixedDate
+            $source = [IO.File]::OpenRead($path)
+            try {
+                $dest = $entry.Open()
+                try { $source.CopyTo($dest) } finally { $dest.Dispose() }
+            } finally { $source.Dispose() }
         }
         $utf8NoBom = New-Object Text.UTF8Encoding($false)
-        $writer = New-Object IO.StreamWriter($archive.CreateEntry('SHA256SUMS.txt').Open(), $utf8NoBom)
+        $checksumEntry = $archive.CreateEntry('SHA256SUMS.txt')
+        $checksumEntry.LastWriteTime = $fixedDate
+        $writer = New-Object IO.StreamWriter($checksumEntry.Open(), $utf8NoBom)
         try {
             $writer.NewLine = "`n"
             $writer.Write(($hashes -join "`n") + "`n")

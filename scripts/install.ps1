@@ -21,6 +21,7 @@ $Whitelist = @(
     'sdk/geomodel.py',
     'sdk/field.dll',
     'sdk/workflow.cjs',
+    'notices/SBOM.json',
     'notices/THIRD-PARTY.txt',
     'notices/WebView2-LICENSE.txt',
     'SHA256SUMS.txt'
@@ -172,7 +173,12 @@ try {
         }
         $entryMap[$rawName] = $e
     }
-    $missing = $Whitelist | Where-Object { -not $seenExact.Contains($_) }
+    # Only the previous upgrade baseline predates the inventory.
+    $packageFiles = @($Whitelist)
+    if ($Version -eq '0.2.7-beta' -and !$seenExact.Contains('notices/SBOM.json')) {
+        $packageFiles = @($Whitelist | Where-Object { $_ -ne 'notices/SBOM.json' })
+    }
+    $missing = $packageFiles | Where-Object { -not $seenExact.Contains($_) }
     if ($missing) {
         throw "Release whitelist missing entries: $($missing -join ', ')"
     }
@@ -191,7 +197,7 @@ try {
         }
         $expected[$key] = $matches[1].ToLowerInvariant()
     }
-    foreach ($rel in ($Whitelist | Where-Object { $_ -ne 'SHA256SUMS.txt' })) {
+    foreach ($rel in ($packageFiles | Where-Object { $_ -ne 'SHA256SUMS.txt' })) {
         if (-not $expected.ContainsKey($rel)) { throw "Missing checksum entry for $rel" }
         $s = $entryMap[$rel].Open()
         try { $actual = Get-StreamSha256 $s } finally { $s.Dispose() }
@@ -231,13 +237,13 @@ try {
 
     try {
         New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
-        foreach ($rel in $Whitelist) {
+        foreach ($rel in $packageFiles) {
             $dst = Join-Path $TargetDir ($rel -replace '/', '\')
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entryMap[$rel], $dst, $true)
         }
         if ($SimulateFailure) { throw 'Simulated post-extract verification failure.' }
-        foreach ($rel in ($Whitelist | Where-Object { $_ -ne 'SHA256SUMS.txt' })) {
+        foreach ($rel in ($packageFiles | Where-Object { $_ -ne 'SHA256SUMS.txt' })) {
             $dst = Join-Path $TargetDir ($rel -replace '/', '\')
             $actual = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($actual -ne $expected[$rel]) {
@@ -251,7 +257,7 @@ try {
             installedAt = (Get-Date).ToUniversalTime().ToString('o')
             sourceZip = [IO.Path]::GetFileName($ZipPath)
             backupDir = if ($hadExisting) { $BackupDir } else { $null }
-            files = $Whitelist
+            files = $packageFiles
         }
         $metaJson = $meta | ConvertTo-Json -Depth 4
         [IO.File]::WriteAllText($MetaFile, $metaJson, (New-Object Text.UTF8Encoding($false)))

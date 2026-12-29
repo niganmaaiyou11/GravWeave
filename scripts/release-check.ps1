@@ -130,7 +130,7 @@ try {
     $newSdk = '{"action":"version"}' | & node (Join-Path $appDir 'sdk\workflow.cjs')
     if ($LASTEXITCODE -or ($newSdk | ConvertFrom-Json).version -ne '0.2.8-beta') { throw 'Installed SDK did not upgrade' }
     if (-not (Test-Path -LiteralPath $userMarker)) { throw 'Upgrade deleted user marker' }
-    Write-Output 'PASS: upgrade to v2 verified version and all 8 real v2 file hashes'
+    Write-Output 'PASS: upgrade to v2 verified version and all 9 real v2 file hashes'
 
     # 8. Explicit rollback restores version AND real v1 hashes
     & $InstallScript -TargetDir $appDir -Rollback | Out-Host
