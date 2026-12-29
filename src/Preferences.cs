@@ -15,7 +15,7 @@ partial class Desktop {
         return preferences.TryGetValue(key,out value)?Convert.ToString(value):"";
     }
     static readonly HashSet<string> PreferenceKeys=new HashSet<string>{
-        "theme","lang","fontSize","showPatterns","showCrosshair","autosaveSec","recentLimit",
+        "theme","lang","motion","fontSize","showPatterns","showCrosshair","autosaveSec","recentLimit",
         "confirmClose","reportLang","sigDigits","defaultPalette","defaultCbMode","defaultDpi",
         "defaultPaper","gpuMode","defaultDownAlpha","defaultDownMode","cacheMiB"
     };

@@ -3,7 +3,7 @@
 [hidden]{display:none!important}
 body{height:100vh;display:flex;flex-direction:column;margin:0;user-select:none;overflow:hidden;min-width:880px}
 button,input,select,textarea{font:inherit;color:inherit}
-button{background:transparent;border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;padding:0 10px;height:32px;border-radius:5px;transition:background .12s}
+button{background:transparent;border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;padding:0 10px;height:32px;border-radius:5px;transition:none}
 button:hover{background:#ece9e0;color:var(--primary)}
 button:disabled{opacity:.42;cursor:default}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:1.5px solid var(--primary);outline-offset:-1px}

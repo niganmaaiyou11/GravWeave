@@ -58,7 +58,7 @@ partial class Desktop {
                 string key = url.StartsWith(Origin, StringComparison.Ordinal) ? url.Substring(Origin.Length) : "";
                 string type = key == "cont.html" ? "text/html"
                     : (key == "cont.js" || key == "i18n.js" || key == "continuation.js" || key == "operations.js" || key == "fft.bundle.js") ? "text/javascript"
-                    : key == "cont.css" ? "text/css"
+                    : (key == "cont.css" || key == "ui-theme.css") ? "text/css"
                     : null;
                 a.Response = type == null
                     ? env.CreateWebResourceResponse(null, 404, "Not Found", "")

@@ -159,7 +159,7 @@ static class Program {
 sealed class StartupView : Control {
     int progress;
     bool night;
-    public bool English;
+    public bool English,SkipMotion;
     string label="准备本地资源";
     readonly System.Windows.Forms.Timer fade=new System.Windows.Forms.Timer{Interval=16};
     int alpha=255;
@@ -173,7 +173,7 @@ sealed class StartupView : Control {
         ForeColor=night?Color.FromArgb(230,228,222):Color.FromArgb(29,31,33);
     }
     public void Stage(int n,string message){progress=n;label=message;Invalidate();}
-    public void Finish(){if(progress==4)return;Stage(4,English?"Ready":"已就绪");fade.Start();}
+    public void Finish(){if(progress==4)return;Stage(4,English?"Ready":"已就绪");if(SkipMotion||!SystemInformation.IsMenuAnimationEnabled)Hide();else fade.Start();}
     protected override void Dispose(bool disposing){if(disposing)fade.Dispose();base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e){
         if(alpha<=0)return;
@@ -346,6 +346,7 @@ partial class Desktop : Form {
         browser.Dock = DockStyle.Fill;
         ReadPreferences();
         splash.English=uiEnglish;
+        splash.SkipMotion=Preference("motion")=="off"||Preference("motion")=="reduced";
         if(uiEnglish)splash.Stage(0,"Preparing local resources");
         try{splash.SetNight(preferences.ContainsKey("theme")?Preference("theme")=="dark":File.Exists(ThemeFile)&&File.ReadAllText(ThemeFile)=="night");}
         catch(Exception ex){

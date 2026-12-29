@@ -169,6 +169,13 @@
                   },
                   {
                     type: "select",
+                    key: "motion",
+                    label: t("界面动效","Interface motion"),
+                    desc: t("系统开启减少动态效果时自动停用动效。","System reduced motion overrides this setting."),
+                    options: [["standard", t("标准","Standard")], ["reduced", t("精简","Reduced")], ["off", t("关闭","Off")]]
+                  },
+                  {
+                    type: "select",
                     key: "fontSize",
                     label: t("界面字号", "Interface font size"),
                     desc: t("调整侧栏、菜单与启动页的文字显示尺寸（不影响画布坐标比例）", "Scale menus, sidebars, and welcome screen text without affecting plot geometry"),
@@ -489,6 +496,7 @@
       for (const [val, swatchColor, label] of opts) {
         const b = document.createElement("button");
         b.type = "button";
+        b.setAttribute("aria-pressed",String(state.theme===val));
         b.className = "theme-pill" + (state.theme === val ? " active" : "");
         b.innerHTML = `<span class="swatch" style="background:${swatchColor}"></span><span>${label}</span>`;
         b.onclick = () => {

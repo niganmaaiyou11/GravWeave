@@ -3,6 +3,7 @@
 let gwSessionPreferences=globalThis.gwNativePreferences||null;
 const GW_SETTINGS_KEY = "gw_settings_v1";
 const GW_DEFAULT_SETTINGS = {
+  motion: "standard",
   cacheMiB: 1024,
   theme: "light",           // "light" | "dark"
   lang: "zh-CN",            // "zh-CN" | "en-US"
@@ -36,6 +37,7 @@ function gwLoadSettings() {
   if (!stored.theme) merged.theme = legacyNight ? "dark" : "light";
   if (!["light", "dark"].includes(merged.theme)) merged.theme = "light";
   if (!["zh-CN", "en-US"].includes(merged.lang)) merged.lang = "zh-CN";
+  if(!["standard","reduced","off"].includes(merged.motion))merged.motion="standard";
   merged.fontSize = [12, 13, 14].includes(Number(merged.fontSize)) ? Number(merged.fontSize) : 13;
   merged.autosaveSec = [0, 30, 60, 180].includes(Number(merged.autosaveSec)) ? Number(merged.autosaveSec) : 60;
   merged.recentLimit = [5, 10, 15].includes(Number(merged.recentLimit)) ? Number(merged.recentLimit) : 15;
@@ -51,9 +53,16 @@ function gwLoadSettings() {
   return merged;
 }
 
+function gwApplyMotion(settings){
+  if(typeof document!=="undefined" && document.documentElement?.dataset)
+    document.documentElement.dataset.motion=settings.motion||"standard";
+}
+gwApplyMotion(gwLoadSettings());
+
 function gwSaveSettings(patch = {}) {
   gwSessionPreferences={...gwLoadSettings(),...patch};
   const next=gwLoadSettings();
+  gwApplyMotion(next);
   try {
     localStorage.setItem(GW_SETTINGS_KEY, JSON.stringify(Object.fromEntries(Object.keys(GW_DEFAULT_SETTINGS).map(k=>[k,next[k]]))));
     localStorage.setItem("scheme", next.theme === "dark" ? "night" : "day");

@@ -196,8 +196,8 @@ partial class Desktop {
             core.NavigationStarting+=(s,a)=>a.Cancel=a.Uri!=prefix+role;
             core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
             core.WebResourceRequested+=(s,a)=>{
-                string key=a.Request.Uri==prefix+role?"dl-panel.html":a.Request.Uri==Origin+"dl.css"?"dl.css":a.Request.Uri==Origin+"dl-panel.js"?"dl-panel.js":null;
-                string mime=key=="dl.css"?"text/css":key=="dl-panel.js"?"text/javascript":"text/html";
+                string key=a.Request.Uri==prefix+role?"dl-panel.html":a.Request.Uri==Origin+"ui-theme.css"?"ui-theme.css":a.Request.Uri==Origin+"dl.css"?"dl.css":a.Request.Uri==Origin+"dl-panel.js"?"dl-panel.js":null;
+                string mime=(key=="dl.css"||key=="ui-theme.css")?"text/css":key=="dl-panel.js"?"text/javascript":"text/html";
                 a.Response=key==null?env.CreateWebResourceResponse(null,404,"Not Found",""):
                     env.CreateWebResourceResponse(new MemoryStream(DesktopResource(key)),200,"OK","Content-Type: "+mime+"; charset=utf-8\r\nCache-Control: no-store");
             };
@@ -246,7 +246,7 @@ partial class Desktop {
             core.WebResourceRequested+=(s,a)=>{
                 string url=a.Request.Uri;
                 string key=url.StartsWith(Origin,StringComparison.Ordinal)?url.Substring(Origin.Length):"";
-                string type=key=="dl.html"?"text/html":(key=="dl.js"||key=="dl-tools.js"||key=="dl-session.js"||key=="dl-modules.js"||key=="i18n.js")?"text/javascript":key=="dl.css"?"text/css":null;
+                string type=key=="dl.html"?"text/html":(key=="dl.js"||key=="dl-tools.js"||key=="dl-session.js"||key=="dl-modules.js"||key=="i18n.js")?"text/javascript":(key=="dl.css"||key=="ui-theme.css")?"text/css":null;
                 a.Response=type==null?env.CreateWebResourceResponse(null,404,"Not Found",""):
                     env.CreateWebResourceResponse(new MemoryStream(DesktopResource(key)),200,"OK","Content-Type: "+type+"; charset=utf-8\r\nCache-Control: no-store");
             };

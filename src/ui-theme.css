@@ -4,3 +4,23 @@
  body.night{--chrome:#181a1c;--rail:#141618;--panel:#1e2023;--paper:#141618;--hover:#26292d;--line:#363a40;--line-soft:#272b30;--ink:#e6e4de;--muted:#989b96;--primary:#6da9b8;--pale:#1f3238;--canvas:#121416;--ink-inv:#111315;--grav:#df6b58;--mag:#6ba7d6;--ok:#64a882;--sel-body:#d9a14a;color-scheme:dark;color:var(--ink);background:var(--chrome)}
  :root{--font-ui:"Microsoft YaHei UI","Microsoft YaHei","Segoe UI",sans-serif;--font-mono:"Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace}
 }
+
+@keyframes gw-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+@keyframes gw-fade{from{opacity:0}to{opacity:1}}
+@media screen{
+ :root{--dur-fast:100ms;--dur-med:150ms;--ease-ui:cubic-bezier(.16,1,.3,1);--gw-radius:4px;--gw-small:12px}
+ :root[data-motion=reduced]{--dur-med:100ms}
+ :root[data-motion=off]{--dur-fast:0ms;--dur-med:0ms}
+ :root[data-motion=standard] :is(#menu,.commandMenu,dialog[open],#toast,#drawer,.page-head,#hub):not([hidden]){
+   animation:gw-enter var(--dur-med) var(--ease-ui)
+ }
+ :root[data-motion=reduced] :is(#menu,dialog[open],#toast):not([hidden]){animation:gw-fade var(--dur-fast) ease-out}
+ :root[data-motion=standard] :is(#menus,.nav-list,#drawerbar,#flow,.theme-pills) button{transition:transform var(--dur-fast) var(--ease-ui)}
+ :root[data-motion=standard] :is(#menus,.nav-list,#drawerbar,#flow,.theme-pills) button:active:not(:disabled){transform:translateY(1px)}
+ .dockview-theme-light{--dv-transition-duration:0ms!important}
+}
+@media (prefers-reduced-motion:reduce){
+ :root:root{--dur-med:0ms;--dur-fast:0ms}
+ :root[data-motion] :is(#menu,.commandMenu,dialog,#toast,#drawer,.page-head,#hub,button){animation:none!important;transition:none!important}
+ :root[data-motion] :is(#menus,.nav-list,#drawerbar,#flow,.theme-pills) button:active{transform:none!important}
+}

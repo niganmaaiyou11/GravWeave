@@ -7,6 +7,7 @@
  window.onerror=(m,u,l,c,e)=>fail(e||m);
  const channel=new BroadcastChannel(location.hash.slice(1));
  function applySettings(s){
+   gwApplyMotion(s);
    document.body.classList.toggle("night",s.theme==="dark");
    document.documentElement.style.setProperty("--gw-ui-font",s.fontSize+"px");
    gwTranslateDom(s.lang);

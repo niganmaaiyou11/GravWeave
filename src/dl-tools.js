@@ -14,6 +14,7 @@ function syncToolWindows(){
     if(w.closed)continue;
     const doc=w.document;
     doc.body.classList.toggle("night",document.body.classList.contains("night"));
+    doc.documentElement.dataset.motion=document.documentElement.dataset.motion;
     doc.documentElement.lang=document.documentElement.lang;
     doc.documentElement.style.cssText=document.documentElement.style.cssText;
     const title=$("windows").querySelector('[value="'+role+'"]').textContent;

@@ -85,7 +85,7 @@ partial class Desktop {
                 string key = url.StartsWith(Origin, StringComparison.Ordinal) ? url.Substring(Origin.Length) : "";
                 string type = key == "settings.html" ? "text/html"
                     : (key == "settings.js" || key == "i18n.js" || key == "palettes.js") ? "text/javascript"
-                    : key == "settings.css" ? "text/css"
+                    : (key == "settings.css" || key == "ui-theme.css") ? "text/css"
                     : key == "app.png" ? "image/png"
                     : null;
                 a.Response = type == null
