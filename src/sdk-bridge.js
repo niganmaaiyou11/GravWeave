@@ -7,7 +7,7 @@ const {polyForward}=require("./polyhedron");
 const {validateLayout}=require("./composer");
 const {qcFlightTrack,TemplateLibrary,compareAdjustmentBatches}=require("./qc");
 const {SpatialGridIndex,PagedTileStore}=require("./streaming");
-const WORKFLOW_VERSION="0.2.5-beta";
+const WORKFLOW_VERSION="0.2.6-beta";
 Object.assign(globalThis,{
   units:{grav:"mGal",mag:"nT"},libs:{FFT:require("fft.js")},Continuation:require("./continuation"),
   parseFormula:require("./channels").parseFormula,
@@ -23,7 +23,7 @@ Object.assign(globalThis,{
 });
 function run({action,options={},rows}){
  switch(action){
- case "version":return {version:WORKFLOW_VERSION,schemaVersion:1,actions:["version","reduce","batch_reduce","level","grid","replay","forward","poly_forward","qc","templates","compare_batches","validate_layout","export_csv","spatial_query"]};
+ case "version":return {version:WORKFLOW_VERSION,schemaVersion:1,actions:["version","reduce","batch_reduce","level","grid","replay","forward","poly_forward","qc","templates","compare_batches","validate_layout","export_csv","spatial_query","raps"]};
  case "reduce":{
    const records=field.parse(rows,field.igrf(require("./igrf14coeffs.txt"),require("geomagnetism")));
    return field.reduce(records,options);
@@ -40,6 +40,21 @@ function run({action,options={},rows}){
  }
  case "level":return solveCrossings(rows,options.reference||"fixed",options.minAngle??15,options.maxGap??100,options.maxHeight??5,null,options.order??1);
  case "grid":return ["level","iterative"].includes(options.method)?plane.levelGrid(rows,options):plane.gridRows(rows,options);
+ case "raps":{
+   const {nx,ny,dx,dy,values}=rows;
+   if(![nx,ny].every(v=>Number.isInteger(v)&&v>=4&&v<=4096)||![dx,dy].every(v=>Number.isFinite(v)&&v>0)||
+      !Array.isArray(values)||values.length!==nx*ny||!values.every(Number.isFinite))throw Error("Invalid RAPS grid or spacing");
+   const bands=plane.spectral(rows,{op:"power"});
+   if(bands.some(r=>!r.every(Number.isFinite)))throw Error("Power spectrum overflow");
+   const fitRanges=options.bands??[];
+   if(!Array.isArray(fitRanges)||fitRanges.length>64)throw Error("Expected at most 64 fit bands");
+   const fits=fitRanges.map(range=>{
+     if(!Array.isArray(range)||range.length!==2||!range.every(Number.isFinite)||range[0]<0||range[1]<=range[0]||
+       range[1]>Math.min(.5/dx,.5/dy))throw Error("Invalid frequency band (cycles/m)");
+     return require("./plane").spectrumFit(bands,...range,rows.key==="mag"&&rows.unit==="nT");
+   });
+   return {spectrum:bands.map(([k,p,count])=>[k/(2*Math.PI),p,count]),fits};
+ }
  case "replay":{
    if(options.format!=="GM-line"||options.version!==1)throw Error("Unknown macro");
    const pipeline=macroSteps(options.steps);

@@ -1,5 +1,6 @@
-"""Windows x64 gravity and magnetic forward modelling. Standard library only."""
+"""GravWeave modelling SDK. Scan and RAPS require Node.js. PDF export uses ReportLab."""
 import argparse
+import sys
 import csv
 import ctypes as ct
 import hashlib
@@ -266,7 +267,7 @@ def workflow(action, rows, **options):
     allowed = (
         "version", "reduce", "batch_reduce", "level", "grid", "replay",
         "forward", "poly_forward", "qc", "templates", "compare_batches",
-        "validate_layout", "export_csv", "spatial_query",
+        "validate_layout", "export_csv", "spatial_query", "raps",
     )
     if action not in allowed:
         raise ValueError("Unknown workflow")
@@ -325,8 +326,181 @@ def invert_volume(stations, grid, channel="grav", *, field=(51., -3., 52000., 0.
                 converged=out[base+2]==1, iterations=int(out[base])-1)
 
 
+def continuation_scan(rows, *, channel, distances, damping=(0.0025,), surface="fft"):
+    """Scan signed offsets in metres over (distance, elevation, anomaly) rows."""
+    points = [list(map(float,row)) for row in rows]
+    distances, damping = list(distances), list(damping)
+    if channel not in ("grav", "mag") or surface not in ("fft", "drape"):
+        raise ValueError("Expected grav or mag, fft or drape")
+    if not 4 <= len(points) <= 20000 or any(
+        len(row) != 3 or not all(math.isfinite(v) for v in row)
+        or (i and row[0] <= points[i-1][0]) for i, row in enumerate(points)
+    ):
+        raise ValueError("Expected 4-20000 finite x,z,value rows with strictly increasing x")
+    if surface == "drape" and len(points) > 4096:
+        raise ValueError("Draped continuation supports up to 4096 stations")
+    if surface == "fft" and any(abs(z - points[0][1]) > 1e-6 for _, z, _ in points):
+        raise ValueError("FFT requires level data. Use drape for terrain-relative continuation.")
+    if not distances or any(not math.isfinite(d) or d == 0 for d in distances):
+        raise ValueError("Specify nonzero offsets (+up, -down)")
+    if not damping or any(not 1e-8 <= a <= 1 for a in damping):
+        raise ValueError("Damping must be within [1e-8, 1]")
+    if sum(1 if d > 0 else len(damping) for d in distances) > 64:
+        raise ValueError("At most 64 cases in a scan")
+    terrain = [[x,z] for x,z,_ in points]
+    source = [[x,v] for x,_,v in points]
+    model = dict(terrain=terrain, field=[90,0,50000,0],
+                 obs={channel: dict(rows=source, elevations=terrain)})
+    cases = []
+    for d in distances:
+        for alpha in (damping if d < 0 else [None]):
+            step = dict(op="up" if d > 0 else "down", value=abs(d), key=channel,
+                        surface=surface, enabled=True, selection="manual")
+            if alpha is not None:
+                step["alpha"] = alpha
+            job = workflow("replay", model, format="GM-line", version=1, steps=[step], withAudit=True)
+            result = job["result"][channel]
+            values = [v for _,v in result["rows"]]
+            if len(values) != len(points) or not all(math.isfinite(v) for v in values):
+                raise ValueError("Invalid continuation output")
+            delta = math.sqrt(math.fsum((a-b)**2 for a,(_,b) in zip(values, source))/len(points))
+            cases.append(dict(distance_m=d, damping=alpha, values=values, target_z_m=result["heights"],
+                              rms_change=delta, minimum=min(values), maximum=max(values),
+                              params_sha256=job["paramsHash"], diagnostics=result["diagnostics"]))
+    return dict(version=job["version"], channel=channel, unit=result["unit"],
+                surface=surface, source=points, cases=cases)
+
+
+def radial_spectrum(values, nx, ny, dx, dy, *, channel, bands=()):
+    """East-fastest grid, spacing in m, fit bands in cycles/m. Depth only for magnetic nT."""
+    if channel not in ("grav", "mag"):
+        raise ValueError("Use grav or mag")
+    grid = dict(nx=nx, ny=ny, dx=dx, dy=dy, values=list(values),
+                key=channel, unit="nT" if channel == "mag" else "mGal")
+    job = workflow("raps", grid, bands=list(bands), withAudit=True)
+    return dict(version=job["version"], params_sha256=job["paramsHash"],
+                channel=channel, nx=nx, ny=ny, dx_m=dx, dy_m=dy, frequency_unit="cycles/m",
+                **job["result"])
+
+
+def _plot_scan(report, path):
+    from reportlab.pdfgen.canvas import Canvas
+    pdf = Canvas(str(path), pagesize=(842, 595), invariant=1)
+    source = report["source"]
+    x0, x1 = source[0][0], source[-1][0]
+    original = [v for _,_,v in source]
+    for case in report["cases"]:
+        low = min(min(original), case["minimum"])
+        high = max(max(original), case["maximum"])
+        pad = (high-low)*.06 or 1.
+        low, high = low-pad, high+pad
+        pdf.setFont("Helvetica-Bold", 16)
+        pdf.drawString(76,550,"GravWeave   /   "+report["channel"]+"    "+report["surface"])
+        pdf.setFont("Helvetica", 11)
+        pdf.drawString(76,526,"Vertical offset: %+.4g m    Damping: %s    RMS change: %.6g %s" %
+                       (case["distance_m"], case["damping"], case["rms_change"], report["unit"]))
+        for i in range(6):
+            y=90+76*i
+            pdf.setStrokeColorRGB(.85,.87,.88)
+            pdf.line(85,y,787,y)
+            pdf.drawRightString(78,y-4,"%.5g" % (low+(high-low)*i/5))
+            pdf.drawCentredString(85+702*i/5,70,"%.6g" % (x0+(x1-x0)*i/5))
+        pdf.drawString(85,481,report["unit"])
+        pdf.drawCentredString(436,48,"Distance (m)")
+        for idx,values in enumerate((original,case["values"])):
+            color=(.12,.15,.18) if not idx else ((.13,.36,.53) if case["distance_m"]>0 else (.7,.22,.16))
+            pdf.setStrokeColorRGB(*color)
+            pdf.setDash([4,2] if not idx else [])
+            pdf.setLineWidth(1.4)
+            line=pdf.beginPath()
+            for j,((x,_,_),v) in enumerate(zip(source,values)):
+                (line.lineTo if j else line.moveTo)(85+702*(x-x0)/(x1-x0),90+380*(v-low)/(high-low))
+            pdf.drawPath(line)
+            x=550+idx*120
+            pdf.line(x,497,x+28,497)
+            pdf.drawString(x+33,493,"Continued" if idx else "Original")
+        pdf.setFont("Courier",8)
+        pdf.drawString(85,20,case["params_sha256"])
+        pdf.showPage()
+    pdf.save()
+
+
+def export_scan(report, directory, *, pdf=False):
+    """Write a fresh directory. Refuse to overwrite previous results."""
+    import tempfile
+    if pdf:
+        import reportlab
+    target = Path(directory).absolute()
+    if target.exists():
+        raise FileExistsError(target)
+    target.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
+        folder=Path(temp)/"scan"
+        folder.mkdir()
+        (folder/"scan.json").write_text(json.dumps(report, allow_nan=False, indent=2),encoding="utf8")
+        with (folder/"scan.csv").open("w", newline="", encoding="utf8") as stream:
+            writer=csv.writer(stream)
+            writer.writerow(["case","channel","unit","distance_m","damping","x_m","source_z_m",
+                             "target_z_m","original","continued","change"])
+            for i,c in enumerate(report["cases"],1):
+                for (x,z,v),tz,y in zip(report["source"],c["target_z_m"],c["values"],strict=True):
+                    writer.writerow([i,report["channel"],report["unit"],c["distance_m"],c["damping"],x,z,tz,v,y,y-v])
+        if pdf:
+            _plot_scan(report,folder/"curves.pdf")
+        lines=[hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name for p in sorted(folder.iterdir())]
+        (folder/"SHA256SUMS.txt").write_text("\n".join(lines)+"\n",encoding="utf8")
+        folder.rename(target)
+    return target
+
+
+def scan_cli():
+    parser=argparse.ArgumentParser(prog="gravweave-cli scan",description=continuation_scan.__doc__)
+    parser.add_argument("input",type=Path,help="CSV header: x,z,value (m, m up, mGal or nT)")
+    parser.add_argument("output",type=Path)
+    parser.add_argument("--channel",choices=["grav","mag"],required=True)
+    parser.add_argument("--distance",type=float,nargs="+",required=True)
+    parser.add_argument("--damping",type=float,nargs="+",default=[.0025])
+    parser.add_argument("--surface",choices=["fft","drape"],default="fft")
+    parser.add_argument("--pdf",action="store_true",help="Add comparison plots (requires reportlab)")
+    args=parser.parse_args(sys.argv[2:])
+    try:
+        with args.input.open(encoding="utf-8-sig",newline="") as stream:
+            reader=csv.reader(stream)
+            if next(reader,None)!=["x","z","value"]:
+                raise ValueError("CSV header must be x,z,value")
+            rows=[list(map(float,row)) for row in reader if row]
+        report=continuation_scan(rows,channel=args.channel,distances=args.distance,
+                                 damping=args.damping,surface=args.surface)
+        print(export_scan(report,args.output,pdf=args.pdf))
+    except (ValueError,TypeError,ImportError,ArithmeticError,OSError) as exc:
+        parser.error(str(exc))
+
+
+def spectrum_cli():
+    parser = argparse.ArgumentParser(prog="gravweave-cli raps", description=radial_spectrum.__doc__)
+    parser.add_argument("input", type=Path, help="JSON object with nx, ny, dx, dy, values and channel")
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--band", type=float, nargs=2, metavar=("FROM", "TO"), action="append")
+    args = parser.parse_args(sys.argv[2:])
+    try:
+        grid = json.loads(args.input.read_text(encoding="utf-8-sig"))
+        if args.band:
+            grid["bands"] = args.band
+        result = radial_spectrum(**grid)
+        content = json.dumps(result, allow_nan=False, indent=2)
+        with args.output.open("x", encoding="utf-8") as out:
+            out.write(content)
+        print(hashlib.sha256(args.output.read_bytes()).hexdigest(), args.output)
+    except (KeyError, AttributeError, ValueError, TypeError, OSError) as exc:
+        parser.error(str(exc))
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["raps"]:
+        return spectrum_cli()
+    if sys.argv[1:2] == ["scan"]:
+        return scan_cli()
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Additional commands: scan --help, raps --help")
     parser.add_argument("project", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--line", type=int, default=0)

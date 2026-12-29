@@ -1,10 +1,44 @@
 # GravWeave
 
-**beta v0.2.5 · Windows x64**　重力、磁法与二维地震桌面工作台
+**beta v0.2.6 · Windows x64**　重力、磁法与二维地震桌面工作台
 
 GravWeave 在本地工区中管理测线、测网和地质模型。可以从实测数据开始做改正、延拓、反演和制图，也可以先搭建合成模型，对照原场、预测场与残差。
 
 [全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.5-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.5-beta/GravWeave-beta-v0.2.5-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
+
+## v0.2.6 开发预览 · 命令行与 Python
+
+上方 GitHub 下载链接指向已发布的 v0.2.5。以下功能使用本地 v0.2.6 的 SDK，需 Python 3.10+、Node.js 18+。从源码运行前先完成构建。便携包解压后可直接在包根目录使用 Python 入口。只有生成 PDF 时需要额外安装 ReportLab。
+
+### 批量比较上下延拓
+
+输入 UTF-8 CSV，表头严格为 `x,z,value`。距离 x 以米为单位且严格递增，高程 z 向上为正。value 为重力异常 mGal 或磁异常 nT。上延距离为正，下延为负。平面 FFT 仅接受等高数据，起伏剖面应明确选择 `--surface drape` 做相对地形的延拓。两种模式均不自动进行布格或地形质量改正。
+
+~~~powershell
+python sdk/geomodel.py scan profile.csv results --channel grav --distance 50 -50 --damping 0.0025 0.01 --surface fft --pdf
+npm run gravweave-cli -- scan magnetic.csv magnetic-results --channel mag --distance 50 -50 --surface drape
+~~~
+
+首条命令生成一次上延及两次不同阻尼的下延。结果目录必须尚不存在。输出 `scan.json`（参数、输入摘要和诊断）、`scan.csv`（原始及目标高程、异常与差值）、可选的逐方案对比图 `curves.pdf` 及 `SHA256SUMS.txt`。每次上限 64 个方案。RMS 变化量只衡量相对原场的改变，不表示对真实延拓场的误差。
+
+### 径向平均功率谱
+
+输入 JSON 需包含 `nx, ny, dx, dy, values, channel`。间距使用米，values 按东向变化最快的顺序展平。channel 为 grav 或 mag。每个拟合区间至少包含四个正功率频带，可重复传入 `--band`，频率单位为周期/米。
+
+~~~powershell
+python sdk/geomodel.py raps grid.json power.json --band 0.001 0.009
+~~~
+
+输出频率、平均功率、样本数、拟合斜率及 R²。沿用桌面规则，仅对 nT 磁异常的负斜率计算表观深度。请结合频带范围、拟合质量和地质约束判断，不能据此直接确定安全下延距离。
+
+在 Jupyter 中把解压目录的 sdk 文件夹加入模块路径后：
+
+~~~python
+import geomodel
+report = geomodel.continuation_scan(rows, channel="grav", distances=[50, -50], damping=[0.0025, 0.01])
+geomodel.export_scan(report, "results-02", pdf=True)
+spectrum = geomodel.radial_spectrum(values, nx, ny, dx, dy, channel="mag", bands=[(0.001, 0.009)])
+~~~
 
 ## v0.2.5 更新
 
@@ -163,7 +197,7 @@ npm run build
 
 使用 `scripts/validate-survey.py` 时，`peakShiftMetres` 表示同一组网格范围内的留出测点中，实测与预测最大值所在位置的平面距离。邻域扩大可能改变预测峰的排名。结合 `predictedPeakMargin`（前两名预测差值）和 `predictedAtObservedMax`（实测最大值位置的预测值）判断局部平滑程度。
 
-程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.2.5-win-x64.zip`。
+程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.2.6-win-x64.zip`。
 
 ~~~powershell
 .\scripts\install.ps1 -VerifyOnly
@@ -185,6 +219,6 @@ npm run build
 
 ## 产品声明
 
-GravWeave beta v0.2.5 为 Windows 测试版本，适用于教学、科研原型和勘探数据初步分析。位场反演具有多解性，正式成果应结合独立观测、地质资料和专业复核。建议保留原始数据及可追溯的工区备份。
+GravWeave beta v0.2.6 为 Windows 测试版本，适用于教学、科研原型和勘探数据初步分析。位场反演具有多解性，正式成果应结合独立观测、地质资料和专业复核。建议保留原始数据及可追溯的工区备份。
 
 第三方组件依各自许可使用，详见 notices/。本仓库供公开查阅，未另行授予本项目代码的商业分发许可。产品名称与版本不代表第三方机构对结果的认可或认证。
