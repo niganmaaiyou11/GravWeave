@@ -1,6 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const icons = {
+ nextAction:"M9 5l7 7-7 7",notice:"M12 22a10 10 0 1 0 0-20 10 10 0 1 0 0 20M12 11v6M12 7v.5",
  box:"M3 8V3h5m3 0h4m3 0h3v5M3 11v4m0 3v3h5m4-12a4 4 0 1 0 0 8 4 4 0 1 0 0-8M15 16l6 6",
  folder:"M3 19V5h7l2 3h9v11ZM3 11h18", save:"M4 3h13l4 4v14H3V3h1M7 3v6h9V3M7 21v-8h10v8",
  upload:"M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5", download:"M12 3v13m-5-5 5 5 5-5M4 15v5h16v-5",
@@ -91,16 +92,33 @@ native?.addEventListener("message",({data})=>{
   calls.delete(data.id);
   if(data.error) call.reject(Object.assign(Error(data.error),{kernelStatus:data.kernelStatus})); else call.resolve(data.result);
 });
-function toast(message) {
+function toast(message,failure=false) {
   clearTimeout(timer);
-  $("toast").textContent=message;
-  $("toast").hidden=false;
-  timer=setTimeout(()=>$("toast").hidden=true,3700);
+  const box=$("toast"),text=document.createElement("span");
+  text.textContent=message;
+  box.classList.toggle("failure",failure);
+  box.innerHTML=icon("notice");
+  box.append(text);
+  const hide=()=>{clearTimeout(timer);box.hidden=true;};
+  const dismiss=document.createElement("button");
+  dismiss.innerHTML=icon("close");
+  dismiss.setAttribute("aria-label",document.documentElement.lang==="en"?"Dismiss":"关闭提示");
+  dismiss.onclick=hide;
+  box.append(dismiss);
+  box.hidden=false;
+  const schedule=()=>{
+    clearTimeout(timer);
+    if(!failure&&!box.matches(":hover,:focus-within"))timer=setTimeout(hide,3700);
+  };
+  box.onmouseenter=box.onfocusin=()=>clearTimeout(timer);
+  box.onmouseleave=box.onfocusout=schedule;
+  schedule();
 }
 window.addEventListener("unhandledrejection",e=>toast(e.reason?.message||String(e.reason||"未处理异常")));
 window.addEventListener("error",e=>toast(e.message));
 function dialog(title, body, ok, callback, wide=false) {
   const dlg=$("dialog");
+  dlg.setAttribute("aria-describedby","dialogError");
   $("dialogTitle").textContent=title;
   $("dialogBody").innerHTML=body;
   $("dialogBody").scrollTop=0;
@@ -1417,7 +1435,11 @@ function mayDiscard(){
   return !p||saved===projectState()||confirm("当前工程有未保存的更改，继续将放弃这些更改。是否继续？");
 }
 window.addEventListener("dragover",e=>{e.preventDefault();e.dataTransfer.dropEffect="copy";});
-function reportFailure(error){toast(error?.message||String(error));}
+function reportFailure(error){
+  const message=error?.message||String(error);
+  if($("dialog").open){$("dialogError").textContent=message;return;}
+  toast(message,true);
+}
 window.addEventListener("drop",e=>{
   e.preventDefault();
   handleDrop(e.dataTransfer.files).catch(reportFailure);

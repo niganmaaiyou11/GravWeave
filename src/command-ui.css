@@ -20,10 +20,27 @@ body header #menus button[aria-expanded=true]{
 .cmdGroups{background:var(--chrome);border-right:1px solid var(--line-soft)}
 #menu.commandMenu .cmdGroups button:hover{background:var(--panel)!important}
 #menu.commandMenu .cmdGroups button.on{background:var(--paper)!important;color:var(--ink)!important;box-shadow:inset 3px 0 var(--primary)}
-#dialogBody #commandReason{margin:0;font-size:14px;color:var(--ink)}
-#actions:has(.cmdNext){flex-wrap:wrap}
-#actions .cmdNext{border:1px solid var(--line);background:var(--paper);color:var(--primary)}
-#actions .cmdNext:hover{border-color:var(--primary)}
+#dialog:has(#commandNotice){border:1px solid var(--line);border-radius:6px;box-shadow:0 10px 32px #10181d26}
+#dialog:has(#commandNotice) .dialogTitle{padding:14px 18px 0;border:0}
+#dialog:has(#commandNotice) #dismiss{width:28px;height:28px;padding:0;color:var(--muted)}
+#dialogBody:has(#commandNotice){padding:4px 18px 18px}
+#commandNotice{display:grid;gap:8px}
+#commandNotice #commandReason{margin:0 0 6px;color:var(--muted);font-size:var(--gw-ui-font,13px);line-height:1.6;overflow-wrap:anywhere}
+#commandNotice .cmdNext{display:grid;grid-template-columns:22px minmax(0,1fr) auto 16px;gap:10px;min-height:46px;height:auto;padding:10px 12px;border-radius:4px;text-align:left;white-space:normal;border:1px solid var(--line);background:var(--paper);color:var(--ink)}
+#commandNotice .cmdNext svg:first-child{width:20px;height:20px;color:var(--primary)}
+#commandNotice .cmdNext small,#commandNotice .cmdNext svg:last-child{color:var(--muted)}
+#commandNotice .cmdNext small{font:12px var(--font-mono)}
+#commandNotice .cmdNext:hover,#commandNotice .cmdNext:focus-visible{border-color:var(--primary);background:var(--pale)!important}
+#commandNotice .cmdNext:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+#actions:has(.cmdScope){padding:9px 18px;background:var(--chrome);border-color:var(--line-soft)}
+.cmdScope{flex:1;min-width:0;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#actions:has(.cmdScope) #cancel{background:var(--paper);border:1px solid var(--line);min-width:68px;height:28px}
+#dialog #dialogError:not(:empty){margin:0 18px 12px;padding:9px 12px;border-left:3px solid currentColor;background:color-mix(in srgb,var(--gw-danger) 8%,var(--panel));max-height:22vh;max-width:none;overflow:auto;user-select:text}
+body #toast:not([hidden]){display:flex;align-items:center;gap:10px;max-width:min(480px,90vw);padding:9px 10px 9px 14px;line-height:1.55;box-shadow:0 4px 16px #10181d24}
+#toast span{user-select:text;overflow-wrap:anywhere;max-height:32vh;overflow:auto}
+#toast button{width:24px;height:24px;padding:0;flex:none;color:inherit}
+body #toast.failure{background:var(--paper);color:var(--ink);border-left:3px solid var(--gw-danger)}
+#toast.failure>svg{color:var(--gw-danger)}
 #menu .cmdGroups button::after{content:"›";margin-left:auto}
 #menu.commandMenu button,#results .cmdHit button{min-width:0;white-space:normal;height:auto;min-height:35px;padding:6px 9px;text-align:left;line-height:1.45;font-size:inherit;color:var(--ink)}
 #menu.commandMenu kbd{font-size:12px;padding-left:8px;white-space:nowrap}

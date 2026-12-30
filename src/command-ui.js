@@ -193,14 +193,14 @@ const GWCommandUI=(()=>{
     if(["view.seismic.volume","view.seismic.combined","inversion.parameters.seismic","data.seismic.headers","layout.data.seismic","view.seismic.section","data.seismic.coordinates"].includes(c.id)&&!GWSeismic.ready())
       return {message:t("当前工区还没有可用的地震资料。请先导入 SEG-Y 文件。","Import a SEG-Y file into this workspace first."),actions:["data.seismic.import"]};
     if(["processing.grid.fft","processing.grid.contact","layout.data.grid"].includes(c.id)&&!p?.plane)
-      return {message:t("当前工区没有规则网格。请先用平面网格化生成网格。","No regular grid is available. Grid the scattered data first."),actions:["processing.grid.create"]};
+      return {message:t("当前工区暂无规则网格，请先将散点数据网格化。","No regular grid is available. Grid the scattered data first."),actions:["processing.grid.create"]};
     if(!c.op||!p)return null;
     if(["normal","free","bouguer"].includes(c.op)&&!p.obs.grav)
       return {message:t("当前测线缺少重力观测。请先导入重力数据。","Import gravity observations for this line first."),actions:["data.line.gravity"]};
     if(["main","rtp"].includes(c.op)&&!p.obs.mag)
       return {message:t("当前测线缺少磁力观测。请先导入磁力数据。","Import magnetic observations for this line first."),actions:["data.line.magnetic"]};
     if(!layerKeys().length)
-      return {message:t("当前测线没有观测数据。请先导入重力或磁力观测。","No observations on this line. Import gravity or magnetic observations first."),actions:["data.line.gravity","data.line.magnetic"]};
+      return {message:t("当前测线暂无观测数据，请选择要导入的类型。","No observations on this line. Import gravity or magnetic observations first."),actions:["data.line.gravity","data.line.magnetic"]};
     return null;
   }
   function why(c){
@@ -217,6 +217,48 @@ const GWCommandUI=(()=>{
     if(c.id==="view.workspace.slice"&&!p?.imaging)return t("请先生成成像结果","Run imaging first");
     return "";
   }
+  function showPrerequisite(c,need){
+    const routes={
+      "data.line.gravity":["gravity","Δg / mGal"],
+      "data.line.magnetic":["magnet","ΔT / nT"],
+      "data.seismic.import":["wave","SEG-Y"],
+      "processing.grid.create":["points",t("散点转网格","Scattered data")]
+    };
+    const line=need.actions[0].startsWith("data.line.");
+    const subject=line?p.lineName:p?.name;
+    const context=line?t("测线","Line"):t("工区","Workspace");
+    const heading=subject?context+"  "+subject:context;
+    dialog(label(c.id),"",null,null);
+    const dlg=$("dialog"),body=$("dialogBody");
+    dlg.style.width="440px";
+    dlg.setAttribute("aria-describedby","commandReason dialogError");
+    const panel=document.createElement("div");
+    panel.id="commandNotice";
+    panel.dataset.gwFixed="1";
+    body.append(panel);
+    const message=document.createElement("p");
+    message.id="commandReason";
+    message.textContent=need.message;
+    panel.append(message);
+    for(const id of need.actions){
+      const [symbol,detail]=routes[id];
+      const next=mkButton("",()=>{dlg.close();run(id);},symbol);
+      next.className="cmdNext";
+      next.dataset.next=id;
+      const name=document.createElement("span"),meta=document.createElement("small");
+      name.textContent=label(id);
+      meta.textContent=detail;
+      next.append(name,meta);
+      next.insertAdjacentHTML("beforeend",icon("nextAction"));
+      panel.append(next);
+    }
+    const scope=document.createElement("span");
+    scope.className="cmdScope";
+    scope.textContent=scope.title=heading;
+    $("actions").prepend(scope);
+    $("cancel").textContent=t("取消","Cancel");
+    panel.querySelector("button").focus({preventScroll:true});
+  }
   function run(value){
     if(value==="添加处理步骤")return palette("",true);
     const c=registry.find(value);
@@ -225,20 +267,7 @@ const GWCommandUI=(()=>{
     if(reason){
       const need=prerequisite(c);
       if(!need){toast(reason);return}
-      dialog(label(c.id),"",null,null);
-      const body=$("dialogBody");
-      const message=document.createElement("p");
-      message.textContent=reason;
-      message.id="commandReason";
-      body.append(message);
-      for(const id of need.actions){
-        const next=mkButton(label(id),()=>{$("dialog").close();run(id);});
-        next.className="cmdNext";
-        next.dataset.next=id;
-        next.setAttribute("aria-describedby",message.id);
-        $("actions").insertBefore(next,$("cancel"));
-      }
-      $("actions").firstElementChild.focus();
+      showPrerequisite(c,need);
       return;
     }
     if(c.id!=="help.find.commands"){
