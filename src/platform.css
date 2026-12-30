@@ -101,7 +101,13 @@ footer{min-height:26px;padding:0 15px}
 #menu{max-height:82vh;overflow:auto;z-index:100}
 summary{font-weight:600;color:#234e93;cursor:pointer;padding:10px;background:#eff4fa;border-radius:5px;margin-bottom:5px}
 details pre{padding:0 12px;line-height:1.8}
-.pipeline button:nth-child(2){display:block;overflow:hidden;text-overflow:ellipsis;text-align:left;flex:1;min-width:0}
+.pipeline button:nth-child(2){
+  display:block;flex:1;min-width:0;height:auto;min-height:24px;padding:4px;
+  text-align:left;line-height:1.45;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;
+}
+#tree .actionrow{flex-wrap:wrap}
+#stagePanel>.pipeline{height:auto;min-height:28px;padding:2px;align-items:center}
+#stagePanel>.pipeline button:is(:first-child,:last-child){width:26px;height:26px;padding:0;justify-content:center}
 .pipeline button:first-child,.pipeline button:last-child{flex:none}
 #metadata{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #state{white-space:nowrap;max-width:56%;overflow:hidden;text-overflow:ellipsis}

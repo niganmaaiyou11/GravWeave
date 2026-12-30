@@ -172,15 +172,15 @@ function platformUpdate(stageOnly=false){
   if(activeStage<2){
     p.pipeline.forEach((step,i)=>{
       const line=document.createElement("div");line.className="row pipeline";
-      const params=mkButton((step.name||operations[step.op][0])+(step.key==="mag"?"　磁":"　重"),()=>editStep(i));
+      const params=mkButton((step.name||operations[step.op][0])+(step.key==="mag"?" 磁":" 重"),()=>editStep(i));
       if(step.enabled&&step.op==="levelLine"){
         const info=processed[step.key].diagnostics[p.pipeline.slice(0,i).filter(s=>s.key===step.key&&s.enabled).length];
         params.title="目标高程 "+step.value+" m，拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[step.key]+"，"+info.sources+" 个源，"+(info.solver==="Cholesky"?"Cholesky 直接求解":"CGLS 迭代 "+info.iteration+" 次")+(info.converged?"":"（未收敛）");
-        params.append("　"+step.value+" m");
+        params.append(" "+step.value+" m");
       }
       if(step.enabled&&step.surface==="drape"){
         const info=processed[step.key].diagnostics[p.pipeline.slice(0,i).filter(s=>s.key===step.key&&s.enabled).length];
-        params.append("　沿地形 "+step.value+" m"+(info.converged?"":"　未收敛"));
+        params.append(" 沿地形 "+step.value+" m"+(info.converged?"":" 未收敛"));
         params.title="沿观测面延拓，拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[step.key]+"，"+info.sources+" 个源，"+(info.solver==="Cholesky"?"Cholesky 直接求解":"CGLS 迭代 "+info.iteration+" 次")+(info.converged?"":"（未收敛）");
       }else if(step.enabled&&step.op==="down"){
         const info=processed[step.key].diagnostics[p.pipeline.slice(0,i).filter(s=>s.key===step.key&&s.enabled).length];
@@ -192,7 +192,7 @@ function platformUpdate(stageOnly=false){
         const curve=processed[step.key].curves.find(c=>c.index===i);
         params.prepend("#"+(i+1)+" ");
         params.append(" ← "+curveLabel(curve.parent));
-        params.title+="　输入曲线 "+curveLabel(curve.parent);
+        params.title+=" 输入曲线 "+curveLabel(curve.parent);
       }
       params.title||="编辑步骤参数与顺序";
       line.append(mkButton("",()=>change(q=>q.pipeline[i].enabled=!step.enabled,"切换步骤"),step.enabled?"eye":"hidden"),params,
