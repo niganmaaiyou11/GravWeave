@@ -750,15 +750,16 @@ installTabs("modes","mode",value=>{
 });
 installTabs("kinds","kind",value=>{if(value!==p.kind)change(q=>q.kind=value,"磁性参数已切换");});
 installTabs("views","view",value=>{
-  if(value==="res"&&!keys().some(k=>profile.delta[k])) {toast("请先导入当前模式的参考异常数据");return;}
+  if(value==="res")return runCommand("inversion.results.view");
   if(value==="profile"||value==="lines"){linesOnly=value==="lines";value="profile";}
   view=value;refresh();
 });
 installTabs("tools","tool",setTool);
 $("add").onclick=()=>setTool("new");
-$("edit").onclick=editUnit;
-$("copy").onclick=transform;
-$("remove").onclick=()=>dialog("删除单元","确认删除 "+textEscape(p.bodies[selected].name)+"？","删除",()=>change(q=>q.bodies.splice(selected,1),"已删除单元，可撤销"));
+$("edit").onclick=()=>runCommand("edit.bodies.vertices");
+$("copy").onclick=()=>runCommand("model.geometry.transform");
+$("remove").onclick=()=>runCommand("edit.bodies.remove");
+const removeSelectedBody=()=>dialog("删除单元","确认删除 "+textEscape(p.bodies[selected].name)+"？","删除",()=>change(q=>q.bodies.splice(selected,1),"已删除单元，可撤销"));
 $("resetField").onclick=()=>change(q=>q.field=regionalField.slice(),"已恢复区域地磁场");
 $("undo").onclick=()=>historyStep(undo,redo);
 $("redo").onclick=()=>historyStep(redo,undo);

@@ -139,3 +139,5 @@ html[lang="en"] #flow{flex-basis:58px}
 #sgReview.joint output{display:block;min-height:25px;padding:4px;color:var(--primary)}
 #sgReview .jointMarker{position:absolute;pointer-events:none;width:1px;background:#fff;mix-blend-mode:difference}
 #sgReview.joint section select{width:auto;max-width:65%}
+
+#commandNotice.commandFailure #commandReason{border-left:3px solid var(--gw-danger);padding:8px 12px;background:color-mix(in srgb,var(--gw-danger) 7%,var(--panel));color:var(--ink);white-space:pre-wrap}

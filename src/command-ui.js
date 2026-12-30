@@ -19,9 +19,9 @@ const GWCommandUI=(()=>{
     "file.workspace.close": ()=>closeWorkspace(),
     "file.workspace.properties": ()=>workspaceSettings(),
     "file.versions.snapshots": ()=>snapshots(),
-    "file.versions.database": ()=>readDatabase().catch(reportFailure),
-    "file.versions.browse": ()=>browseDbPages().catch(reportFailure),
-    "file.versions.commit": ()=>writeDatabase().catch(reportFailure),
+    "file.versions.database": ()=>readDatabase(),
+    "file.versions.browse": ()=>browseDbPages(),
+    "file.versions.commit": ()=>writeDatabase(),
     "file.examples.model": ()=>openExample(),
     "file.examples.synthetic": ()=>openExample(true),
     "file.examples.plane": ()=>planeWizard(true),
@@ -32,7 +32,7 @@ const GWCommandUI=(()=>{
     "edit.history.runs": ()=>GWSurveyBatch.history(),
     "edit.bodies.clone": ()=>cloneUnit(),
     "edit.bodies.vertices": ()=>editUnit(),
-    "edit.bodies.remove": ()=>$("remove").click(),
+    "edit.bodies.remove": ()=>removeSelectedBody(),
     "edit.geometry.overlap": ()=>fieldsDialog("拓扑检查",[["处理方式",p.topology||"warn",[["warn","警告并叠加"],["reject","拒绝重叠"],["cut","侵位扣减宿主"]]]],
        ([v])=>change(q=>q.topology=v,"更新拓扑策略")),
     "edit.geometry.shared": ()=>change(q=>q.shared=!q.shared,p.shared?"关闭共边联动":"开启共边联动"),
@@ -60,17 +60,17 @@ const GWCommandUI=(()=>{
     "data.line.route": ()=>editRoute(),
     "data.spatial.stations": ()=>loadSurvey(),
     "data.spatial.grid": ()=>importSpatial(),
-    "data.spatial.dem": ()=>loadDem().catch(reportFailure),
+    "data.spatial.dem": ()=>loadDem(),
     "data.spatial.crs": ()=>demCrs(),
     "data.spatial.project": ()=>projection(),
     "data.channels.formula": ()=>channelDialog(),
     "data.channels.edit": ()=>channelDialog(true),
     "data.channels.remove": ()=>removeChannel(),
     "data.channels.profile": ()=>stageOperation("formula"),
-    "data.exchange.section": ()=>importSurveyFile("section").catch(reportFailure),
-    "data.exchange.photo": ()=>importSurveyFile("photo").catch(reportFailure),
-    "data.exchange.las": ()=>importSurveyFile("las").catch(reportFailure),
-    "data.exchange.aseg": ()=>importSurveyFile("aseg").catch(reportFailure),
+    "data.exchange.section": ()=>importSurveyFile("section"),
+    "data.exchange.photo": ()=>importSurveyFile("photo"),
+    "data.exchange.las": ()=>importSurveyFile("las"),
+    "data.exchange.aseg": ()=>importSurveyFile("aseg"),
     "data.exchange.clear": ()=>change(q=>{delete q.sectionPhoto;delete q.mapPhoto;},"已移除底图"),
     "data.qc.flight": ()=>qcToolsDialog(),
     "data.qc.network": ()=>networkWizard(),
@@ -80,7 +80,7 @@ const GWCommandUI=(()=>{
     "processing.profile.up": ()=>stageOperation("up"),
     "processing.profile.down": ()=>stageOperation("down"),
     "processing.profile.level": ()=>stageOperation("levelLine"),
-    "processing.field.wizard": ()=>fieldWizard().catch(reportFailure),
+    "processing.field.wizard": ()=>fieldWizard(),
     "processing.field.table": ()=>correctionFile(),
     "processing.field.terrain": ()=>terrainCorrection(),
     "processing.field.normal": ()=>stageOperation("normal"),
@@ -105,9 +105,9 @@ const GWCommandUI=(()=>{
     "processing.grid.create": ()=>planeWizard(),
     "processing.grid.fft": ()=>planeProcess(),
     "processing.grid.contact": ()=>planeContact(),
-    "processing.pipeline.curves": ()=>{displayLayer=true;view="profile";switchView("profile");refresh();},
+    "processing.pipeline.curves": ()=>showProcessingResults(),
     "processing.pipeline.record": ()=>startMacro(),
-    "processing.pipeline.save": ()=>saveMacro().catch(reportFailure),
+    "processing.pipeline.save": ()=>saveMacro(),
     "processing.pipeline.replay": ()=>replayMacro(),
     "processing.pipeline.cancel": ()=>{macroRecording=null;toast("录制已取消");},
     "processing.pipeline.batch": ()=>GWSurveyBatch.open(),
@@ -125,8 +125,8 @@ const GWCommandUI=(()=>{
     "model.forward.stations": ()=>predictSurvey(),
     "model.forward.single": ()=>{visible.single=!visible.single;view="profile";refresh();},
     "model.volume.link": ()=>linkPolyModel(),
-    "model.volume.poly": ()=>polyDialog().catch(reportFailure),
-    "inversion.learning.open": ()=>send("dlOpen",{}).catch(reportFailure),
+    "model.volume.poly": ()=>polyDialog(),
+    "inversion.learning.open": ()=>send("dlOpen",{}),
     "inversion.parameters.fit": ()=>beginInversion(),
     "inversion.parameters.geometry": ()=>fitBoundary(),
     "inversion.parameters.interface": ()=>parker(),
@@ -134,15 +134,15 @@ const GWCommandUI=(()=>{
     "inversion.voxel.profile": ()=>imageWizard(false),
     "inversion.voxel.volume": ()=>imageWizard(true),
     "inversion.voxel.mvi": ()=>mviWizard(),
-    "inversion.tensor.fixed": ()=>tensorWizard().catch(reportFailure),
-    "inversion.tensor.volume": ()=>tensorVolumeWizard().catch(reportFailure),
+    "inversion.tensor.fixed": ()=>tensorWizard(),
+    "inversion.tensor.volume": ()=>tensorVolumeWizard(),
     "inversion.iteration.monitor": ()=>switchView("monitor"),
     "inversion.iteration.pause": ()=>{check(inversion&&!inversion.done,"没有正在迭代的任务");inversion.paused=!inversion.paused;redrawAux();},
     "inversion.iteration.stop": ()=>{if(inversion)inversion.done=true;redrawAux();},
     "inversion.iteration.adopt": ()=>adopt(),
     "inversion.results.imaging": ()=>imageDiagnostics(),
     "inversion.results.stats": ()=>toggleSheet("stats",true),
-    "inversion.results.view": ()=>document.querySelector('[data-view="res"]').click(),
+    "inversion.results.view": ()=>{view="res";switchView("profile");refresh();},
     "layout.page.edit": ()=>composeFromCurrentView(),
     "layout.page.create": ()=>composeMap(),
     "layout.page.limits": ()=>configureColors(),
@@ -150,7 +150,7 @@ const GWCommandUI=(()=>{
     "layout.data.profile": ()=>exportProcess(),
     "layout.data.grid": ()=>planeExport(),
     "layout.data.table": ()=>exportChannels(),
-    "layout.data.correction": ()=>exportField().catch(reportFailure),
+    "layout.data.correction": ()=>exportField(),
     "layout.figures.export": ()=>$("export").click(),
     "layout.figures.svg": ()=>exportVector("svg"),
     "layout.figures.pdf": ()=>exportVector("pdf"),
@@ -188,13 +188,64 @@ const GWCommandUI=(()=>{
   function keep(key,values){
     try{localStorage.setItem(key,JSON.stringify(values))}catch{toast(t("偏好仅在本次会话有效","Preferences apply for this session only"))}
   }
+  const importLines=["data.line.gravity","data.line.magnetic"];
+  const importMap=["data.spatial.grid","data.spatial.stations"];
   function prerequisite(c){
-    if(c.planned)return null;
+    if(c.planned||!p)return null;
+    const id=c.id;
+    const need=(zh,english,actions=[],scope="workspace")=>({message:t(zh,english),actions,scope});
+    const line=(zh,english,actions=importLines)=>need(zh,english,actions,"line");
+    const review=()=>line("观测已导入，但当前结果与模型的单位或观测面不一致。请在处理栏旁路延拓、归算或改变单位的步骤，并核对测点高程。","Check elevations and bypass processing that changes units or observation height.",["processing.pipeline.curves"]);
+    const sources=()=>layerKeys().length?review():line("当前测线缺少参考异常，请先导入观测。","Import reference observations for this line.");
+    const compatible=()=>layerKeys().some(k=>processed[k]?.compatible);
+    if(["edit.bodies.clone","edit.bodies.vertices","edit.bodies.remove","model.geometry.transform","model.forward.single","model.properties.tensor","inversion.parameters.geometry","inversion.parameters.bounds"].includes(id)&&!p.bodies[selected])
+      return line("当前没有选中的模型单元。请选择已有单元，或创建一个异常体。","Select a model body or create one.",["model.geometry.draw","model.geometry.templates"]);
+    if(["edit.bodies.vertices","model.geometry.transform","inversion.parameters.geometry"].includes(id)&&p.bodies[selected]?.lockGeom)
+      return line("当前单元的几何形状已锁定。请在单元属性中解除几何锁定，或选择其他单元。","Unlock geometry in body properties or select another body.",[]);
+    if(id==="model.geometry.clip"&&p.bodies.length<2)
+      return line("布尔裁剪至少需要两个模型单元。请先补充参与裁剪的异常体。","Create at least two bodies for clipping.",["model.geometry.draw","model.geometry.templates"]);
+    if(["model.forward.stations","inversion.voxel.volume","inversion.voxel.mvi"].includes(id)){
+      if(!p.survey3d?.length)return need("缺少平面测点。请导入含东坐标、北坐标和高程的测点文件。","Import stations with easting, northing and elevation.",["data.spatial.stations"]);
+      if(id==="model.forward.stations"&&(p.east==null||p.north==null))return need("请先在工区属性中设置测线起点坐标与方位角。","Set the line origin and azimuth.",["file.workspace.properties"]);
+      if(id!=="model.forward.stations"&&p.survey3d.some(r=>!Number.isFinite(r.grav)||!Number.isFinite(r.mag)))
+        return need("三维反演需要东坐标、北坐标、高程、重力和磁力五列数据。请核对测点文件。","Import all five station columns including gravity and magnetics.",["data.spatial.stations"]);
+    }
+    if(["processing.grid.create","data.channels.formula","data.channels.edit","data.channels.remove","layout.data.table"].includes(id)){
+      if(!p.mapData||p.mapData.features)return need("当前工区缺少数值测网。请导入 XYZ 网格或平面观测点。","Import a numeric XYZ grid or survey stations.",importMap);
+      if(["data.channels.edit","data.channels.remove"].includes(id)&&!currentChannel())
+        return need("请在平面测网中选中计算通道，或用通道公式新建一个。","Select or create a calculated channel.",["view.workspace.map","data.channels.formula"]);
+    }
+    if(id==="layout.data.correction"&&!p.fieldLog)return line("当前测线没有野外改正记录。完成改正后才能导出明细。","Run survey corrections before exporting the log.",["processing.field.wizard"]);
+    if(["data.qc.compare","data.qc.remove"].includes(id)&&![p,...p.lines].some(l=>l.pipeline?.some(step=>step.network)))
+      return need("当前工区还没有交点网络平差批次。","No crossover adjustment batches exist.",["data.qc.network"]);
+    if(["data.qc.network","data.qc.level"].includes(id)&&!p.lines.length)
+      return need("交点计算需要至少两条相交测线。请添加测线并核对位置和方位角。","Add a crossing line and check its origin and azimuth.",["data.line.add"]);
+    if(["data.qc.network","data.qc.level","processing.field.table","inversion.parameters.geometry"].includes(id)&&!compatible())return sources();
+    if(id==="processing.field.terrain"&&(!p.mapData?.rows?.length||p.mapData.features||p.mapData.survey))
+      return need("地形改正需要米制投影下的规则高程网格。请导入 DEM 测网。","Import a regular elevation grid in projected metres.",["data.spatial.grid"]);
+    if(["processing.field.terrain","inversion.parameters.interface"].includes(id)&&!processed.grav?.compatible)
+      return p.obs.grav?review():line("当前测线缺少重力观测，请先导入重力数据。","Import gravity observations first.",[importLines[0]]);
+    if(id==="layout.data.profile"&&layerKeys().length&&!layerKeys().some(k=>processed[k]?.previous))
+      return line("当前没有启用的处理结果。请选择处理步骤，或在处理栏启用已有步骤。","Choose a processing step or enable an existing step.",["chooseStep"]);
+    if(["data.channels.profile","processing.pipeline.curves","layout.data.profile"].includes(id)&&!layerKeys().length)return sources();
+    if(["view.workspace.slice","inversion.results.imaging"].includes(id)&&!p.imaging)
+      return need("尚未生成物性成像结果。请选择剖面或三维反演。","Run profile or volume inversion to create an image.",["inversion.voxel.profile","inversion.voxel.volume"]);
+    if(id==="inversion.results.compare"&&!p.jointRuns?.length)return need("还没有地震约束反演记录。请先完成一次地震约束反演。","Run a seismic-constrained inversion first.",["inversion.parameters.seismic"]);
+    if(id==="inversion.iteration.adopt"&&inversion?.source!==p)return line("当前方案没有可采纳的反演结果。请先运行物性反演。","Run inversion on the current model first.",["inversion.parameters.fit"]);
+    if(["inversion.parameters.fit","inversion.results.view","inversion.voxel.profile"].includes(id)){
+      const required=keys(),all=id==="inversion.voxel.profile";
+      if(all||!required.some(k=>profile?.delta?.[k])){
+        const missing=required.filter(k=>!p.obs[k]);
+        if(missing.length===required.length||(all&&missing.length))
+          return line("当前模式缺少对应的参考观测。请导入所需通道，或切换到已有观测的模式。","Import the missing reference channels or switch mode.",missing.map(k=>importLines[k==="grav"?0:1]));
+        if(all?required.some(k=>!processed[k]?.compatible):!required.some(k=>profile?.delta?.[k]))return review();
+      }
+    }
     if(["view.seismic.volume","view.seismic.combined","inversion.parameters.seismic","data.seismic.headers","layout.data.seismic","view.seismic.section","data.seismic.coordinates"].includes(c.id)&&!GWSeismic.ready())
       return {message:t("当前工区还没有可用的地震资料。请先导入 SEG-Y 文件。","Import a SEG-Y file into this workspace first."),actions:["data.seismic.import"]};
     if(["processing.grid.fft","processing.grid.contact","layout.data.grid"].includes(c.id)&&!p?.plane)
       return {message:t("当前工区暂无规则网格，请先将散点数据网格化。","No regular grid is available. Grid the scattered data first."),actions:["processing.grid.create"]};
-    if(!c.op||!p)return null;
+    if(!c.op)return null;
     if(["normal","free","bouguer"].includes(c.op)&&!p.obs.grav)
       return {message:t("当前测线缺少重力观测。请先导入重力数据。","Import gravity observations for this line first."),actions:["data.line.gravity"]};
     if(["main","rtp"].includes(c.op)&&!p.obs.mag)
@@ -206,15 +257,16 @@ const GWCommandUI=(()=>{
   function why(c){
     const need=prerequisite(c);
     if(need)return need.message;
-    if(c.id==="inversion.results.compare"&&!p?.jointRuns?.length)return t("请先完成地震约束反演","Run seismic constraints first");
+
     if(c.planned)return t("计划于 v","Planned for v")+c.planned;
+    if(c.id==="processing.pipeline.cancel"&&!macroRecording)return t("当前没有正在录制的处理宏。","No macro is being recorded.");
     if(c.id==="processing.pipeline.batch"&&lineTask)return t("请先等待或停止当前测线处理","Finish or stop the current line job first");
     if(c.id.startsWith("inversion.voxel.")&&imageProcess)return t("成像任务进行中，可在后台任务中查看","Imaging in progress. See Background jobs");
     if(["edit.bodies.vertices","edit.bodies.clone","edit.bodies.remove"].includes(c.id)&&!p?.bodies?.[selected])return t("请先选中模型单元","Select a model body first");
     if(c.id==="edit.history.undo"&&!undo.length)return t("没有可撤销的修改","Nothing to undo");
     if(c.id==="edit.history.redo"&&!redo.length)return t("没有可重做的修改","Nothing to redo");
     if(["inversion.iteration.pause","inversion.iteration.stop"].includes(c.id)&&(!inversion||inversion.done))return t("没有正在迭代的任务","No iteration in progress");
-    if(c.id==="view.workspace.slice"&&!p?.imaging)return t("请先生成成像结果","Run imaging first");
+
     return "";
   }
   function showPrerequisite(c,need){
@@ -224,7 +276,7 @@ const GWCommandUI=(()=>{
       "data.seismic.import":["wave","SEG-Y"],
       "processing.grid.create":["points",t("散点转网格","Scattered data")]
     };
-    const line=need.actions[0].startsWith("data.line.");
+    const line=need.scope==="line"||need.actions[0]?.startsWith("data.line.");
     const subject=line?p.lineName:p?.name;
     const context=line?t("测线","Line"):t("工区","Workspace");
     const heading=subject?context+"  "+subject:context;
@@ -234,6 +286,7 @@ const GWCommandUI=(()=>{
     dlg.setAttribute("aria-describedby","commandReason dialogError");
     const panel=document.createElement("div");
     panel.id="commandNotice";
+    if(need.error)panel.className="commandFailure";
     panel.dataset.gwFixed="1";
     body.append(panel);
     const message=document.createElement("p");
@@ -241,12 +294,13 @@ const GWCommandUI=(()=>{
     message.textContent=need.message;
     panel.append(message);
     for(const id of need.actions){
-      const [symbol,detail]=routes[id];
-      const next=mkButton("",()=>{dlg.close();run(id);},symbol);
+      const command=registry.find(id);
+      const [symbol,detail]=routes[id]||[id.startsWith("data.")?"upload":"stack",command?label(command.tab):t("处理","Process")];
+      const next=mkButton("",()=>{dlg.close();run(id==="chooseStep"?"添加处理步骤":id);},symbol);
       next.className="cmdNext";
       next.dataset.next=id;
       const name=document.createElement("span"),meta=document.createElement("small");
-      name.textContent=label(id);
+      name.textContent=id==="chooseStep"?t("添加处理步骤","Add processing step"):label(id);
       meta.textContent=detail;
       next.append(name,meta);
       next.insertAdjacentHTML("beforeend",icon("nextAction"));
@@ -256,8 +310,8 @@ const GWCommandUI=(()=>{
     scope.className="cmdScope";
     scope.textContent=scope.title=heading;
     $("actions").prepend(scope);
-    $("cancel").textContent=t("取消","Cancel");
-    panel.querySelector("button").focus({preventScroll:true});
+    $("cancel").textContent=need.actions.length?t("取消","Cancel"):t("关闭","Close");
+    (panel.querySelector("button")||$("cancel")).focus({preventScroll:true});
   }
   function run(value){
     if(value==="添加处理步骤")return palette("",true);
@@ -266,8 +320,7 @@ const GWCommandUI=(()=>{
     const reason=why(c);
     if(reason){
       const need=prerequisite(c);
-      if(!need){toast(reason);return}
-      showPrerequisite(c,need);
+      showPrerequisite(c,need||{message:reason,actions:[]});
       return;
     }
     if(c.id!=="help.find.commands"){
@@ -275,16 +328,22 @@ const GWCommandUI=(()=>{
       usage[c.id]=Math.min(999,(usage[c.id]||0)+1);keep("gwCommandUsage",usage);
       recent.unshift(c.id);recent.splice(12);keep("gwRecentCommands",recent);
     }
+    const owner=p;
+    const failure=error=>{
+      if(owner!==p||$("dialog").open||!p)return reportFailure(error);
+      showPrerequisite(c,{message:error?.message||String(error),actions:[],error:true});
+    };
     try{
       const result=handlers[c.id]();
-      if(result?.catch)result.catch(reportFailure);
+      if(result?.catch)result.catch(failure);
       return result;
-    }catch(e){reportFailure(e)}
+    }catch(e){failure(e)}
   }
   function button(id,ico=""){
     const c=registry.find(id),b=mkButton(label(id),()=>run(id),ico);
-    b.dataset.command=id;b.dataset.gwFixed="1";b.title=why(c)||registry.path(c,en());
-    if(why(c))b.setAttribute("aria-description",why(c));return b;
+    const reason=why(c);
+    b.dataset.command=id;b.dataset.gwFixed="1";b.title=reason||registry.path(c,en());
+    if(reason)b.setAttribute("aria-description",reason);return b;
   }
   const stageCommands=[
     [["data.line.terrain","map"],["data.line.gravity","gravity"],["data.line.magnetic","magnet"],["data.spatial.grid","upload"],["data.spatial.stations","points"],["view.workspace.table","table"]],
@@ -407,7 +466,7 @@ const GWCommandUI=(()=>{
       }
       const add=(name,detail,reason,action,c)=>{
         const row=document.createElement("div");row.className="cmdHit";
-        const b=mkButton(name,()=>{if(reason&&(!c||!prerequisite(c))){$("dialogError").textContent=reason;return}$("dialog").close();action()});
+        const b=mkButton(name,()=>{if(reason&&!c){$("dialogError").textContent=reason;return}$("dialog").close();action()});
         const small=document.createElement("small");small.textContent=reason||detail;b.append(small);
         if(reason)b.setAttribute("aria-description",reason);row.append(b);
         if(c){
@@ -439,7 +498,7 @@ const GWCommandUI=(()=>{
     $("dialog").addEventListener("close",()=>{if(!input.isConnected||!$("dialog").open)$("dialogBody").onkeydown=null},{once:true});
     render();input.focus();
   }
-  function keys(e){
+  function commandKeys(e){
     if(!p||e.defaultPrevented||e.isComposing||e.keyCode===229||$("dialog").open)return;
     if(!menu.hidden&&anchor&&menu.contains(e.target))return;
     if(e.target.matches("input,textarea,select,[contenteditable=true]")||e.altKey||e.metaKey||e.shiftKey)return;
@@ -448,7 +507,7 @@ const GWCommandUI=(()=>{
     const id=shortcut.get((e.ctrlKey?"ctrl+":"")+(k==="delete"?"del":k));
     if(id){e.preventDefault();close(true);run(id)}
   }
-  document.addEventListener("keydown",keys,true);
+  document.addEventListener("keydown",commandKeys,true);
   document.addEventListener("pointerdown",e=>{if(!menu.contains(e.target)&&!anchor?.contains(e.target))close()},true);
   document.addEventListener("focusin",e=>{if(anchor&&!menu.contains(e.target)&&e.target!==anchor)close()});
   window.addEventListener("resize",()=>close());
