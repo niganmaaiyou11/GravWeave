@@ -774,7 +774,7 @@ function composeMap(preset = null) {
     const {w,h} = spec(), width = stage.clientWidth, height = stage.clientHeight;
     if (width <= 24 || height <= 24) return;
     const ratio = Math.min((width-24)/w,(height-24)/h)*zoom;
-    const dx = Math.max(0,(w*ratio-width)/2+12), dy = Math.max(0,(h*ratio-height)/2+12);
+    const dx = Math.max(0,(w*ratio-width)/2+12), dy = Math.max(Math.min(80,h*ratio/3),(h*ratio-height)/2+12);
     offsetX = composerClamp(offsetX,-dx,dx);
     offsetY = composerClamp(offsetY,-dy,dy);
     sheet.style.width = w*ratio+"px";
@@ -820,8 +820,7 @@ function composeMap(preset = null) {
     const delta=e.deltaY*(e.deltaMode?16:1);
     if(e.ctrlKey) magnify(Math.exp(-composerClamp(delta,-160,160)*.0018),e);
     else if(!drag&&!pan&&!inlineFinish){
-      if(sheet.offsetHeight<=stage.clientHeight-22)fields.scrollTop+=delta;
-      else {offsetY-=delta;viewport();}
+      offsetY-=delta;viewport();
     }
   },{passive:false});
   stage.addEventListener("pointerdown",e=>{
@@ -896,11 +895,11 @@ function composeMap(preset = null) {
   const profileCache=new WeakMap();
   function graphic(k,frame) {
     if(k==="profile"&&frame){
-      const signature=JSON.stringify(frame.plot);
+      const signature=JSON.stringify([frame.plot,mode,linesOnly,displayLayer,visible.model]);
       const prev=profileCache.get(frame);
       if(prev?.signature===signature&&prev?.owner===p)return prev.svg;
       const series=[];
-      const text=vector(k,{...frame.plot,trim:true,collect:(id,label,pen)=>series.push({id,label,pen})});
+      const text=vector(k,{channel:frame.plot?.channel,model:frame.plot?.model,lines:frame.plot?.lines,legend:frame.plot?.legend,pens:frame.plot?.pens,trim:true,collect:(id,label,pen)=>series.push({id,label,pen})});
       const svg=new DOMParser().parseFromString(text,"image/svg+xml").documentElement;
       check(svg.localName==="svg","生成曲线失败");
       profileCache.set(frame,{signature,owner:p,svg,series});
