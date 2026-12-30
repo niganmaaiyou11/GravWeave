@@ -28,6 +28,7 @@ function mountLearningPanel(role,w){
   learningTools.set(role,w);
   for(const item of parts)w.document.body.appendChild(item);
   syncToolWindows();
+  if(role==="training")w.document.addEventListener("visibilitychange",()=>{if(!w.document.hidden&&current)drawTraining()});
   if(role==="library")library();
   if(role==="properties"&&current)inspect(find(selected));
   if(current&&(role==="training"||role==="results"))monitor();

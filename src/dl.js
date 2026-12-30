@@ -156,7 +156,7 @@ function renderBudgetBar(){
   const bar=$("budgetBar"),b=current?.budget||estimateBudget();
   if(!bar||!b){if(bar)bar.textContent="";return;}
   const last=current?.history?.at(-1);
-  const live=last?" · 实测 RSS "+(last.ramMiB?last.ramMiB.toFixed(0)+" MiB":"—")+(last.memory?" / 显存 "+last.memory.toFixed(0)+" MiB":""):"";
+  const live=last?" · 实测 RSS "+(last.ramMiB?last.ramMiB.toFixed(0)+" MiB":"—")+(last.memory?" / 峰值显存 "+last.memory.toFixed(0)+" MiB":""):"";
   bar.textContent="参数 "+b.paramsMiB+" · 优化器 "+b.optimizerMiB+" · 激活 "+b.activationMiB+" · 物理矩阵 "+b.matrixMiB+" · 样本 "+b.samplesMiB+" · 张量增量峰值 "+b.hostPeakMiB+" MiB"+(b.devicePeakMiB?" (GPU "+b.devicePeakMiB+" MiB)":"")+live+(b.advice?.length?" · 建议："+b.advice[0]:"");
   bar.className=b.overBudget||b.advice?.length?"warn":"";
   bar.title=b.advice?.join("\n")||bar.textContent;
@@ -671,29 +671,139 @@ function render(){
   if(!$("inspector").hidden)inspect(find(selected));
   if(typeof gwTranslateDom==="function")gwTranslateDom(dlLang(),document.body);
 }
-function monitor(){
-  const history=current.history.slice(-5000),plot=$("plot");plot.replaceChildren();
-  const fields=["loss","data","physics","cross","val"],colors=["#327ca8","#528776","#c58336","#a55e85","#8686c7"];
-  $("metrics").replaceChildren();
-  const raw=history.flatMap(h=>fields.map(k=>h[k]).filter(Number.isFinite));
-  const linear=raw.some(v=>v<=0);
-  $("scaleLabel").textContent=linear?toolText("损失　线性轴","Loss   linear"):toolText("损失　对数轴","Loss   log10");
-  const log=v=>linear?v:Math.log10(v);
-  const vals=raw.map(log);
-  const lo=Math.min(...vals,0),hi=Math.max(...vals,0);
-  fields.forEach((k,i)=>{
-    el($("metrics"),"span",["总损失  ","模型  ","物理  ","交叉  ","验证  "][i]).style.color=colors[i];
-    const line=document.createElementNS("http://www.w3.org/2000/svg","polyline");
-    line.style.cssText="stroke:"+colors[i]+";stroke-width:2;fill:none";
-    line.setAttribute("points",history.flatMap((r,j)=>!Number.isFinite(r[k])?[]:[j*490/Math.max(1,history.length-1),130-124*(log(r[k])-lo)/(hi-lo||1)].join(",")).join(" "));
-    if(history.some(r=>Number.isFinite(r[k])))plot.append(line);
-    if(i===0&&history.length){
-      for(const [y,text] of [[15,hi.toPrecision(3)],[128,lo.toPrecision(3)],[150,"轮次 "+history[0].epoch+" – "+history.at(-1).epoch]]){
-        const t=document.createElementNS("http://www.w3.org/2000/svg","text");
-        t.setAttribute("x",y===150?180:-45);t.setAttribute("y",y);t.setAttribute("fill","currentColor");t.textContent=text;plot.append(t);
-      }
+const hiddenMetrics=new Set();
+let trainingTimer, lastPaint=-Infinity, lockedStep=null, plottedHistory;
+function scheduleTraining(){
+  if(trainingTimer)return;
+  trainingTimer=setTimeout(drawTraining,Math.max(0,200-(performance.now()-lastPaint)));
+}
+function drawTraining(){
+  clearTimeout(trainingTimer);trainingTimer=null;
+  const plot=$("plot");
+  if(!current||!plot||plot.ownerDocument.hidden||!plot.getClientRects().length)return;
+  lastPaint=performance.now();
+  const all=current.history;
+  if(plottedHistory!==all){lockedStep=null;plottedHistory=all;}
+  const limit=Number($("plotRange").value),source=limit?all.slice(-limit):all;
+  const weighted=$("plotMetric").selectedIndex===2;
+  const history=weighted?source.map(r=>{
+    const row={...r};
+    for(const key of ["data","physics","smooth","cross"])
+      row[key]=Number.isFinite(r[key])&&r.weights?.[key]>0?r[key]*r.weights[key]:null;
+    return row;
+  }):source;
+  const validation=$("plotMetric").selectedIndex===1;
+  const specs=validation?[["val","验证 MSE","#8664b1"]]:[
+    ["loss","总损失","#2979b7"],["data","数据项","#24816a"],["physics","物理项","#ba711f"],
+    ["smooth","平滑项","#8664b1"],["cross","交叉项","#c45370"]
+   ].filter(([k])=>k==="loss"||history.some(r=>Number.isFinite(r[k])&&
+    (r.weights?r.weights[k]>0:!weighted&&(k==="data"?!plan.pinn:plan[k]>0))));
+  const metrics=$("metrics"),signature=specs.map(v=>v[0]).join(",");
+  if(metrics.dataset.keys!==signature){
+    metrics.dataset.keys=signature;metrics.replaceChildren();
+    for(const [key,name,color] of specs){
+      const b=button(metrics,name,()=>{
+        if(hiddenMetrics.has(key))hiddenMetrics.delete(key);else hiddenMetrics.add(key);
+        drawTraining();
+      });
+      b.style.setProperty("--series",color);
     }
-  });
+  }
+  specs.forEach(([k],i)=>metrics.children[i].setAttribute("aria-pressed",String(!hiddenMetrics.has(k))));
+  const series=specs.filter(([k])=>!hiddenMetrics.has(k));
+  plot.replaceChildren();
+  plot.onpointermove=plot.onpointerleave=plot.onclick=plot.onkeydown=null;
+  $("stepDetail").textContent="";$("stepValues").textContent="";
+  const svg=(tag,attrs,text)=>{
+    const node=plot.ownerDocument.createElementNS("http://www.w3.org/2000/svg",tag);
+    for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v);
+    if(text!=null)node.textContent=text;
+    plot.append(node);return node;
+  };
+  const label=(x,y,t,anchor="middle")=>svg("text",{x,y,fill:"currentColor","text-anchor":anchor},t);
+  let min=Infinity,max=-Infinity;
+  for(const r of history)for(const [k] of series)if(Number.isFinite(r[k])){
+    min=Math.min(min,r[k]);max=Math.max(max,r[k]);
+  }
+  if(min===Infinity){
+    $("scaleLabel").textContent="训练监控";
+    label(240,70,!history.length?"等待训练数据":!series.length?"请打开图例中的指标":validation?"未验证":"暂无有效指标");return;
+  }
+  const mode=$("plotScale").selectedIndex,log=mode!==1&&min>0;
+  $("scaleLabel").textContent=(validation?"验证集 MSE":"训练损失")+"　"+(log?"对数轴":mode!==1&&min<=0?"线性轴（含零或负值）":"线性轴");
+  const scale=v=>log?Math.log10(v):v;
+  let lo=scale(min),hi=scale(max);
+  if(lo===hi){const pad=log ? 0.1 : Math.abs(lo)*.05||.01;lo-=pad;hi+=pad;}
+  const first=history[0].epoch,last=history.at(-1).epoch;
+  const x=r=>last===first?245:490*(r.epoch-first)/(last-first),y=v=>132-124*(scale(v)-lo)/(hi-lo);
+  const fmt=v=>Number.isFinite(v)?String(+v.toPrecision(4)):"—";
+  for(let i=0;i<=4;i++){
+    const h=132-31*i,t=lo+(hi-lo)*i/4;
+    svg("line",{x1:0,x2:490,y1:h,y2:h,stroke:"var(--line-soft)"});
+    label(-6,h+4,fmt(log?10**t:t),"end");
+  }
+  const ticks=Math.min(5,last-first);
+  for(let i=0;i<=ticks;i++){
+    const epoch=first+Math.round(i*(last-first)/(ticks||1));label(x({epoch}),151,epoch);
+  }
+  label(245,174,"更新步");
+  for(const [k,,color] of series){
+    // Keep the first, minimum, maximum and last sample per pixel, in step order.
+    let path="",prev,bucket=-1,group=[];
+    const density=Math.max(1,plot.clientWidth)/595;
+    function flush(){
+      if(!group.length)return;
+      const keep=group.length<=4?group:Array.from(new Set([group[0],
+        group.reduce((a,b)=>a[k]<b[k]?a:b),group.reduce((a,b)=>a[k]>b[k]?a:b),
+        group.at(-1)])).sort((a,b)=>a.epoch-b.epoch);
+      for(const r of keep){
+        path+=(prev?"L":"M")+x(r)+","+y(r[k])+(prev?"":"h0");
+        prev=r;
+      }
+      group=[];
+    }
+    for(const r of history){
+      if(!Number.isFinite(r[k])){flush();prev=null;continue;}
+      const px=Math.floor(x(r)*density),before=group.at(-1)||prev;
+      if(before&&r.epoch!==before.epoch+1){flush();prev=null;}
+      if(px!==bucket){flush();bucket=px;}
+      group.push(r);
+    }
+    flush();
+    if(path)svg("path",{d:path,stroke:color,"stroke-width":2,"stroke-linecap":"round",fill:"none"});
+  }
+  const cursor=svg("line",{y1:5,y2:132,stroke:"currentColor","stroke-dasharray":"3 3",opacity:.55});
+  const pinned=()=>lockedStep===null?-1:history.findIndex(r=>r.epoch===lockedStep);
+  if(pinned()<0)lockedStep=null;
+  function show(i){
+    const r=history[i];
+    cursor.setAttribute("x1",x(r));cursor.setAttribute("x2",x(r));
+    $("stepValues").textContent=(lockedStep===null?"":"已锁定　")+"第 "+r.epoch+" 步　"+series.map(([k,name])=>name+" "+fmt(r[k])).join("　");
+    $("stepDetail").textContent=(r.validationCount===0?"未验证":"验证样本 "+(r.validationCount??"—"))+"　学习率 "+fmt(r.stepLr)+"　下一步 "+fmt(r.lr);
+  }
+  function nearest(e){
+    const px=new DOMPoint(e.clientX,e.clientY).matrixTransform(plot.getScreenCTM().inverse()).x;
+    let left=0,right=history.length-1;
+    while(left<right){const mid=(left+right)>>1;if(x(history[mid])<px)left=mid+1;else right=mid;}
+    return left&&px-x(history[left-1])<x(history[left])-px?left-1:left;
+  }
+  const follow=()=>show(lockedStep===null?history.length-1:pinned());
+  plot.onpointermove=e=>{if(lockedStep===null)show(nearest(e));};
+  plot.onpointerleave=follow;
+  plot.onclick=e=>{lockedStep=lockedStep===null?history[nearest(e)].epoch:null;plot.focus();follow();};
+  plot.onkeydown=e=>{
+    if(e.key==="Escape")lockedStep=null;
+    else if(["ArrowLeft","ArrowRight"].includes(e.key)){
+      const at=lockedStep===null?history.length-1:pinned();
+      lockedStep=history[Math.max(0,Math.min(history.length-1,at+(e.key==="ArrowLeft"?-1:1)))].epoch;
+    }else return;
+    e.preventDefault();follow();
+  };
+  follow();
+}
+for(const id of ["plotMetric","plotRange","plotScale"])$(id).onchange=drawTraining;
+function monitor(){
+  drawTraining();
   $("compare").replaceChildren();
   if(current.fault)drawFault(current.fault);
   if(!current.fault&&!baseline&&!tabs.some(t=>t.result))el($("compare"),"p",toolText("训练或推理后显示物性分布","Run training or inference to see results"));
@@ -939,10 +1049,10 @@ host.addEventListener("message",({data:d})=>{
   if(d.event==="status"){if(current?.pending&&/回退|内存不足|警告|未收敛/.test(d.text))current.pending.warnings.push(d.text);status(d.text);}
   if(d.event==="epoch"){
     current.history.push(d);
-    const mem=d.memory?("显存 "+d.memory.toFixed(0)+" MiB"+(d.cudaReserved?" / 保留 "+d.cudaReserved.toFixed(0):"")):("RSS "+(d.ramMiB?d.ramMiB.toFixed(0)+" MiB":"CPU"));
-    status("第 "+d.epoch+" 轮　Loss "+d.loss.toPrecision(5)+"　验证 "+d.val.toPrecision(4)+"　"+mem+(d.amp?"　AMP / 物理 FP32":""));
+    const mem=d.memory?("当前显存 "+(d.allocatedMiB??"—")+" MiB / 峰值 "+d.memory.toFixed(0)+" MiB"+(d.cudaReserved?" / 峰值保留 "+d.cudaReserved.toFixed(0):"")):("RSS "+(d.ramMiB?d.ramMiB.toFixed(0)+" MiB":"CPU"));
+    status("第 "+d.epoch+" 步　Loss "+d.loss.toPrecision(5)+"　"+(Number.isFinite(d.val)?"验证 MSE "+d.val.toPrecision(4):"未验证")+"　"+mem+(d.amp?"　AMP / 物理 FP32":""));
     renderBudgetBar();
-    if(current.history.length<30||current.history.length%10===0)monitor();
+    scheduleTraining();
   }
 });
 host.addEventListener("sharedbufferreceived",e=>{
@@ -953,7 +1063,7 @@ host.addEventListener("sharedbufferreceived",e=>{
     current.signature=modelSig(plan);busy=false;finishLearningRun("success");
     if(inSearch)searchResults.push({scheme:current,name:plan.name,lr:plan.lr,physics:plan.physics,smooth:plan.smooth,optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none",rmse:current.result.meta.errors?.[0],seconds:current.result.meta.seconds});
     render();monitor();
-    status("已完成　"+current.result.meta.epoch+" 轮　"+(current.trial?"可采用或放弃本次试跑":"结果可推回独立测线"));
+    status("已完成　"+current.result.meta.epoch+" 步　"+(current.trial?"可采用或放弃本次试跑":"结果可推回独立测线"));
     if(current.result.meta.batch.length)status("已完成 "+(1+current.result.meta.batch.length)+" 条剖面，当前预览第一条。推回将同时新增全部结果。");
     if(queue.length)return nextScan();
     if(inSearch){finishScan();status("扫描完成，请在结果分析中选择方案");return;}

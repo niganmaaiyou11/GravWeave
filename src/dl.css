@@ -155,3 +155,11 @@ footer{flex-wrap:wrap}
 
 #compare>.faultPanel{grid-column:1/-1}
 .faultTriptych{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px;margin:10px 0}
+
+.plotOptions,#metrics{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+#metrics button{border-bottom:3px solid var(--series);padding:4px 9px}
+#metrics button[aria-pressed=false]{border-bottom-color:var(--line);color:var(--muted);text-decoration:line-through}
+#stepValues,#stepDetail{font:13px/1.9 var(--font-mono);overflow-wrap:anywhere}
+#stepDetail{color:var(--muted)}
+#plot:focus-visible{outline:2px solid var(--accent)}
+#plot text{font-size:12px}

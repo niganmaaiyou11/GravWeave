@@ -1932,6 +1932,7 @@ def run(job,root,dll):
                     val_f=val_sum/max(1.0,denom_sum)
                 else:
                     val_f=0.0
+            step_lr=float(opt.param_groups[0]["lr"])
             history.append(loss.item())
             if sched is not None:
                 if sched_name=="plateau":sched.step(val_f if size>train else loss.item())
@@ -1945,17 +1946,20 @@ def run(job,root,dll):
                     bad_epochs+=1
                     if bad_epochs>=patience:
                         stopped_early=True
-                        emit("status",text=f"早停触发：第 {epoch} 轮停止，已恢复最佳第 {best_epoch} 轮权重")
+                        emit("status",text=f"早停触发：第 {epoch} 步停止，将恢复第 {best_epoch} 步权重")
             stopping=cancel.exists()
             if stopping or it==1 or epoch%10==0:
                 save_progress(recovery)
             emit("epoch",epoch=epoch,loss=loss.item(),data=data.item(),physics=physics.item(),smooth=smooth.item(),
-                 cross=cross.item(),val=val_f,lr=cur_lr,amp=use_amp,networkDtype=str(raw_model.dtype),physicsDtype=str(forward.dtype),
+                 cross=cross.item(),val=val_f if val_n else None,validationCount=val_n,stepLr=step_lr,lr=cur_lr,
+                 weights={"data":0 if physics_only else 1,"physics":plan["physics"],"smooth":plan["smooth"],
+                          "cross":plan["cross"] if output_mode=="scalar" and out_ch==2 else 0},
+                 allocatedMiB=round(torch.cuda.memory_allocated()/1048576,1) if device.type=="cuda" else None,amp=use_amp,networkDtype=str(raw_model.dtype),physicsDtype=str(forward.dtype),
                  memory=round(torch.cuda.max_memory_allocated()/1048576,1) if device.type=="cuda" else 0,
                  cudaReserved=round(torch.cuda.max_memory_reserved()/1048576,1) if device.type=="cuda" else 0,
                  ramMiB=process_rss_mib())
             if stopping:
-                emit("cancelled",epoch=epoch,message=f"已停止，第 {epoch} 轮可续训")
+                emit("cancelled",epoch=epoch,message=f"已停止，第 {epoch} 步可续训")
                 return
             if stopped_early:
                 break
