@@ -415,3 +415,6 @@ body.focus aside,body.focus .split,body.focus #drawer,body.focus #drawerbar{disp
   #paper .techPage .techFormula{font-family:"Cambria Math","Microsoft YaHei",sans-serif;background:#f5f5f5;padding:2mm 3mm;break-inside:avoid}
   #paper .techPage .techRef{font:9.5pt/1.4 "Times New Roman","Microsoft YaHei",serif;text-indent:-6mm;padding-left:6mm;break-inside:avoid}
 }
+
+#readout{flex-wrap:wrap;row-gap:2px;padding-block:4px}
+#readout span{white-space:normal;overflow-wrap:anywhere}

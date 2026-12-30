@@ -1234,6 +1234,30 @@ function draw(canvas=$("chart"),requested=view,options={}){
     track(cursorX);
   }
 }
+// Use the same primary curve as the plot. Never extrapolate beyond its stations.
+function profileReading(key,at){
+  const layer=view==="profile"&&displayLayer?processed[key]:null;
+  const rows=layer?.rows??(view==="res"?profile.delta[key]?.rows:null);
+  const unit=layer?.unit??units[key];
+  const label=symbols[key]+(layer?.step?" #"+(layer.index+1):"");
+  if(at==null){
+    const values=rows?rows.map(r=>r[1]):profile[key];
+    return {label,unit,range:limits(values)};
+  }
+  if(!rows)return {label,unit,value:profile[key][profile.indices.get(at)]};
+  if(!rows.length||at<rows[0][0]||at>rows.at(-1)[0])return {label,unit};
+  let lo=0,hi=rows.length-1;
+  while(lo<hi){
+    const mid=(lo+hi)>>1;
+    if(rows[mid][0]<at)lo=mid+1;else hi=mid;
+  }
+  const exact=rows[lo][0]===at;
+  const mix=exact?1:(at-rows[lo-1][0])/(rows[lo][0]-rows[lo-1][0]);
+  const sample=(a,b)=>exact?b:a+(b-a)*mix;
+  const h=layer?.knownSurface?layer.heights:null;
+  return {label,unit,value:sample(rows[lo-1]?.[1],rows[lo][1]),interpolated:!exact,
+    z:h?sample(h[lo-1],h[lo]):undefined};
+}
 function track(x){
   if(!p||!profile)return;
   cursorX=x;
@@ -1242,24 +1266,36 @@ function track(x){
   ctx.clearRect(0,0,overlay.width,overlay.height);
   const i=x==null?null:nearest(profile.x,x);
   const sig=typeof gwLoadSettings==="function"?gwLoadSettings().sigDigits:5;
-  let parts=[];
+  const en=document.documentElement.lang==="en",parts=[];
+  const at=i===null?null:profile.x[i];
+  const readings=new Map(plotChannels(view).map(k=>[k,profileReading(k,at)]));
   if(i!==null){
-    const at=profile.x[i];
     if(visible.crosshair!==false)for(const panel of panels){
       const px=panel.X(at);
-      if(px<panel.left||px>panel.right) continue;
+      if(px<panel.left||px>panel.right)continue;
       const isDark=document.body.classList.contains("night");
       line(ctx,px,panel.top,px,panel.bottom,isDark?"#7b8086":"#5e605c",1,[3,3]);
-      if(panel.key!=="model"&&view==="profile"&&!displayLayer){
-        ctx.beginPath();ctx.arc(px,panel.Y(profile[panel.key][i]),3.7,0,Math.PI*2);
-        ctx.fillStyle=panel.key==="grav"?(isDark?"#df6b58":"#b43b2a"):(isDark?"#6ba7d6":"#205b86");ctx.fill();ctx.strokeStyle=isDark?"#121416":"white";ctx.lineWidth=1.5;ctx.stroke();
-      }
+      const r=readings.get(panel.key);
+      if(view==="grid"||!Number.isFinite(r?.value))continue;
+      const py=panel.Y(r.value);
+      if(py<panel.top||py>panel.bottom)continue;
+      ctx.beginPath();ctx.arc(px,py,3.7,0,Math.PI*2);
+      ctx.fillStyle=panel.key==="grav"?(isDark?"#df6b58":"#b43b2a"):(isDark?"#6ba7d6":"#205b86");
+      ctx.fill();ctx.strokeStyle=isDark?"#121416":"white";ctx.lineWidth=1.5;ctx.stroke();
     }
-    parts=["地形线","x  <b>"+fmt(at)+" m</b>","高程  <b>"+fmt(profile.z[i])+" m</b>"];
-    for(const k of keys())parts.push(symbols[k]+'  <b>'+fmt(profile[k][i],sig)+' '+units[k]+'</b>');
+    parts.push("x  <b>"+fmt(at)+" m</b>");
+    if(!displayLayer||view!=="profile")parts.push((en?"Profile z":"测线高程")+"  <b>"+fmt(profile.z[i])+" m</b>");
+    for(const r of readings.values()){
+      const value=Number.isFinite(r.value)?fmt(r.value,sig)+" "+r.unit:(en?"No data":"无数据");
+      const height=Number.isFinite(r.z)?"　z "+fmt(r.z,2)+" m":"";
+      parts.push(r.label+"  <b>"+value+"</b>"+height+(r.interpolated?(en?" (interpolated)":"（插值）"):""));
+    }
   }else{
-    parts=[tool==="edit"?"拖动顶点　双击边插点　右键删点":tool==="new"?"单击添加顶点　Enter 完成":tool==="pan"?"拖动平移　滚轮缩放":(typeof gwTr==="function"?gwTr("移动鼠标联动读数"):"移动鼠标联动读数")];
-    if(tool==="read")for(const k of keys())parts.push(symbols[k]+'  <b>'+fmt(Math.min(...profile[k]),Math.max(3,sig-1))+' ~ '+fmt(Math.max(...profile[k]),Math.max(3,sig-1))+' '+units[k]+'</b>');
+    parts.push(tool==="edit"?"拖动顶点　双击边插点　右键删点":tool==="new"?"单击添加顶点　Enter 完成":tool==="pan"?"拖动平移　滚轮缩放":gwTr("移动鼠标联动读数"));
+    if(tool==="read")for(const r of readings.values()){
+      const digits=Math.max(3,sig-1);
+      parts.push(r.label+"  <b>"+fmt(r.range[0],digits)+" ~ "+fmt(r.range[1],digits)+" "+r.unit+"</b>");
+    }
   }
   $("readout").innerHTML=parts.map(v=>"<span>"+v+"</span>").join("");
 }
