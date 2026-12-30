@@ -316,7 +316,7 @@ function composeMap(preset = null) {
   if (typeof window.__composerCleanup === "function") {
     try { window.__composerCleanup(); } catch {}
   }
-  dialog("图件排版（PPT 式出图编辑器）", "", null, null, true);
+  dialog("图件排版", "", null, null, true);
   const dlg = $("dialog");
   dlg.style.width = "min(96vw, 1260px)";
   dlg.style.maxWidth = "96vw";
@@ -337,7 +337,11 @@ function composeMap(preset = null) {
   inlineTa.id = "composerInline";
   inlineTa.hidden = true;
   inlineTa.spellcheck = false;
-  stage.append(page, inlineTa);
+  // Keep viewport geometry off the SVG cloned for export.
+  const sheet = document.createElement("div");
+  sheet.id = "composerSheet";
+  sheet.append(page);
+  stage.append(sheet, inlineTa);
   const fields = document.createElement("div");
   fields.id = "layoutFields";
   editor.append(stage, fields);
@@ -750,6 +754,81 @@ function composeMap(preset = null) {
     })
   );
   toolbar.append(row1, row2);
+
+  const en = document.documentElement.lang === "en";
+  const tools = document.createElement("div"), percent = document.createElement("output");
+  tools.id = "composerZoom";
+  let zoom = 1, offsetX = 0, offsetY = 0, pan = null, hand = false;
+  function viewport() {
+    const {w,h} = spec(), width = stage.clientWidth, height = stage.clientHeight;
+    if (width <= 24 || height <= 24) return;
+    const ratio = Math.min((width-24)/w,(height-24)/h)*zoom;
+    const dx = Math.max(0,(w*ratio-width)/2+12), dy = Math.max(0,(h*ratio-height)/2+12);
+    offsetX = composerClamp(offsetX,-dx,dx);
+    offsetY = composerClamp(offsetY,-dy,dy);
+    sheet.style.width = w*ratio+"px";
+    sheet.style.height = h*ratio+"px";
+    sheet.style.transform = "translate("+offsetX+"px,"+offsetY+"px)";
+    percent.textContent = Math.round(zoom*100)+"%";
+    smaller.disabled = zoom <= .25;
+    larger.disabled = zoom >= 8;
+  }
+  function magnify(factor, event) {
+    if (drag || pan || inlineFinish) return;
+    const next = composerClamp(zoom*factor,.25,8);
+    const r = stage.getBoundingClientRect();
+    const x = event ? (event.clientX-r.left-r.width/2)*stage.offsetWidth/r.width : 0;
+    const y = event ? (event.clientY-r.top-r.height/2)*stage.offsetHeight/r.height : 0;
+    offsetX = x+(offsetX-x)*next/zoom;
+    offsetY = y+(offsetY-y)*next/zoom;
+    zoom = next;
+    viewport();
+  }
+  function fitPage() {
+    zoom = 1;
+    offsetX = offsetY = 0;
+    viewport();
+  }
+  const smaller = tbBtn("−",()=>magnify(.8),en?"Zoom out":"缩小");
+  const larger = tbBtn("+",()=>magnify(1.25),en?"Zoom in":"放大");
+  for (const b of [smaller,larger]) b.setAttribute("aria-label",b.title);
+  const move = tbBtn(en?"Pan":"平移",()=>{
+    hand = !hand;
+    stage.classList.toggle("hand",hand);
+    move.setAttribute("aria-pressed",String(hand));
+  });
+  move.setAttribute("aria-pressed","false");
+  const hint = document.createElement("span");
+  hint.textContent = en?"Wheel to zoom · Middle drag to pan":"滚轮缩放　中键拖动平移";
+  tools.append(smaller,percent,larger,tbBtn(en?"Fit page":"适合整页",fitPage),move,hint);
+  editor.append(tools);
+  stage.addEventListener("wheel",e=>{
+    if (e.target===inlineTa || !e.deltaY) return;
+    e.preventDefault();
+    e.stopPropagation();
+    magnify(Math.exp(-composerClamp(e.deltaY*(e.deltaMode?16:1),-160,160)*.0018),e);
+  },{passive:false});
+  stage.addEventListener("pointerdown",e=>{
+    if (e.target===inlineTa||drag||pan) return;
+    if (e.button!==1 && !(e.button===0&&(hand||e.target===stage))) return;
+    e.stopPropagation();e.preventDefault();
+    inlineFinish?.(true);
+    const r = stage.getBoundingClientRect();
+    pan = {id:e.pointerId,x:e.clientX,y:e.clientY,sx:stage.offsetWidth/r.width,sy:stage.offsetHeight/r.height,offsetX,offsetY};
+    stage.setPointerCapture(e.pointerId);
+    stage.classList.add("panning");
+  },true);
+  stage.onpointermove = e=>{
+    if (pan?.id!==e.pointerId) return;
+    offsetX = pan.offsetX+(e.clientX-pan.x)*pan.sx;
+    offsetY = pan.offsetY+(e.clientY-pan.y)*pan.sy;
+    viewport();
+  };
+  stage.onlostpointercapture = e=>{
+    if (pan?.id===e.pointerId) {pan=null;stage.classList.remove("panning");}
+  };
+  const observer = new ResizeObserver(viewport);
+  observer.observe(stage);
 
   function syncToolbarState() {
     undoBtn.disabled = !undoStack.length;
@@ -1255,7 +1334,10 @@ function composeMap(preset = null) {
     $("dialogError").textContent = "";
     const sp = spec();
     page.setAttribute("viewBox", `0 0 ${sp.w} ${sp.h}`);
-    page.style.aspectRatio = `${sp.w}/${sp.h}`;
+    if (sheet.dataset.paper !== (doc.paper || "A4-P")) {
+      sheet.dataset.paper = doc.paper || "A4-P";
+      fitPage();
+    }
     const defs = node("defs");
     page.replaceChildren(defs, node("rect", { width: sp.w, height: sp.h, fill: "white" }), node("rect", { x: 10, y: 10, width: sp.w - 20, height: sp.h - 20, stroke: "#0f172a", "stroke-width": 1.2, fill: "none" }));
     doc.frames.forEach((f, i) => {
@@ -1349,6 +1431,7 @@ function composeMap(preset = null) {
 
   const position = e => new DOMPoint(e.clientX, e.clientY).matrixTransform(page.getScreenCTM().inverse());
   page.onpointerdown = e => {
+    if (e.button !== 0 || pan) return;
     const pt = position(e);
     const hName = typeof e.target.dataset?.handle === "string" ? e.target.dataset.handle : null;
     if (hName && e.target.dataset?.owner) {
@@ -1477,6 +1560,8 @@ function composeMap(preset = null) {
   const cleanup = () => {
     document.removeEventListener("keydown", onKey, true);
     dlg.removeEventListener("close", cleanup);
+    observer.disconnect();
+    dlg.style.height = "";
     dlg.style.maxWidth = "";
     if (window.__composerCleanup === cleanup) window.__composerCleanup = null;
   };

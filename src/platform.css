@@ -300,13 +300,27 @@ body.focus aside,body.focus .split,body.focus #drawer,body.focus #drawerbar{disp
 #composerToolbar{display:flex;flex-direction:column;gap:5px;background:var(--panel,#f4f2ec);border:1px solid var(--line-soft,#dcd8ce);border-radius:3px;padding:6px 8px}
 #composerToolbar .ctb-row{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 #composerToolbar button,#composerToolbar select{height:26px;font-size:11.5px;padding:0 7px;width:auto}
-#layoutEditor{display:grid;grid-template-columns:minmax(320px,1fr) 268px;gap:12px;align-items:start}
-#layoutStage{position:relative;display:flex;align-items:center;justify-content:center;background:var(--chrome,#eae7df);border:1px solid var(--line,#c9c4b8);border-radius:3px;padding:10px;min-height:56vh;max-height:66vh;overflow:hidden}
-#layoutPage{background:#fff;display:block;width:auto;height:auto;max-width:100%;max-height:62vh;aspect-ratio:9/13;touch-action:none;border:1px solid #8a867c;box-shadow:none}
+#dialog[open]:has(#composerStudio){height:90vh;min-width:min(720px,96vw);min-height:min(450px,90vh);resize:both;display:flex;flex-direction:column}
+#dialogBody:has(#composerStudio){flex:1;min-height:0;max-height:none;padding:10px 16px}
+#composerStudio{height:100%}
+#composerToolbar{max-height:30%;overflow:auto;flex:none}
+#layoutEditor{display:grid;grid-template-columns:minmax(300px,1fr) 268px;grid-template-rows:minmax(0,1fr) auto;gap:5px 12px;flex:1;min-height:220px;container-type:inline-size}
+#layoutStage{position:relative;display:flex;align-items:center;justify-content:center;background:var(--chrome);border:1px solid var(--line);border-radius:3px;overflow:hidden;touch-action:none;user-select:none}
+#composerSheet{flex:none;outline:1px solid #8a867c}
+#layoutPage{background:#fff;display:block;width:100%;height:100%;touch-action:none}
 #layoutPage>g{cursor:move}
+#layoutStage.hand :is(#layoutPage,#layoutPage *){cursor:grab!important}
+#layoutStage.panning,#layoutStage.panning #layoutPage *{cursor:grabbing!important}
+#composerZoom{grid-column:1;grid-row:2;display:flex;align-items:center;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:2px}
+#composerZoom button{height:26px;min-width:26px;padding:0 7px;font-size:12px}
+#composerZoom button[aria-pressed=true]{background:var(--primary)!important;color:var(--ink-inv)!important}
+#composerZoom output{font:12px var(--font-mono);width:44px;text-align:center}
+#composerZoom span{font-size:11px;color:var(--muted);margin:0 8px}
+#layoutFields{grid-column:2;grid-row:1/3}
+@container (max-width:750px){#composerZoom span{display:none}}
 #composerInline{position:absolute;z-index:20;margin:0;padding:3px 6px;resize:none;background:#fffffffa;border:2px solid var(--primary,#1b4d5c);border-radius:3px;color:#1d1f21;line-height:1.25}
 #composerInline[hidden]{display:none}
-#layoutFields{display:grid;grid-template-columns:1fr 1fr;gap:7px;min-width:0;max-height:66vh;overflow-y:auto;padding-right:2px}
+#layoutFields{display:grid;grid-template-columns:1fr 1fr;gap:7px;min-width:0;min-height:0;overflow-y:auto;padding-right:2px}
 #layoutFields .wide{grid-column:1/-1}
 #layoutFields .cf-title{font-weight:600;color:var(--primary,#1b4d5c);border-bottom:1px solid var(--line-soft,#dcd8ce);padding-bottom:4px;font-size:12.5px}
 #layoutFields .cf-inline{display:flex;gap:4px;align-items:center}
