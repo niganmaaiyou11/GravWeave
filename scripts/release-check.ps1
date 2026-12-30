@@ -3,7 +3,7 @@
 # workflow CLI, two-version differential upgrade -> simulated failure rollback -> upgrade ->
 # explicit rollback -> uninstall (verifying real file hashes at every step and leaving user data & shortcuts intact).
 param(
-    [string]$ZipPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.2.8-win-x64.zip'),
+    [string]$ZipPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.2.9-win-x64.zip'),
     [string]$PreviousZip = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.2.7-win-x64.zip'),
     [string]$ExePath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave.exe')
 )
@@ -12,7 +12,8 @@ Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     node scripts/verify-workbench.js
     if($LASTEXITCODE){throw 'Workbench command or window registry verification failed'}
-    & pwsh -NoProfile -File tests/windows-check.ps1
+    $shell = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell.exe' }
+    & $shell -NoProfile -ExecutionPolicy Bypass -File tests/windows-check.ps1
     if($LASTEXITCODE){throw 'Desktop IPC or localization check failed'}
     node scripts/verify-performance.js
     if ($LASTEXITCODE -ne 0) { throw 'Performance regression detected' }
@@ -79,7 +80,7 @@ try {
 
     # 2. Verify dist/GravWeave.exe matches ZIP GravWeave.exe
     $versionInfo=(Get-Item -LiteralPath $ExePath).VersionInfo
-    if($versionInfo.ProductVersion -ne "beta v0.2.8" -or $versionInfo.FileVersion -ne "0.2.8.0"){throw "EXE product / file version mismatch"}
+    if($versionInfo.ProductVersion -ne "beta v0.2.9" -or $versionInfo.FileVersion -ne "0.2.9.0"){throw "EXE product / file version mismatch"}
     Write-Output "PASS: $($versionInfo.ProductVersion) / $($versionInfo.FileVersion)"
     $distHash = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToLowerInvariant()
     $zipExeHash = Get-ZipFileHash $ZipPath 'GravWeave.exe'
@@ -109,7 +110,7 @@ try {
     [IO.File]::WriteAllText($userMarker, 'keep-me')
     $caughtExpected = $false
     try {
-        & $InstallScript -Mode install -ZipPath $v2Zip -TargetDir $appDir -Version '0.2.8-beta' -SimulateFailure | Out-Host
+        & $InstallScript -Mode install -ZipPath $v2Zip -TargetDir $appDir -Version '0.2.9-beta' -SimulateFailure | Out-Host
     } catch {
         if ($_.Exception.Message -match 'Simulated post-extract verification failure') { $caughtExpected = $true }
         else { throw }
@@ -122,13 +123,13 @@ try {
     Write-Output 'PASS: upgrade failure rolled back all 8 real v1 file hashes and preserved user marker'
 
     # 7. Normal upgrade v1 -> v2 verifies version AND real v2 hashes
-    & $InstallScript -Mode install -ZipPath $v2Zip -TargetDir $appDir -Version '0.2.8-beta' | Out-Host
+    & $InstallScript -Mode install -ZipPath $v2Zip -TargetDir $appDir -Version '0.2.9-beta' | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'v2 upgrade failed' }
     $metaUp = Get-Content -LiteralPath (Join-Path $appDir 'install-meta.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($metaUp.version -ne '0.2.8-beta') { throw "Upgrade version mismatch: $($metaUp.version)" }
+    if ($metaUp.version -ne '0.2.9-beta') { throw "Upgrade version mismatch: $($metaUp.version)" }
     Assert-InstalledHashes $appDir $v2Zip
     $newSdk = '{"action":"version"}' | & node (Join-Path $appDir 'sdk\workflow.cjs')
-    if ($LASTEXITCODE -or ($newSdk | ConvertFrom-Json).version -ne '0.2.8-beta') { throw 'Installed SDK did not upgrade' }
+    if ($LASTEXITCODE -or ($newSdk | ConvertFrom-Json).version -ne '0.2.9-beta') { throw 'Installed SDK did not upgrade' }
     if (-not (Test-Path -LiteralPath $userMarker)) { throw 'Upgrade deleted user marker' }
     Write-Output 'PASS: upgrade to v2 verified version and all 9 real v2 file hashes'
 

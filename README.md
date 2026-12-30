@@ -1,16 +1,22 @@
 # GravWeave
 
-**beta v0.2.8 · Windows x64**　重力、磁法与二维地震桌面工作台
+**beta v0.2.9 · Windows x64**　重力、磁法与二维地震桌面工作台
 
 GravWeave 在本地工区中管理测线、测网和地质模型。可以从实测数据开始做改正、延拓、反演和制图，也可以先搭建合成模型，对照原场、预测场与残差。
 
-[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.7-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.7-beta/GravWeave-beta-v0.2.7-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
+[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.9-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.9-beta/GravWeave-beta-v0.2.9-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
 
 [查看 beta v0.3.0 更新预览](#beta-v030-更新预览)
 
-## v0.2.8 RC1 本地开发版
+## v0.2.9 更新
 
-本轮集中核验算法、系统集成与交付可靠性。公开下载仍为 v0.2.7。
+- 上下延拓可从原始曲线或已有结果继续计算。选择「仅曲线」可查看原场与延拓结果，图例同步显示线型和颜色。
+- 图件排版支持单独选取剖面图、调整曲线样式和颜色。滚轮上下滚动，Ctrl 加滚轮缩放。
+- 训练监控区分训练步、加权损失贡献和验证集均方误差。菜单提示说明缺失的输入条件。
+
+## 随本版提供的 v0.2.8 功能
+
+本轮集中核验算法、系统集成与交付可靠性。
 
 - 进入「帮助 → 任务与诊断 → 后台任务与脱敏诊断」，选择「本机算法自检」。自检使用合成圆柱和棱柱，输出最大绝对差、RMS 及容差。可选 CUDA 对照、保存 JSON 摘要或复制反馈模板。CPU 单独通过不代表 GPU 已验证。
 - 运行 `GravWeave.exe --safe-mode` 可跳过已保存的原生窗口位置并禁用外部学习插件。可追加一个工区路径。退出后正常启动即可恢复之前的窗口布局。设置的「关于」页显示安装方式和安全模式，配置、地震缓存及日志目录可直接打开。
@@ -219,7 +225,7 @@ npm run build
 
 使用 `scripts/validate-survey.py` 时，`peakShiftMetres` 表示同一组网格范围内的留出测点中，实测与预测最大值所在位置的平面距离。邻域扩大可能改变预测峰的排名。结合 `predictedPeakMargin`（前两名预测差值）和 `predictedAtObservedMax`（实测最大值位置的预测值）判断局部平滑程度。
 
-程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明、`notices/SBOM.json` 及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.2.8-win-x64.zip`。
+程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明、`notices/SBOM.json` 及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.2.9-win-x64.zip`。
 
 ~~~powershell
 .\scripts\install.ps1 -VerifyOnly
@@ -259,6 +265,6 @@ npm run build
 
 ## 产品声明
 
-GravWeave beta v0.2.8 为 Windows 测试版本，适用于教学、科研原型和勘探数据初步分析。位场反演具有多解性，正式成果应结合独立观测、地质资料和专业复核。建议保留原始数据及可追溯的工区备份。
+GravWeave beta v0.2.9 为 Windows 测试版本，适用于教学、科研原型和勘探数据初步分析。位场反演具有多解性，正式成果应结合独立观测、地质资料和专业复核。建议保留原始数据及可追溯的工区备份。
 
 第三方组件依各自许可使用，详见 notices/。本仓库供公开查阅，未另行授予本项目代码的商业分发许可。产品名称与版本不代表第三方机构对结果的认可或认证。
