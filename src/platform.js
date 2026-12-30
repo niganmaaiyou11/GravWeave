@@ -154,6 +154,23 @@ function platformUpdate(stageOnly=false){
     }else activateLine(chooser.value);
   };
   tree.append(chooser);
+  if(layerKeys().length){
+    const source=document.createElement("select");
+    const en=document.documentElement.lang==="en";
+    source.id="profileSource";
+    source.setAttribute("aria-label",en?"Profile display source":"剖面显示来源");
+    source.title=en?"Display only. Processing inputs are unchanged.":"只切换剖面显示，不改变处理输入";
+    source.add(new Option(en?"Model prediction":"显示模型正演","model"));
+    const hasSteps=layerKeys().some(k=>processed[k]?.previous);
+    source.add(new Option(hasSteps?(en?"Processed curves":"显示处理曲线"):(en?"Observations":"显示原始观测"),"data"));
+    source.value=displayLayer?"data":"model";
+    source.onchange=()=>{
+      if(source.value==="data")showProcessingResults();
+      else{displayLayer=false;view="profile";switchView("profile");setStage(2);refresh();}
+      $("profileSource")?.focus({preventScroll:true});
+    };
+    tree.append(source);
+  }
   if(pending.length)tree.append(mkButton("载入剩余 "+pending.length+" 条测线",async()=>{
     const origin=p.id,db=lazyDb;
     try{for(const l of pending){if(lazyDb!==db)return;await fetchDbLine(l.id);}activateLine(origin);}

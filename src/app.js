@@ -168,8 +168,13 @@ function limits(data){
 }
 function workspaceData(){
   const {lines=[],...line}=p;
+  const records=[p,...lines].map(item=>{
+    const profileView=GWWorkspaceView.profileFor(item);
+    const record=item===p?line:item;
+    return profileView?{...record,profileView}:record;
+  });
   return {version:2, meta:{name:p.name,crs:p.crs||"本地直角坐标",createdAt:p.createdAt,conventions:{zUp:true,gDown:true,magUnit:"nT"}},
-    surveys:{activeLineId:p.id,lines:[line,...lines]},scenarios:p.snapshots||[]};
+    surveys:{activeLineId:p.id,lines:records},scenarios:p.snapshots||[]};
 }
 function migrate(data){
   if(data.version===2){
@@ -502,9 +507,13 @@ function load(data) {
   data=syncPolyModels(data);
   checkOverlap(data);processData(data);
   appJobQueue.setWorkspaceEpoch(appJobQueue.workspaceEpoch+1);
-  zScale={};customLimits={};inversion=null;displayLayer=false;
-  activeStage=2;
-  document.querySelectorAll("#flow .stage").forEach((el,i)=>el.classList.toggle("on",i===activeStage));
+  zScale={};customLimits={};inversion=null;
+  GWWorkspaceView.restoreProfile(data);
+  activeStage=displayLayer?1:2;
+  document.querySelectorAll("#flow .stage").forEach((el,i)=>{
+    el.classList.toggle("on",i===activeStage);
+    el.setAttribute("aria-pressed",String(i===activeStage));
+  });
   $("drawer").hidden=true;
   document.body.classList.remove("atHub");$("hub").replaceChildren();
   p=data;selected=0;ref=null;undo=[];redo=[];domain=null;view="profile";tool="read";draft=[];

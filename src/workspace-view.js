@@ -1,19 +1,41 @@
 "use strict";
-// View state is transient and keyed by line only within the current project.
+// Only profile preferences travel with a line. Camera and panel geometry stay local.
 const GWWorkspaceView=(()=>{
   const states=new Map(), tr=(a,b)=>document.documentElement.lang==="en"?b:a;
   let activePanel=()=>"profile",pendingCamera=null,showLayers=false;
   function attach(select,getActive){switchView=select;activePanel=getActive}
   function reset(){states.clear();pendingCamera=null;showLayers=false;renderVolume?.resetLine?.()}
+  function profileFor(line){
+    const state=line===p?{mode,linesOnly,displayLayer}:states.get(line.id);
+    if(!state)return line.profileView;
+    return {version:1,mode:state.mode,linesOnly:state.linesOnly,source:state.displayLayer?"data":"model"};
+  }
+  function restoreProfile(line){
+    const v=line.profileView;
+    const valid=v?.version===1&&["g","m","both"].includes(v.mode)&&
+      typeof v.linesOnly==="boolean"&&["data","model"].includes(v.source);
+    const available=["grav","mag"].filter(k=>line.obs[k]);
+    const enabled=available.filter(k=>line.pipeline.some(s=>s.enabled&&s.key===k));
+    // Older processed surveys with no model otherwise reopen as a flat zero line.
+    displayLayer=valid?v.source==="data"&&available.length>0:!line.bodies.length&&enabled.length>0;
+    linesOnly=valid&&v.linesOnly;
+    if(valid)mode=v.mode;
+    else if(displayLayer)mode=enabled.length===2?"both":enabled[0]==="grav"?"g":"m";
+    view="profile";
+  }
   function save(){
-    states.set(p.id,{panel:activePanel(),domain:domain?.slice(),zScale:clone(zScale),selected,mode,view,displayLayer,
+    states.set(p.id,{panel:activePanel(),domain:domain?.slice(),zScale:clone(zScale),selected,mode,view,displayLayer,linesOnly,activeStage,
       camera:renderVolume?.capture?.(p.id)||pendingCamera,collapsed:[...foldedGroups],sheet,drawer:!$("drawer").hidden,
       planeDisplay,planeLines,planeRelief,visible:{...visible},track:$("surveyLayer")?.value});
   }
   function restore(){
     const saved=states.get(p.id);
     restorePlaneView();
-    if(!saved){redrawAux();return}
+    if(!saved){
+      restoreProfile(p);
+      setStage(displayLayer?1:2);
+      redrawAux();refresh();return;
+    }
     const [lo,hi]=extent;
     if(saved.domain){
       const a=Math.max(lo,saved.domain[0]),b=Math.min(hi,saved.domain[1]);
@@ -21,7 +43,7 @@ const GWWorkspaceView=(()=>{
     }
     zScale=saved.zScale;mode=saved.mode;view=saved.view;
     selected=Math.max(0,Math.min(saved.selected,p.bodies.length-1));
-    displayLayer=saved.displayLayer;
+    displayLayer=saved.displayLayer;linesOnly=saved.linesOnly;
     foldedGroups.clear();for(const item of saved.collapsed)foldedGroups.add(item);
     Object.assign(visible,saved.visible);
     sheet=saved.sheet;$("drawer").hidden=!saved.drawer;
@@ -29,6 +51,7 @@ const GWWorkspaceView=(()=>{
     if(p.plane&&(saved.planeDisplay!=="power"||p.plane.power))planeDisplay=saved.planeDisplay;
     if(saved.track&&$("surveyLayer"))$("surveyLayer").value=saved.track;
     pendingCamera=saved.camera;
+    setStage(saved.activeStage);
     switchView(saved.panel);
     buildPanel();refresh();
   }
@@ -86,5 +109,5 @@ const GWWorkspaceView=(()=>{
     }
     drawBody();
   }
-  return {attach,reset,save,restore,restoreCamera,render,active:()=>activePanel()};
+  return {attach,reset,save,restore,restoreCamera,profileFor,restoreProfile,render,active:()=>activePanel()};
 })();
