@@ -146,7 +146,7 @@ body.focus aside,body.focus .split,body.focus #drawer,body.focus #drawerbar{disp
 @media(max-width:1150px){#menus button{padding:0 4px;font-size:12px}#project{display:none}header strong{display:none}.tools button{font-size:0;gap:0}#lockRatio,#zoom{font-size:12px}.readout{font-size:12px;gap:6px}.readout b{font-size:12px}#right{width:220px}#left{width:215px}#inspect .formgrid{gap:6px}.actionrow button{font-size:12px;padding:0 4px}}
 @media(max-height:760px){#flow{height:37px}header{min-height:42px}nav{min-height:37px}.tools{height:34px}#drawerbar{height:26px}section{padding:8px 10px}#fields,.formgrid{gap:6px}#fields input,.formgrid input{height:27px}}
 @media print{
- @page{size:A4;margin:15mm}
+ @page{size:A4;margin:15mm;background:white}
  :root,html,body,body.night{height:auto;min-width:0;display:block;overflow:visible;background:white!important}
  body>*:not(#paper){display:none!important}
  #paper{display:block!important;color:#000}
@@ -388,3 +388,30 @@ body.focus aside,body.focus .split,body.focus #drawer,body.focus #drawerbar{disp
 .plotWheel{width:92px;aspect-ratio:1;border-radius:50%;touch-action:none;cursor:crosshair;background:radial-gradient(circle closest-side,white,transparent),conic-gradient(red,yellow,lime,cyan,blue,magenta,red)}
 #layoutFields .plotPicker input{padding:0;accent-color:var(--primary)}
 #layoutFields{align-content:start}
+
+@media print{
+  html:root:has(.technicalReport),html:root body:has(.technicalReport){background:white!important;color-scheme:light}
+  #paper .technicalReport{font:10pt/1.55 "Microsoft YaHei","Segoe UI",sans-serif;color:black;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  #paper .techPage+.techPage{break-before:page}
+  #paper .techBar{display:flex;justify-content:space-between;align-items:baseline;font-size:9pt;letter-spacing:.6pt;border-bottom:1.3pt solid black;padding-bottom:2.3mm}
+  #paper .techPage h2{font-size:19pt;line-height:1.3;margin:5mm 0 1.5mm;color:black}
+  #paper .techPage h3{font-size:11.5pt;border-bottom:.6pt solid #999;padding-bottom:1mm;margin:4.5mm 0 2mm;break-after:avoid}
+  #paper .techPage p{font-size:10pt;line-height:1.55;margin:1.8mm 0;orphans:2;widows:2}
+  #paper .techPage .techMeta{font-size:9.5pt;margin:0 0 4mm}
+  #paper .techMetrics{display:grid;grid-template-columns:repeat(3,1fr);background:#f2f4f4;padding:2.8mm 0;break-inside:avoid}
+  #paper .techMetrics div{padding:0 4mm}
+  #paper .techMetrics div+div{border-left:.6pt solid #bbb}
+  #paper .techMetrics b{display:block;font-size:11pt}
+  #paper .techPage figure{margin:4mm 0 3mm;break-inside:avoid}
+  #paper .techPage figure svg{display:block;width:100%;height:auto;max-height:136mm}
+  #paper .techPage svg text{fill:black}
+  #paper .techPage figcaption{text-align:center;font-size:9pt;margin-top:1.5mm}
+  #paper .techPage :is(th,td){background:white;color:black;border:none;border-bottom:.5pt solid #ddd;padding:.7mm 1.4mm;font-size:9pt}
+  #paper .techPage th{border-block:1pt solid black;font-weight:600}
+  #paper .techPage tr:last-child td{border-bottom:1pt solid black}
+  #paper .techPage :is(td,th):nth-child(2){text-align:left}
+  #paper .techPage .summary{border-color:#555;background:#f5f5f5;padding:1mm 3mm;break-inside:avoid}
+  #paper .techPage .techStep{border-bottom:.5pt solid #ddd;padding:1mm 0;break-inside:avoid}
+  #paper .techPage .techFormula{font-family:"Cambria Math","Microsoft YaHei",sans-serif;background:#f5f5f5;padding:2mm 3mm;break-inside:avoid}
+  #paper .techPage .techRef{font:9.5pt/1.4 "Times New Roman","Microsoft YaHei",serif;text-indent:-6mm;padding-left:6mm;break-inside:avoid}
+}

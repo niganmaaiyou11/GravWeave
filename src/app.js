@@ -1023,8 +1023,8 @@ function draw(canvas=$("chart"),requested=view,options={}){
   const linePlot=requested==="profile"&&(options.lines??linesOnly);
   const kinds=plotChannels(requested,options);
   if(options.model??visible.model)kinds.push("model");
-  const w=exporting?1320:plot.clientWidth;
-  const h=exporting?kinds.length*315+(options.trim?10:65):plot.clientHeight;
+  const w=exporting?(options.width||1320):plot.clientWidth;
+  const h=exporting?kinds.length*(options.rowHeight||315)+(options.trim?10:65):plot.clientHeight;
   const dpr=exporting?(p.dpi||300)/120:window.devicePixelRatio;
   const ctx=canvas.vector||surface(canvas,w,h,dpr);
   ctx.fillStyle=ctx.dark?"#121416":"#ffffff";ctx.fillRect(0,0,w,h);
@@ -1044,7 +1044,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
     const rowHeight=available*rowWeights[idx]/weightSum;
     let top=start+(compact?27:35);
     const bottom=start+rowHeight-10;
-    const layer=!model&&requested==="profile"&&displayLayer&&processed[key];
+    const layer=!model&&requested==="profile"&&(options.processed??displayLayer)&&processed[key];
     const unit=layer?layer.unit:units[key];
     const continuing=layer&&["up","down"].includes(layer.step?.op);
     const overlays=[];

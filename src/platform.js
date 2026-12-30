@@ -666,11 +666,11 @@ function exportProcess(){
 }
 function vector(requested=view,options={}){
   const n=plotChannels(requested,options).length+Number(options.model??visible.model);
-  const height=n*315+(options.trim?10:65);
-  const ctx=new libs.Context(1320,height);
+  const width=options.width||1320,height=n*(options.rowHeight||315)+(options.trim?10:65);
+  const ctx=new libs.Context(width,height);
   draw({vector:ctx},requested,options);
   const svg=ctx.getSvg();
-  svg.setAttribute("viewBox","0 0 1320 "+height);
+  svg.setAttribute("viewBox","0 0 "+width+" "+height);
   for(const line of svg.querySelectorAll("path")){
     if(line.getAttribute("fill")?.startsWith("url(")&&!line.getAttribute("d")?.trim().endsWith("Z"))
       line.setAttribute("fill","none");
@@ -691,16 +691,66 @@ function insertGraphic(parent,svg){
 }
 function resultReport(paper){
   const [inc,dec,f,az]=p.field;
-  reportElement(paper,"h2",p.name+"　"+p.lineName+"　GravWeave技术报告");
-  reportElement(paper,"p","测线 "+extent.map(x=>fmt(x)).join(" 至 ")+" m，地形测点 "+p.terrain.length+
-    " 个，计算高度为地表以上 "+(p.height||0)+" m。高程向上、重力向下取正。");
-  reportElement(paper,"p","地磁倾角 "+fmt(inc)+"°，偏角 "+fmt(dec)+"°，总场 "+fmt(f)+" nT，测线方位角 "+fmt(az)+"°。"+
-    "重力与磁力背景偏移分别为 "+(p.offset?.[0]||0)+" mGal、"+(p.offset?.[1]||0)+" nT。");
+  const root=reportElement(paper,"div","","technicalReport");
+  const section=(name)=>{
+    const page=reportElement(root,"div","","techPage");
+    const bar=reportElement(page,"div","","techBar");
+    reportElement(bar,"b","GRAVWEAVE    /    重磁技术报告");
+    reportElement(bar,"span",new Date().toLocaleDateString("sv-SE"));
+    reportElement(page,"h2",String(root.children.length).padStart(2,"0")+"　"+name);
+    reportElement(page,"p",[p.name,p.lineName,p.crs||"本地坐标"].filter(Boolean).join("　 / 　"),"techMeta");
+    return page;
+  };
+  const metrics=(page,pairs)=>{
+    const list=reportElement(page,"div","","techMetrics");
+    for(const [label,value] of pairs){
+      const cell=reportElement(list,"div","");
+      reportElement(cell,"small",label);
+      reportElement(cell,"b",value);
+    }
+  };
+  const figure=(page,svg,caption)=>{
+    const box=reportElement(page,"figure","");
+    insertGraphic(box,svg);
+    reportElement(box,"figcaption",caption);
+  };
+  const channels=keys().filter(k=>processed[k]?.previous);
+  if(channels.length){
+    const results=section("测线处理与异常分析");
+    metrics(results,[["测线范围",extent.map(x=>fmt(x)).join(" – ")+" m"],["处理通道",channels.map(k=>seriesNames[k]).join(" / ")],["启用步骤",p.pipeline.filter(s=>s.enabled&&channels.includes(s.key)).length]]);
+    for(const k of channels){
+      const data=processed[k],peak=limits(data.rows.map(r=>r[1]));
+      figure(results,vector("profile",{channel:k,model:false,trim:true,processed:true,width:850,rowHeight:channels.length===1?400:240}),seriesNames[k]+"　"+continuationLabel(data,false)+"　/　"+data.rows.length+" 个测点");
+      const where=v=>fmt(data.rows.find(r=>r[1]===v)[0],2);
+      reportElement(results,"p","极小值 "+fmt(peak[0],5)+" "+data.unit+"（测距 "+where(peak[0])+" m），极大值 "+fmt(peak[1],5)+" "+data.unit+"（测距 "+where(peak[1])+" m）。峰峰值 "+fmt(peak[1]-peak[0],5)+" "+data.unit+"。");
+    }
+    if(channels.length===1){
+      const data=processed[channels[0]];
+      reportElement(results,"h3","逐步统计　/　"+data.unit);
+      const stats=reportElement(results,"table","");
+      stats.createTHead().innerHTML="<tr><th>曲线</th><th>测点数</th><th>最小值</th><th>最大值</th><th>峰峰值</th></tr>";
+      const tbody=stats.createTBody();
+      for(const curve of [data.original,...data.curves].filter(c=>c.unit===data.unit)){
+        const [lo,hi]=limits(curve.rows.map(row=>row[1]));
+        const row=tbody.insertRow();
+        for(const value of [curveLabel(curve),curve.rows.length,fmt(lo,5),fmt(hi,5),fmt(hi-lo,5)])row.insertCell().textContent=value;
+      }
+    }
+    const history=channels.reduce((sum,k)=>sum+processed[k].curves.length,0)>6?section("处理步骤与输入来源"):results;
+    if(history===results)reportElement(results,"h3","处理步骤与输入来源");
+    for(const k of channels)for(const c of processed[k].curves){
+      const step=c.step,method=step.surface==="drape"?"沿地形等效源":step.surface==="fft"?"水平 FFT":"";
+      reportElement(history,"p",[seriesNames[k],curveLabel(c),"输入 "+curveLabel(c.parent),method,step.op==="down"?"α = "+(c.info.alpha??step.alpha??.0025):"",c.info.converged===false?"拟合未收敛":""].filter(Boolean).join("　 / 　"),"techStep");
+    }
+    if(channels.some(k=>processed[k].curves.some(c=>c.step.op==="down")))reportElement(history,"p","下延可能放大短波噪声。请结合点距、阻尼和端点效应复核局部峰值，目标面不得穿过异常源。","summary");
+  }
+  paper=section("正演曲线与构造模型");
+  metrics(paper,[["测线范围",extent.map(x=>fmt(x)).join(" – ")+" m"],["地形测点",p.terrain.length+" 个"],["仪器高度",(p.height||0)+" m"]]);
   const showModel=visible.model,layer=displayLayer;
   try{
     visible.model=true;
     displayLayer=false;
-    insertGraphic(paper,vector("profile"));
+    figure(paper,vector("profile",{trim:true,width:900,rowHeight:keys().length===1?246:180}),"正演异常与构造剖面　/　高程向上为正，重力向下为正");
     for(const k of keys()){
       const array=profile[k],[low,high]=limits(array);
       const x0=profile.x[array.indexOf(low)],x1=profile.x[array.indexOf(high)];
@@ -710,28 +760,42 @@ function resultReport(paper){
         " m），最大值 "+fmt(high,5)+" "+units[k]+"（x = "+fmt(x1)+" m）。"+fit,"summary");
     }
     const table=document.createElement("table");
-    table.innerHTML="<tr><th>编号</th><th>模型单元</th><th>Δρ (kg/m³)</th><th>"+(p.kind==="M"?"ΔM (A/m)":"Δχ (SI)")+"</th><th>走向 Y₁ / Y₂ (m)</th><th>状态</th></tr>";
+    table.createTHead().innerHTML="<tr><th>编号</th><th>模型单元</th><th>Δρ (kg/m³)</th><th>"+(p.kind==="M"?"ΔM (A/m)":"Δχ (SI)")+"</th><th>走向 Y₁ / Y₂ (m)</th><th>状态</th></tr>";
+    const tbody=table.createTBody();
     p.bodies.forEach((b,i)=>{
-      const tr=table.insertRow();
+      const tr=tbody.insertRow();
       for(const val of [i+1,b.name,fmt(b.rho),fmt(b[p.kind],6),b.half?b.half.join(" / "):"二维无限",b.active?"参与":"停用"])
         tr.insertCell().textContent=val;
     });
-    paper.append(table);
-    const next=reportElement(paper,"div","","report-page");
-    reportElement(next,"h2",p.name+"　全剖面异常场");
-    insertGraphic(next,vector("grid"));
+    if(p.bodies.length){
+      const modelPage=p.bodies.length>7?section("模型单元与物性参数"):paper;
+      if(modelPage===paper)reportElement(paper,"h3","模型单元与物性参数");
+      modelPage.append(table);
+    }
+    let next=section("全剖面异常场");
+    figure(next,vector("grid",{trim:true,width:870,rowHeight:keys().length===1?340:222}),"全剖面网格计算　/　高程单位 m");
     reportElement(next,"p","网格 "+grid.xs.length+" × "+grid.zs.length+"，高程范围 "+fmt(grid.zs[0])+" 至 "+fmt(grid.zs.at(-1))+
       " m。色标采用"+stretchLabels[gridStretch()]+"，超限值仅在图中饱和。全剖面包含单元内部的计算值，磁场在介质边界附近随采样位置变化。");
+    reportElement(next,"h3","网格统计与极值位置");
     for(const k of keys()){
       const [lo,hi]=limits(grid[k]);
-      reportElement(next,"p",seriesNames[k]+"网格范围　"+fmt(lo,5)+" 至 "+fmt(hi,5)+" "+units[k]+"。");
+      const pos=v=>{
+        const i=grid[k].indexOf(v);
+        return "x = "+fmt(grid.xs[i%grid.xs.length],2)+" m，z = "+fmt(grid.zs[Math.floor(i/grid.xs.length)],2)+" m";
+      };
+      reportElement(next,"p",seriesNames[k]+"　极小值 "+fmt(lo,5)+" "+units[k]+"（"+pos(lo)+"），极大值 "+fmt(hi,5)+" "+units[k]+"（"+pos(hi)+"）。","summary");
     }
-    reportElement(next,"h3","计算条件与数据来源");
+    next=section("计算条件与分析依据");
+    reportElement(next,"h3","数据来源与模型假设");
+    reportElement(next,"p","地磁倾角 "+fmt(inc)+"°，偏角 "+fmt(dec)+"°，总场 "+fmt(f)+" nT，测线方位角 "+fmt(az)+"°。重力与磁力背景偏移分别为 "+(p.offset?.[0]||0)+" mGal、"+(p.offset?.[1]||0)+" nT。");
     reportElement(next,"p","计算采用均匀物性多边形截面。二维模式假定走向无限长，有限走向模式计入两个端面的影响。磁异常按主场方向作一阶投影。");
     for(const k of keys()){
       const obs=p.obs[k];
-      if(obs)reportElement(next,"p",seriesNames[k]+"参考文件　"+obs.name+"（"+obs.rows.length+" 点）。"+
-        "处理记录　"+(p.pipeline.filter(s=>s.enabled&&s.key===k).map(s=>operations[s.op][0]+" "+(s.op==="formula"?s.formula:s.value)).join(" → ")||"原始观测层"));
+      if(obs)reportElement(next,"p",seriesNames[k]+"参考文件　"+obs.name+"（"+obs.rows.length+" 点）。");
+      for(const c of processed[k]?.curves||[]){
+        const step=c.step;
+        if(!["up","down","levelLine"].includes(step.op))reportElement(next,"p",curveLabel(c)+"　"+(step.op==="formula"?step.formula:step.value));
+      }
     }
     for(const [i,b] of p.bodies.entries())if(b.Mr||b.demag)
       reportElement(next,"p",(i+1)+" 号体　剩磁 "+(b.Mr||0)+" A/m，倾角 "+(b.Ir||0)+"°，偏角 "+(b.Dr||0)+"°，退磁因子 "+(b.demag||0)+"。");
@@ -748,12 +812,12 @@ function resultReport(paper){
         sources:keys().map(k=>p.obs[k]?seriesNames[k]+": "+p.obs[k].name+" ("+p.obs[k].rows.length+" 点)":seriesNames[k]+": 无外部观测"),
       });
       reportElement(next,"h3","核心公式与局限");
-      for(const f of sr.formulas)reportElement(next,"p",f);
+      for(const f of sr.formulas)reportElement(next,"p",f,"techFormula");
       reportElement(next,"p","收敛状态："+sr.convergence);
       for(const e of sr.errors)reportElement(next,"p","拟合误差　"+e.channel+" RMSE = "+e.rmse+(e.unit?" "+e.unit:""));
       for(const l of sr.limitations)reportElement(next,"p","局限："+l);
       reportElement(next,"h3","参考文献");
-      for(const r of sr.references)reportElement(next,"p","["+r.id+"] "+r.citation);
+      sr.references.forEach((r,i)=>reportElement(next,"p","["+(i+1)+"] "+r.citation,"techRef"));
     }
   }finally{visible.model=showModel;displayLayer=layer;}
 }
@@ -770,7 +834,7 @@ async function exportVector(type){
     insertGraphic(paper,vector());
   }
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  return exportText(type==="report"?"重磁技术报告":"重磁剖面","","pdf");
+  return exportText(type==="report"?"重磁技术报告":"重磁剖面","","pdf",type==="report"?"A4-P":undefined);
 }
 function exportDxf(){
   const lines=["0","SECTION","2","ENTITIES"];
