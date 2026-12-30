@@ -383,3 +383,8 @@ body.focus aside,body.focus .split,body.focus #drawer,body.focus #drawerbar{disp
 .analysisWarnings{border-left:3px solid #b78732;padding:7px 12px;background:color-mix(in srgb,#b78732 8%,var(--panel))}
 .analysisWarnings ul{margin:2px 0;padding-left:18px}
 .analysisWarnings li+li{margin-top:3px}
+
+.plotPicker{display:grid;grid-template-columns:92px minmax(0,1fr);gap:16px;align-items:center}
+.plotWheel{width:92px;aspect-ratio:1;border-radius:50%;touch-action:none;cursor:crosshair;background:radial-gradient(circle closest-side,white,transparent),conic-gradient(red,yellow,lime,cyan,blue,magenta,red)}
+#layoutFields .plotPicker input{padding:0;accent-color:var(--primary)}
+#layoutFields{align-content:start}

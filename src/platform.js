@@ -664,12 +664,13 @@ function exportProcess(){
   $("arg0").onchange();
   $("dialogBody").append(note);
 }
-function vector(requested=view){
-  const n=(requested==="res"?keys().filter(k=>profile.delta[k]):keys()).length+Number(visible.model);
-  const ctx=new libs.Context(1320,n*315+65);
-  draw({vector:ctx},requested);
+function vector(requested=view,options={}){
+  const n=plotChannels(requested,options).length+Number(options.model??visible.model);
+  const height=n*315+(options.trim?10:65);
+  const ctx=new libs.Context(1320,height);
+  draw({vector:ctx},requested,options);
   const svg=ctx.getSvg();
-  svg.setAttribute("viewBox","0 0 1320 "+(n*315+65));
+  svg.setAttribute("viewBox","0 0 1320 "+height);
   for(const line of svg.querySelectorAll("path")){
     if(line.getAttribute("fill")?.startsWith("url(")&&!line.getAttribute("d")?.trim().endsWith("Z"))
       line.setAttribute("fill","none");

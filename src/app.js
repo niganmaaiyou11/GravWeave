@@ -1009,18 +1009,22 @@ function continuationLabel(curve,en){
   }
   return parts.join(" → ");
 }
-function draw(canvas=$("chart"),requested=view){
+function plotChannels(requested,options){
+  if(requested==="res")return keys().filter(k=>profile.delta[k]);
+  return options?.channel?[options.channel]:keys();
+}
+function draw(canvas=$("chart"),requested=view,options={}){
   if(canvas!==$("chart")&&requested==="grid")requireGrid();
   if(!profile||canvas===$("chart")&&(!plot.clientWidth||!plot.clientHeight))return;
   const exporting=canvas!==$("chart");
   const contribution=visible.single&&p.bodies[selected]?.active?
     solveModel({...p,bodies:[p.bodies[selected]],offset:[0,0]},profile.x,profile.z):null;
   const gridView=requested==="grid",residual=requested==="res";
-  const linePlot=requested==="profile"&&linesOnly;
-  const kinds=keys().filter(k=>!residual||profile.delta[k]);
-  if(visible.model)kinds.push("model");
+  const linePlot=requested==="profile"&&(options.lines??linesOnly);
+  const kinds=plotChannels(requested,options);
+  if(options.model??visible.model)kinds.push("model");
   const w=exporting?1320:plot.clientWidth;
-  const h=exporting?kinds.length*315+65:plot.clientHeight;
+  const h=exporting?kinds.length*315+(options.trim?10:65):plot.clientHeight;
   const dpr=exporting?(p.dpi||300)/120:window.devicePixelRatio;
   const ctx=canvas.vector||surface(canvas,w,h,dpr);
   ctx.fillStyle=ctx.dark?"#121416":"#ffffff";ctx.fillRect(0,0,w,h);
@@ -1031,7 +1035,7 @@ function draw(canvas=$("chart"),requested=view){
   const xTicks=ticks(xmin,xmax,Math.max(4,Math.floor((right-left)/85)));
   const list=[];
   let start=5;
-  const available=h-(exporting?85:35);
+  const available=h-(exporting?(options.trim?40:85):35);
 
   const rowWeights=kinds.map(k=>panelWeights[k]*(k==="model"?1.28:1));
   const weightSum=rowWeights.reduce((a,b)=>a+b,0);
@@ -1089,9 +1093,18 @@ function draw(canvas=$("chart"),requested=view){
     caption(ctx,title,15,start+14,"#1d1f21",compact?13:14,"left",true);
     const titleW=ctx.measureText?ctx.measureText(title).width:title.length*14;
     caption(ctx,detail,15+titleW+12,start+14,"#7a7c78",12);
-    const activeStyle={color:continuing?curveInk(layer.step.op):key==="grav"?(ctx.dark?"#df6b58":"#b43b2a"):(ctx.dark?"#6ba7d6":"#205b86"),width:1.75,dash:[]};
-    const overlayStyles=overlays.map((c,i)=>({color:curveInk(c.step?.op),width:1.5,dash:i===0?[4,3]:i===1?[9,3]:[2,3]}));
-    if(continuing){
+    const pen=(curve,base)=>{
+      if(model||requested!=="profile")return base;
+      const id=key+"_"+(curve?.step?curve.index:curve?"raw":"forward");
+      const name=curve?(continuing?continuationLabel(curve,enPlot):curve.step?operations[curve.step.op][0]:"原始场"):"正演曲线";
+      const style={...base,...options.pens?.[id]};
+      options.collect?.(id,seriesNames[key]+" / "+name,style);
+      return style;
+    };
+    const enPlot=!exporting&&document.documentElement.lang==="en";
+    const activeStyle=pen(layer,{color:continuing?curveInk(layer.step.op):key==="grav"?(ctx.dark?"#df6b58":"#b43b2a"):(ctx.dark?"#6ba7d6":"#205b86"),width:1.75,dash:[]});
+    const overlayStyles=overlays.map((c,i)=>pen(c,{color:curveInk(c.step?.op),width:1.5,dash:i===0?[4,3]:i===1?[9,3]:[2,3]}));
+    if(continuing&&options.legend!==false){
       const en=!exporting&&document.documentElement.lang==="en";
       const entries=[...overlays,layer].map((c,i)=>({
         ...(overlayStyles[i]||activeStyle),label:continuationLabel(c,en)
@@ -1180,6 +1193,7 @@ function draw(canvas=$("chart"),requested=view){
     start+=rowHeight;
   }
   if(exporting){
+    if(options.trim)return;
     const [I,D,F,A]=p.field;
     caption(ctx,p.name,16,h-36,"#1b354b",16,"left",true);
     if(mode!=="g")caption(ctx,"I = "+fmt(I)+"°    D = "+fmt(D)+"°    F = "+fmt(F)+" nT    测线方位 "+A+"°",w-20,h-36,"#374d64",16,"right");

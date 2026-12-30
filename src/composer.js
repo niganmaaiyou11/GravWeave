@@ -115,6 +115,17 @@ function validateLayout(doc) {
       typeof f.text === "string" && f.text.length <= 180;
     if (!ok) throw Error("模板格式或图框范围无效");
     if (f.id != null) { if (typeof f.id !== "string" || !f.id || seenIds.has(f.id)) throw Error("图框 ID 重复或无效"); seenIds.add(f.id); }
+    if (f.plot != null) {
+      const {channel,model,lines,legend,pens={}}=f.plot;
+      if(typeof f.plot!=="object"||![undefined,"grav","mag"].includes(channel)||
+        [model,lines,legend].some(v=>v!==undefined&&typeof v!=="boolean")||
+        !pens||typeof pens!=="object"||Object.keys(pens).length>100)throw Error("曲线设置无效");
+      for(const [id,pen] of Object.entries(pens)){
+        if(!/^(grav|mag)_(raw|forward|[0-9]+)$/.test(id)||!pen||!/^#[0-9a-f]{6}$/i.test(pen.color)||
+           !composerNum(pen.width,.5,8)||!Array.isArray(pen.dash)||pen.dash.length>6||
+           !pen.dash.every(n=>composerNum(n,1,40)))throw Error("曲线样式无效");
+      }
+    }
     if (f.style != null) {
       const st = f.style;
       if (typeof st !== "object" || (st.fontSize != null && !composerNum(st.fontSize, 6, 96)) ||
@@ -267,7 +278,7 @@ function composeMap(preset = null) {
     ];
     const elements = [];
     if (modePreset === "profile") {
-      elements.push({ ...makeLegend(656, 98), w: 196, h: 74 });
+      // The profile carries its own series legend.
       baseFrames.push(frame("text", 25, 890, 850, 290, "解释说明：" + (p.lineName || "") + " 重磁联合剖面正反演成果", { fontSize: 16, bold: false, italic: false, color: "#1e293b", align: "left", bg: "#f8fafc", borderColor: "#cbd5e1", borderWidth: 1, rotation: 0 }));
     } else if (modePreset === "grid" || modePreset === "plane" || modePreset === "image") {
       baseFrames[1].w = 708;
@@ -632,19 +643,19 @@ function composeMap(preset = null) {
     toast("已载入出图模板");
   });
 
-  const exportPngFromComposer = async () => {
+  const exportPngFromComposer = async (chart=null) => {
     const dpi = p.dpi || 300;
     const sp = spec();
     const scale = dpi / 100;
-    const svgText = new XMLSerializer().serializeToString(clean());
+    const svgText = new XMLSerializer().serializeToString(chart||clean());
     const dataUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgText);
     const img = new Image();
     await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(Error("SVG 转 PNG 失败")); img.src = dataUrl; });
     const canvas = document.createElement("canvas");
     let pngData;
     try {
-      canvas.width = Math.round(sp.w * scale);
-      canvas.height = Math.round(sp.h * scale);
+      canvas.width = Math.round(chart?sp.mmW*dpi/25.4:sp.w*scale);
+      canvas.height = Math.round(chart?canvas.width*chart.viewBox.baseVal.height/chart.viewBox.baseVal.width:sp.h*scale);
       const ctx = canvas.getContext("2d");
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -799,14 +810,19 @@ function composeMap(preset = null) {
   });
   move.setAttribute("aria-pressed","false");
   const hint = document.createElement("span");
-  hint.textContent = en?"Wheel to zoom · Middle drag to pan":"滚轮缩放　中键拖动平移";
+  hint.textContent = en?"Wheel to scroll · Ctrl + wheel to zoom":"滚轮上下移动　Ctrl + 滚轮缩放";
   tools.append(smaller,percent,larger,tbBtn(en?"Fit page":"适合整页",fitPage),move,hint);
   editor.append(tools);
   stage.addEventListener("wheel",e=>{
     if (e.target===inlineTa || !e.deltaY) return;
     e.preventDefault();
     e.stopPropagation();
-    magnify(Math.exp(-composerClamp(e.deltaY*(e.deltaMode?16:1),-160,160)*.0018),e);
+    const delta=e.deltaY*(e.deltaMode?16:1);
+    if(e.ctrlKey) magnify(Math.exp(-composerClamp(delta,-160,160)*.0018),e);
+    else if(!drag&&!pan&&!inlineFinish){
+      if(sheet.offsetHeight<=stage.clientHeight-22)fields.scrollTop+=delta;
+      else {offsetY-=delta;viewport();}
+    }
   },{passive:false});
   stage.addEventListener("pointerdown",e=>{
     if (e.target===inlineTa||drag||pan) return;
@@ -877,7 +893,19 @@ function composeMap(preset = null) {
       }
     }
   }
-  function graphic(k) {
+  const profileCache=new WeakMap();
+  function graphic(k,frame) {
+    if(k==="profile"&&frame){
+      const signature=JSON.stringify(frame.plot);
+      const prev=profileCache.get(frame);
+      if(prev?.signature===signature&&prev?.owner===p)return prev.svg;
+      const series=[];
+      const text=vector(k,{...frame.plot,trim:true,collect:(id,label,pen)=>series.push({id,label,pen})});
+      const svg=new DOMParser().parseFromString(text,"image/svg+xml").documentElement;
+      check(svg.localName==="svg","生成曲线失败");
+      profileCache.set(frame,{signature,owner:p,svg,series});
+      return svg;
+    }
     if (k === "text") return null;
     if (cache.has(k)) return cache.get(k);
     let svg;
@@ -1188,6 +1216,70 @@ function composeMap(preset = null) {
     return sel;
   }
 
+  let activePen="";
+  function profileControls(frame){
+    const cfg=frame.plot||{};
+    const set=patch=>{frame.plot={...cfg,...patch};};
+    const group=reportElement(fields,"div",en?"Profile appearance":"曲线与图例","wide cf-title");
+    group.dataset.plot="true";
+    const choice=mkSelIn([["current","当前剖面"],["curves","仅异常曲线"],["grav","仅重力曲线"],["mag","仅磁力曲线"]],
+      cfg.channel||(cfg.model===false?"curves":"current"),v=>set({channel:["grav","mag"].includes(v)?v:undefined,model:v==="current"?undefined:false}));
+    choice.id="plotScope";
+    addProp("图框范围",choice);
+    addProp("绘图方式",mkSelIn([["line","仅曲线"],["fill","填色曲线"]],(cfg.lines??linesOnly)?"line":"fill",v=>set({lines:v==="line"})));
+    const chart=graphic("profile",frame);
+    const series=profileCache.get(frame).series;
+    const selected=series.find(s=>s.id===activePen)||series[0];
+    if(!selected)return;
+    const {id,pen}=selected;
+    const edit=patch=>set({pens:{...cfg.pens,[id]:{...pen,...patch}}});
+    addProp("编辑曲线",[mkSelIn(series.map(s=>[s.id,s.label]),id,v=>{activePen=v;},true)]);
+    const patterns=[["","实线"],["9,3","长虚线"],["4,3","短虚线"],["2,3","点线"],["9,3,2,3","点划线"]];
+    addProp("线型",mkSelIn(patterns,pen.dash.join(","),v=>edit({dash:v?v.split(",").map(Number):[]})));
+    addProp("线宽 / px",mkNumIn(pen.width,.5,8,.25,v=>edit({width:v})));
+    const color=mkColorIn(pen.color,v=>edit({color:v}));
+    const hex=document.createElement("input");
+    hex.type="text";hex.value=pen.color;hex.maxLength=7;
+    hex.onchange=action(()=>{
+      check(/^#[0-9a-f]{6}$/i.test(hex.value),"请输入十六进制颜色，例如 #205B86");
+      pushUndo();edit({color:hex.value});render();
+    });
+    addProp("线条颜色",[color,hex]);
+    const picker=reportElement(fields,"div","","wide plotPicker");
+    const wheel=reportElement(picker,"div","","plotWheel");
+    wheel.title="点击或拖动选择色相与饱和度";
+    const box=reportElement(picker,"div","");
+    reportElement(box,"small","明度");
+    const value=document.createElement("input");
+    value.type="range";value.min=0;value.max=255;
+    value.setAttribute("aria-label","明度");
+    const rgb=pen.color.slice(1).match(/../g).map(s=>parseInt(s,16));
+    value.value=Math.max(...rgb);
+    let rgbUnit=rgb.map(n=>+value.value?n/value.value:1);
+    box.append(value);
+    function preview(){
+      color.value=hex.value="#"+rgbUnit.map(n=>Math.round(n*value.value).toString(16).padStart(2,"0")).join("");
+      wheel.style.filter="brightness("+value.value/255+")";
+    }
+    function pick(e){
+      const r=wheel.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;
+      const h=(Math.atan2(x,-y)*3/Math.PI+6)%6,s=Math.min(1,2*Math.hypot(x,y));
+      rgbUnit=[5,3,1].map(n=>{const k=(h+n)%6;return 1-s*Math.max(0,Math.min(k,4-k,1));});
+      if(+value.value===0)value.value=255;
+      preview();
+    }
+    wheel.onpointerdown=e=>{wheel.setPointerCapture(e.pointerId);pick(e);};
+    wheel.onpointermove=e=>{if(wheel.hasPointerCapture(e.pointerId))pick(e);};
+    wheel.onpointerup=e=>{pick(e);color.onchange();};
+    value.oninput=preview;value.onchange=()=>color.onchange();
+    preview();
+    if(series.some(s=>s.id.endsWith("_raw"))&&series.length>1)addProp("自动图例",mkSelIn([["yes","显示"],["no","隐藏"]],cfg.legend===false?"no":"yes",v=>set({legend:v==="yes"})));
+    fields.append(tbBtn("恢复线条样式",()=>{pushUndo();set({pens:{}});render();}));
+    const save=reportElement(fields,"div","","wide cf-inline");
+    save.append(tbBtn("单图 SVG",()=>exportText("剖面曲线",new XMLSerializer().serializeToString(chart),"svg")),
+      tbBtn("单图 PNG",()=>exportPngFromComposer(chart)));
+  }
+
   function renderInspector() {
     fields.replaceChildren();
     const entries = selectedEntries();
@@ -1325,6 +1417,7 @@ function composeMap(preset = null) {
       addProp("填充 / 透明", [mkColorIn(it.fill || "#1266bc", v => { it.fill = v; }), mkNumIn(it.fillAlpha ?? 0.08, 0, 0.95, 0.05, v => { it.fillAlpha = v; })]);
       if (it.kind === "rect") addProp("圆角", mkNumIn(it.radius || 0, 0, 60, 1, v => { it.radius = v; }));
     }
+    if(it.kind==="profile")profileControls(it);
     const lockBtn = mkButton(it.locked ? "解除锁定" : "锁定位置", () => { pushUndo(); it.locked = !it.locked; render(); });
     lockBtn.className = "wide";
     fields.append(lockBtn);
@@ -1348,7 +1441,7 @@ function composeMap(preset = null) {
         renderRichText(content, f.text, f.w, f.h, f.style || { fontSize: Math.min(30, f.h * 0.52), align: "center", color: "#000000", bg: "#ffffff", borderColor: "#333333", borderWidth: 1 });
       } else {
         content.append(node("rect", { width: "100%", height: "100%", fill: "white", stroke: "#333" }));
-        const nested = graphic(f.kind).cloneNode(true);
+        const nested = graphic(f.kind,f).cloneNode(true);
         nested.style.width = "100%"; nested.style.height = "100%"; nested.setAttribute("width", "100%"); nested.setAttribute("height", "100%");
         for (const el of nested.querySelectorAll("[id]")) el.id = "f" + i + "_" + el.id;
         for (const el of nested.querySelectorAll("*")) for (const attr of [...el.attributes]) {
