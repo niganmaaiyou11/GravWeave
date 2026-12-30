@@ -2,7 +2,7 @@
 (async()=>{
  const $=id=>document.getElementById(id),num=id=>$(id).valueAsNumber,sel=id=>$(id).selectedIndex;
  function note(text,error=false){$("status").textContent=text;$("status").className=error?"error":""}
- const fail=e=>note(e.message||String(e),true);
+ const fail=e=>{const text=e?.message||String(e);note(text,true);workNotice("地震剖面操作失败",text)};
  window.onunhandledrejection=e=>fail(e.reason);
  window.onerror=(m,u,l,c,e)=>fail(e||m);
  const channel=new BroadcastChannel(location.hash.slice(1));
@@ -360,7 +360,7 @@
    const meta=JSON.stringify({model,sha256:idx.hash,chain:data.chain,changes:data.changes,first,last});
    textFile("# "+meta+"\n"+rows.join("\n"),"depth.csv");
  };
- $("edit").onclick=()=>{
+ $("edit").onclick=async()=>{
    const {first,last}=range(),key=$("field").value,value=num("value"),step=num("step");
    const from=$("mapping").value;
    if(!from&&!Number.isFinite(value+step))throw Error("请输入数字");
@@ -369,7 +369,7 @@
      const r=row(i-1);
      return " #"+i+"　"+r[key]+" → "+(from?r[from]:value+(i-first)*step);
    });
-   if(confirm("修改 "+(last-first+1)+" 道的 "+key+"，忽略筛选。\n"+preview.join("\n")))mutate(()=>data.changes.push(c));
+   if(await workNotice("批量修改道头","修改 "+(last-first+1)+" 道的 "+key+"，忽略筛选。\n"+preview.join("\n"),"应用修改"))mutate(()=>data.changes.push(c));
  };
  $("headers").onclick=()=>{
    const {first,last}=range(),names=Object.keys(row(first-1)),lines=["trace,"+names.join(",")];
@@ -386,7 +386,7 @@
  $("encoded").onclick=async()=>{
    if(controller)return;
    const {first,last}=range(),{lo,hi}=times();
-   if(!confirm("道 "+first+"–"+last+"，时窗 "+lo+" 至 "+hi+" ms。将应用 "+data.chain.filter(x=>x.enabled).length+" 个步骤、"+data.changes.length+" 项道头修改，按原字节序另存 IEEE 单精度。"))return;
+   if(!await workNotice("另存 SEG-Y","道 "+first+"–"+last+"，时窗 "+lo+" 至 "+hi+" ms。将应用 "+data.chain.filter(x=>x.enabled).length+" 个步骤、"+data.changes.length+" 项道头修改，按原字节序另存 IEEE 单精度。","另存文件"))return;
    controller=new AbortController();
    const copy=structuredClone(data);
    try{

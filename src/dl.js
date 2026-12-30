@@ -859,7 +859,7 @@ function run(task){
     if(!["infer","resume","export","batch","onnx"].includes(task)){current.history=[];current.ptResult=null;}busy=true;
     status("正在检查当前工区…");render();monitor();
     post("run",{slot,task,expected:current.expected,plan:structuredClone(plan)});
-  }catch(e){finishLearningRun("error",e.message);busy=false;finishScan();status(e.message);}
+  }catch(e){finishLearningRun("error",e.message);busy=false;finishScan();status(e.message);workNotice("无法启动任务",e.message);}
 }
 const save=name=>post("save",{slot:current.slot,name,plan:{plan,slot:current.slot,grid:current.grid}});
 host.addEventListener("message",({data:d})=>{
@@ -930,8 +930,9 @@ host.addEventListener("message",({data:d})=>{
   if(d.event==="budget"){current.budget=d;renderBudgetBar();return;}
   if(d.event==="grid"&&current.pending)current.pending.input=d;
   if(d.event==="error"||d.event==="samples"||d.event==="cancelled"){
-    if(!current){$("hint").textContent=d.message;return;}
+    if(!current){$("hint").textContent=d.message;if(d.event==="error")workNotice("无法载入方案",d.message);return;}
     finishLearningRun(d.event,d.message);busy=false;finishScan();render();monitor();status(d.message||"已生成 "+d.size+" 个样本");
+    if(d.event==="error")workNotice("深度学习操作失败",d.message||"请检查运行环境与输入资料。");
     if(d.event==="samples")save("samples.gmdata");
   }
   if(d.savedPlan){const t=tabs.find(v=>v.slot===d.savedPlan.slot);if(t)t.saved=JSON.stringify(d.savedPlan.plan);rememberScheme({plan:d.savedPlan.plan,slot:d.savedPlan.slot});}
@@ -1030,10 +1031,11 @@ $("clone").onclick=()=>addTab({...structuredClone(plan),name:plan.name+" 副本"
 $("save").onclick=()=>save("plan.gmnet.json");$("load").onclick=()=>post("load");
 $("settings").onclick=()=>{if(current){inspect();render();}};
 bindLearningTools();bindSessions();bindCanvas();
-$("stop").onclick=()=>post("cancel");$("push").onclick=()=>{
+$("stop").onclick=()=>post("cancel");$("push").onclick=async()=>{
   if(busy||current.trial||!current.result)return;
   const names=[current.grid.lineName,...(current.result.meta.batch||[]).map(v=>v.name||v.lineName||"批量测线")];
-  if(confirm("向来源工区新增 "+names.length+" 条独立测线？\n"+names.map(n=>"DL　"+current.result.config.name+"　"+n).join("\n")))
+  const result=current.result;
+  if(await workNotice("写回反演结果","向来源工区新增 "+names.length+" 条独立测线？\n"+names.map(n=>"DL　"+current.result.config.name+"　"+n).join("\n"),"新增测线")&&!busy&&current?.result===result)
     post("push",{slot:current.slot,ticket:current.result.meta.ticket});
 };
 for(const b of document.querySelectorAll("[data-run]"))b.onclick=()=>run(b.dataset.run);

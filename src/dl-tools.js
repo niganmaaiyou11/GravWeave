@@ -177,9 +177,9 @@ function renderCatalog(){
         e.dataTransfer.setData("text/plain",draggedModule.key);e.dataTransfer.effectAllowed="copy";
       };
       b.ondragend=()=>{draggedModule=null};
-      if(mine.includes(n))b.oncontextmenu=e=>{
+      if(mine.includes(n))b.oncontextmenu=async e=>{
         e.preventDefault();
-        if(!confirm("从个人库移除 "+caption+"？"))return;
+        if(!await workNotice("移除个人模块","将从个人库移除「"+caption+"」。","移除模块",true,b.ownerDocument))return;
         mine=mine.filter(v=>v!==n);localStorage.setItem("gmBlocks",JSON.stringify(mine));library();
       };
     }

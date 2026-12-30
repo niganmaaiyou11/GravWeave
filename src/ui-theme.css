@@ -64,3 +64,14 @@
 @media (forced-colors:active){
  body :is(button,input,select,textarea,summary,a,[tabindex]):focus-visible{outline:2px solid Highlight!important}
 }
+
+dialog.workNotice{box-sizing:border-box;width:min(450px,94vw);max-height:90vh;margin:auto;padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;box-shadow:0 12px 42px #0003;font:14px/1.6 "Microsoft YaHei UI","Segoe UI",sans-serif}
+dialog.workNotice::backdrop{background:rgba(18,25,30,.32)}
+dialog.workNotice h2{font-size:16px;margin:0;padding:14px 20px;border-bottom:1px solid var(--line-soft);color:inherit}
+dialog.workNotice p{margin:0;padding:18px 20px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto;user-select:text;background:var(--paper);color:inherit}
+dialog.workNotice>div{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;padding:12px 20px;border-top:1px solid var(--line-soft)}
+dialog.workNotice button{font:inherit;min-width:76px;height:auto;padding:4px 14px;border:1px solid var(--line);background:var(--paper);color:inherit;border-radius:4px}
+dialog.workNotice .workAccept{background:var(--primary);color:var(--ink-inv);border-color:transparent}
+dialog.workNotice .danger{background:var(--grav)}
+dialog.workNotice button:hover{filter:brightness(.92)}
+dialog.workNotice button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}

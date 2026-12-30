@@ -56,7 +56,7 @@ function reviewRuns(){
   return [a,b];
 }
 function isModified(t){return JSON.stringify(t.plan)!==t.saved||!!t.trial}
-function managePlan(action){
+async function managePlan(action){
   if(busy||!current)return;
   if(action==="rename"){
     const name=prompt("方案名称",plan.name)?.trim();
@@ -68,13 +68,13 @@ function managePlan(action){
   if(action==="resetPlugins")return post("pluginReset");
   if(action==="importModule")return post("loadModule");
   if(action==="runs")return openRunList();
-  if(action==="rebind"&&current.expected&&confirm("解除原始输入指纹限制？下一次运行将使用主窗口当前资料并保留父记录编号。")){
+  if(action==="rebind"&&current.expected&&await workNotice("解除输入绑定","下一次运行将使用主窗口当前资料并保留父记录编号。","解除绑定")){
     current.expected=null;status("已绑定当前资料，请重新核对参数");
   }
   if(!["close","others"].includes(action))return;
   const closing=tabs.filter(t=>action==="others"?t!==current:t===current);
   const dirty=closing.filter(isModified);
-  if(dirty.length&&!confirm("放弃未保存的修改？磁盘检查点将保留。\n"+dirty.map(t=>t.plan.name).join("\n")))return;
+  if(dirty.length&&!await workNotice("关闭方案","下列方案的未保存修改将丢失，磁盘检查点会保留。\n"+dirty.map(t=>t.plan.name).join("\n"),"放弃修改",true))return;
   const index=tabs.indexOf(current);
   tabs.splice(0,tabs.length,...tabs.filter(t=>!closing.includes(t)));
   if(tabs.length)activate(tabs[Math.min(index,tabs.length-1)]);
@@ -166,8 +166,8 @@ function openRunList(refresh=true){
     if(missing.length)el(row,"small",missing.join("　")).className="warn";
     const details=el(row,"details");el(details,"summary","检查输入与参数");
     el(details,"pre",JSON.stringify(r,null,2));
-    button(details,"导出此记录",()=>{
-      if(confirm("记录包含测线名、坐标、参数、运行标识和摘要。请核对后再共享。继续导出？"))post("saveRun",{record:r});
+    button(details,"导出此记录",async()=>{
+      if(await workNotice("导出运行记录","记录包含测线名、坐标、参数、运行标识和摘要。请核对后再共享。","导出记录"))post("saveRun",{record:r});
     });
     button(row,"恢复参数为新方案",()=>{
       if(tabs.length>=12){status("请先关闭一个方案");return;}

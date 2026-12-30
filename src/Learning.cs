@@ -248,7 +248,7 @@ partial class Desktop {
             core.WebResourceRequested+=(s,a)=>{
                 string url=a.Request.Uri;
                 string key=url.StartsWith(Origin,StringComparison.Ordinal)?url.Substring(Origin.Length):"";
-                string type=key=="dl.html"?"text/html":(key=="dl.js"||key=="dl-tools.js"||key=="dl-session.js"||key=="dl-modules.js"||key=="i18n.js")?"text/javascript":(key=="dl.css"||key=="ui-theme.css")?"text/css":null;
+                string type=key=="dl.html"?"text/html":(key=="dl.js"||key=="dl-tools.js"||key=="dl-session.js"||key=="dl-modules.js"||key=="work-notice.js"||key=="i18n.js")?"text/javascript":(key=="dl.css"||key=="ui-theme.css")?"text/css":null;
                 a.Response=type==null?env.CreateWebResourceResponse(null,404,"Not Found",""):
                     env.CreateWebResourceResponse(new MemoryStream(DesktopResource(key)),200,"OK","Content-Type: "+type+"; charset=utf-8\r\nCache-Control: no-store");
             };
