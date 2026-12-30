@@ -218,8 +218,10 @@ function planeProcess(){
   };
   const risk=document.createElement("p");$("dialogBody").append(risk);
   $("arg16").onchange=$("arg1").oninput=$("arg0").onchange=update;update();
-  const note=document.createElement("p");
-  note.textContent=g.steps.join(" → ")+"。假重力输入原始磁异常，内部已含化极。低纬幅度倾角增大会减弱部分方向的幅值。带通按波长设置两端余弦过渡。波矢垂直条纹，南北条纹选 90° 抑制，微调平则填测线方位 0°。同方向地质异常也可能受损。向下延拓可能放大噪声。Ctrl+Z 撤销。";
+  const note=document.createElement("div");
+  analysisNote(note,[["处理记录",g.steps.join(" → ")||"原始网格"],["撤销","Ctrl + Z"]],
+    "假重力输入原始磁异常，内部已含化极。带通按波长设置两端余弦过渡。波矢垂直条纹，南北条纹选 90° 抑制，微调平则填测线方位 0°。",
+    ["增大低纬幅度倾角会减弱部分方向的幅值。","去条纹可能削弱同方向地质异常。","向下延拓可能放大噪声。"]);
   $("dialogBody").append(note);
 }
 function derivativeUnit(unit){

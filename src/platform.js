@@ -371,6 +371,23 @@ function curveLabel(c){
   const op=s.op==="up"?(en?"Up":"上延"):s.op==="down"?(en?"Down":"下延"):s.name||operations[s.op][0];
   return "#"+(c.index+1)+" "+op+(['up','down','levelLine'].includes(s.op)?" "+s.value+" m":"");
 }
+function analysisNote(host,items,description,warnings=[]){
+  host.className="analysisNote";
+  host.replaceChildren();
+  const list=reportElement(host,"dl","");
+  for(const [name,value] of items){
+    const pair=reportElement(list,"div","");
+    reportElement(pair,"dt",name);
+    reportElement(pair,"dd",value);
+  }
+  if(description)reportElement(host,"p",description);
+  if(warnings.length){
+    const box=reportElement(host,"div","","analysisWarnings");
+    reportElement(box,"strong","注意事项");
+    const ul=reportElement(box,"ul","");
+    for(const warning of warnings)reportElement(ul,"li",warning);
+  }
+}
 function continuationDialog(op,support,index){
   const editing=index!==undefined,old=editing?p.pipeline[index]:{},down=op==="down";
   const [name,param,value]=operations[op];
@@ -418,7 +435,7 @@ function continuationDialog(op,support,index){
     }
     });
   });
-  const note=document.createElement("p");$("dialogBody").append(note);
+  const note=document.createElement("div");$("dialogBody").append(note);
   const surface=$("arg"+surfaceIndex),base=$("arg"+(surfaceIndex+1));
   const picker=$("arg"+inputIndex);
   $("arg0").parentElement.after(picker.parentElement);
@@ -465,9 +482,12 @@ function continuationDialog(op,support,index){
       if(down)warnings.push("下延面不得穿过异常源");
       const target=level?fmt(Number(base.value)+delta,3)+" m":draped?fmt(lo+delta,3)+" 至 "+fmt(hi+delta,3)+" m":
         layer.knownSurface&&relief<1e-6?fmt(lo+delta,3)+" m":"未定义";
-      note.textContent=curveLabel(layer)+"　"+(layer.continued?"所选结果面":p.obs[key].elevations?"文件观测高程":"工程地形 + 仪器高度")+"　平均点距 "+fmt(dx,2)+" m，延拓 "+fmt(dist/dx,2)+" 倍点距，高差 "+fmt(relief,2)+" m。目标高程 "+target+"。"+
-        (draped?"采用二维等效源。":level?"将添加归算与延拓两个步骤。":"水平 FFT 假定等高观测。")+
-        (warnings.length?"注意："+warnings.join("。")+"。":"");
+      analysisNote(note,[
+        ["高程来源",layer.continued?"所选结果面":p.obs[key].elevations?"文件观测高程":"工程地形与仪器高度"],
+        ["计算方法",draped?"二维等效源法":level?"曲面归算后做 FFT":"水平面 FFT"],
+        ["平均点距",fmt(dx,2)+" m"],["测线高差",fmt(relief,2)+" m"],
+        ["延拓距离 / 点距",fmt(dist/dx,2)+" 倍"],["目标高程",target]
+      ],level?"将依次添加曲面归算和延拓两个处理步骤。":"",warnings);
     }catch(e){note.textContent=e.message;}
   }
   $("dialogBody").querySelectorAll("input,select").forEach(el=>el.oninput=update);update();
@@ -492,12 +512,15 @@ function levelDialog(support,index){
     if(d)toast("拟合 RMSE "+d.rmse.toPrecision(4)+" "+units[key]+(d.converged?"":"　未收敛"));
     });
   });
-  const note=document.createElement("p");
+  const note=document.createElement("div");
   $("arg0").onchange=()=>{
     const k=$("arg0").value,highest=Math.max(...p.obs[k].rows.map(([x])=>observationZ(p,k,x)));
     if(!old)$("arg1").value=Math.ceil(highest);
-    note.textContent=(p.obs[k].elevations?"文件观测高程":"工程地形 + 仪器高度")+"　全线最高观测高程 "+fmt(highest,3)+" m。目标面不得低于最高点。归算后可继续上下延拓。";
+    analysisNote(note,[["高程来源",p.obs[k].elevations?"文件观测高程":"工程地形与仪器高度"],["最高观测点",fmt(highest,3)+" m"]],
+      "归算后可继续上下延拓。",Number($("arg1").value)<highest?["目标面不得低于最高观测点。"]:[]);
+
   };
+  $("arg1").oninput=$("arg0").onchange;
   $("arg0").onchange();
   $("dialogBody").append(note);
 }
@@ -626,12 +649,13 @@ function exportProcess(){
     for(let c=layer;c.step;c=c.parent)steps.unshift({...c.step,...c.info});
     exportText("处理结果_"+seriesNames[k]+"_"+(layer.index+1),formatProcessed(k,layer,steps,ext,p.lineName,vertical),ext).catch(e=>toast(e.message));
   },"另存为");
-  const note=document.createElement("p"),result=$("arg3");
+  const note=document.createElement("div"),result=$("arg3");
   $("arg0").parentElement.after(result.parentElement);
   result.onchange=()=>{
     const layer=processed[$("arg0").value].curves.find(c=>String(c.index)===result.value);
     $("arg2").value=layer.knownSurface?"down":"none";
-    note.textContent=layer.knownSurface?"按所选结果面输出，距离和垂向坐标单位均为 m。":"起伏数据直接做水平 FFT 无法确定目标高程，仅支持两列。";
+    analysisNote(note,[["有效测点",layer.rows.length],["结果单位",layer.unit]],
+      layer.knownSurface?"按所选结果面输出，距离和垂向坐标单位均为 m。":"",layer.knownSurface?[]:["起伏数据直接做水平 FFT 无法确定目标高程，仅支持两列。"]);
   };
   $("arg0").onchange=()=>{
     result.replaceChildren(...processed[$("arg0").value].curves.map(c=>new Option(curveLabel(c)+" ← "+curveLabel(c.parent)+" · "+c.unit,String(c.index))));

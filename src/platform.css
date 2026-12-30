@@ -374,3 +374,12 @@ body.focus aside,body.focus .split,body.focus #drawer,body.focus #drawerbar{disp
 
 .lineProgress{position:fixed;bottom:42px;right:18px;z-index:30;display:flex;align-items:center;gap:12px;background:var(--paper);color:var(--ink);border:1px solid var(--line);box-shadow:0 4px 18px #11253b24;padding:8px 14px}
 .lineProgress button{border:1px solid var(--line)}
+
+#dialogBody>p,.analysisNote{font-size:13px;line-height:1.65;overflow-wrap:anywhere;margin:12px 0 0;text-wrap:pretty}
+.analysisNote dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 16px;padding:10px 12px;background:var(--paper);border:1px solid var(--line-soft);border-radius:4px;margin:0}
+.analysisNote dt{font-size:12px;color:var(--muted)}
+.analysisNote dd{margin:0;color:var(--ink);font-weight:500;font-variant-numeric:tabular-nums}
+.analysisNote p,.analysisWarnings{margin:10px 0 0}
+.analysisWarnings{border-left:3px solid #b78732;padding:7px 12px;background:color-mix(in srgb,#b78732 8%,var(--panel))}
+.analysisWarnings ul{margin:2px 0;padding-left:18px}
+.analysisWarnings li+li{margin-top:3px}
