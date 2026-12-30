@@ -1078,9 +1078,14 @@ function draw(canvas=$("chart"),requested=view,options={}){
     const overlays=[];
     if(continuing){
       overlays.push(layer.original);
+      // Keep the latest independent up/down pair visible beside a chained result.
+      for(const op of ["up","down"]){
+        const direct=layer.curves.findLast(c=>c.step.op===op&&!c.parent.step&&c.unit===unit);
+        if(direct&&direct.index!==layer.index)overlays.push(direct);
+      }
+      if(layer.parent.step&&!overlays.includes(layer.parent))overlays.push(layer.parent);
       const other=layer.curves.findLast(c=>c.step.op===(layer.step.op==="up"?"down":"up")&&c.unit===unit);
-      if(layer.parent.step)overlays.push(layer.parent);
-      if(other&&!overlays.includes(other))overlays.push(other);
+      if(other&&!overlays.some(c=>c.step?.op===other.step.op))overlays.push(other);
     }else if(layer?.previous)overlays.push(layer.parent);
     const curveInk=op=>op==="up"?(ctx.dark?"#75b9ef":"#205b86"):op==="down"?(ctx.dark?"#ff8975":"#b43b2a"):(ctx.dark?"#ccccca":"#44443f");
     const data=model?null:layer?layer.rows.map(r=>r[1]):gridView?grid?.[key]:residual?profile.delta[key].rows.map(r=>r[1]):profile[key];
@@ -1131,7 +1136,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
     };
     const enPlot=!exporting&&document.documentElement.lang==="en";
     const activeStyle=pen(layer,{color:continuing?curveInk(layer.step.op):key==="grav"?(ctx.dark?"#df6b58":"#b43b2a"):(ctx.dark?"#6ba7d6":"#205b86"),width:1.75,dash:[]});
-    const overlayStyles=overlays.map((c,i)=>pen(c,{color:curveInk(c.step?.op),width:1.5,dash:i===0?[4,3]:i===1?[9,3]:[2,3]}));
+    const overlayStyles=overlays.map((c,i)=>pen(c,{color:curveInk(c.step?.op),width:1.5,dash:[[4,3],[9,3],[3,3],[9,3,2,3]][i]||[6,2]}));
     if(continuing&&options.legend!==false){
       const en=!exporting&&document.documentElement.lang==="en";
       const entries=[...overlays,layer].map((c,i)=>({

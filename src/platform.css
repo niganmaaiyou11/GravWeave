@@ -418,3 +418,13 @@ body.focus aside,body.focus .split,body.focus #drawer,body.focus #drawerbar{disp
 
 #readout{flex-wrap:wrap;row-gap:2px;padding-block:4px}
 #readout span{white-space:normal;overflow-wrap:anywhere}
+
+.branchGroup{margin-top:12px;padding-top:10px;border-top:1px solid var(--line-soft)}
+.branchGroup>strong,.branchGroup>small{display:block;padding:3px 4px;color:var(--muted);font-size:12px}
+.branchGroup .branchRoot{display:block;text-align:left;width:100%;padding:4px;height:auto;font-weight:600}
+#stagePanel .branchGroup .pipeline{height:auto;min-height:32px;margin:4px 0 4px calc(5px + 7px * var(--branch-depth));padding:2px;gap:1px;border-left:2px solid var(--line);background:var(--paper)!important}
+#stagePanel .branchGroup .branchLast{border-left-color:var(--primary);background:var(--pale)!important}
+.branchGroup .pipeline button:is(:first-child,:last-child){width:24px;height:26px;justify-content:center;padding:0;font-size:16px}
+.branchGroup .pipeline button[aria-pressed=false]{color:var(--muted)}
+.branchGroup .pipeline small{display:block;font-size:12px;color:var(--muted);font-weight:400;line-height:1.45}
+.branchGroup button:hover{background:var(--hover)}

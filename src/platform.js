@@ -186,43 +186,132 @@ function platformUpdate(stageOnly=false){
   if([1,3].includes(activeStage)&&!layerKeys().length){
     stagePanel.append(GWCommandUI.button("data.line.gravity","gravity"),GWCommandUI.button("data.line.magnetic","magnet"));
   }
-  if(activeStage<2){
-    p.pipeline.forEach((step,i)=>{
-      const line=document.createElement("div");line.className="row pipeline";
-      const params=mkButton((step.name||operations[step.op][0])+(step.key==="mag"?" 磁":" 重"),()=>editStep(i));
-      if(step.enabled&&step.op==="levelLine"){
-        const info=processed[step.key].diagnostics[p.pipeline.slice(0,i).filter(s=>s.key===step.key&&s.enabled).length];
-        params.title="目标高程 "+step.value+" m，拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[step.key]+"，"+info.sources+" 个源，"+(info.solver==="Cholesky"?"Cholesky 直接求解":"CGLS 迭代 "+info.iteration+" 次")+(info.converged?"":"（未收敛）");
-        params.append(" "+step.value+" m");
-      }
-      if(step.enabled&&step.surface==="drape"){
-        const info=processed[step.key].diagnostics[p.pipeline.slice(0,i).filter(s=>s.key===step.key&&s.enabled).length];
-        params.append(" 沿地形 "+step.value+" m"+(info.converged?"":" 未收敛"));
-        params.title="沿观测面延拓，拟合 RMSE "+info.rmse.toPrecision(4)+" "+units[step.key]+"，"+info.sources+" 个源，"+(info.solver==="Cholesky"?"Cholesky 直接求解":"CGLS 迭代 "+info.iteration+" 次")+(info.converged?"":"（未收敛）");
-      }else if(step.enabled&&step.op==="down"){
-        const info=processed[step.key].diagnostics[p.pipeline.slice(0,i).filter(s=>s.key===step.key&&s.enabled).length];
-        const limit=step.selection&&step.selection!=="manual"&&(info.alpha<=1e-8||info.alpha>=1);
-        params.append((info.fallback?" 回退":limit?" 搜索边界":"")+" α="+info.alpha.toPrecision(3));
-        params.title="下延 α="+info.alpha.toPrecision(5)+"，理论增益上限 "+fmt((1+info.alpha)/(2*Math.sqrt(info.alpha)),2)+" 倍"+(limit?"。自动选参触及搜索边界，请检查噪声并对比手动阻尼。":"");
-      }
-      if(step.enabled&&step.inputId){
-        const curve=processed[step.key].curves.find(c=>c.index===i);
-        params.prepend("#"+(i+1)+" ");
-        params.append(" ← "+curveLabel(curve.parent));
-        params.title+=" 输入曲线 "+curveLabel(curve.parent);
-      }
-      params.title||="编辑步骤参数与顺序";
-      line.append(mkButton("",()=>change(q=>q.pipeline[i].enabled=!step.enabled,"切换步骤"),step.enabled?"eye":"hidden"),params,
-        mkButton("",()=>change(q=>q.pipeline.splice(i,1),"删除步骤"),"trash"));
-      if(!step.enabled)line.style.opacity=".55";
-      stagePanel.append(line);
-    });
-  }
+  if(activeStage<2)renderBranches(stagePanel);
   $("lockRatio").classList.toggle("on",lockRatio);
   $("boxZoom").classList.toggle("on",tool==="box");
   if(stageOnly)return;
   if(!$("drawer").hidden)renderSheet();
   redrawAux();
+}
+function renderBranches(panel){
+  const en=document.documentElement.lang==="en",tr=(zh,english)=>en?english:zh;
+  for(const key of layerKeys()){
+    const data=processed[key],root=data.original;
+    const children=new Map(),paused=[];
+    for(const c of data.curves){
+      if(!children.has(c.parent))children.set(c.parent,[]);
+      children.get(c.parent).push(c);
+    }
+    p.pipeline.forEach((s,i)=>{if(s.key===key&&!s.enabled)paused.push(i)});
+    const group=document.createElement("div");
+    group.className="branchGroup";group.dataset.channel=key;
+    const title=document.createElement("strong");
+    title.textContent=tr(seriesNames[key],key==="grav"?"Gravity":"Magnetics")+"  ·  "+units[key];
+    group.append(title);
+    const raw=mkButton(curveLabel(root)+"  ·  "+root.rows.length,()=>branchActions(key,root,children.get(root)||[]));
+    raw.className="branchRoot";group.append(raw);
+    const stack=(children.get(root)||[]).map(c=>[c,0]).reverse();
+    while(stack.length){
+      const [c,depth]=stack.pop(),next=children.get(c)||[];
+      const row=branchRow(key,c.index,c,depth,next);
+      if(c.index===data.index)row.classList.add("branchLast");
+      group.append(row);
+      for(let n=next.length-1;n>=0;n--)stack.push([next[n],depth+1]);
+    }
+    if(paused.length){
+      const note=document.createElement("small");
+      note.textContent=tr("已旁路","Bypassed");group.append(note);
+      for(const i of paused)group.append(branchRow(key,i,null,0,[]));
+    }
+    panel.append(group);
+  }
+}
+function branchRow(key,i,c,depth,children){
+  const s=p.pipeline[i],en=document.documentElement.lang==="en";
+  const row=document.createElement("div");row.className="row pipeline";row.dataset.step=i;
+  row.style.setProperty("--branch-depth",Math.min(3,depth));
+  const title=curveLabel(c||{step:s,index:i});
+  const toggle=mkButton(c?"✓":"–",()=>mutateBranch(i,false));
+  toggle.title=c?(en?"Bypass step":"旁路此步，改变计算结果"):(en?"Enable step":"启用此步");
+  toggle.setAttribute("aria-label",toggle.title+" "+title);
+  toggle.setAttribute("aria-pressed",String(!!c));
+  const params=mkButton(title,()=>editStep(i));
+  params.title=(en?"Edit parameters":"编辑参数与顺序")+"　"+title;
+  if(c){
+    const hint=document.createElement("small");
+    hint.textContent="← "+curveLabel(c.parent);
+    if(s.surface==="drape")hint.append(en?" · Draped":" · 沿地形");
+    if(c.info?.converged===false)hint.append(en?" · Not converged":" · 未收敛");
+    if(c.info?.fallback)hint.append(en?" · Fallback":" · 已回退");
+    if(s.op==="down"&&s.selection&&s.selection!=="manual"&&(c.info?.alpha<=1e-8||c.info?.alpha>=1))hint.append(en?" · Search limit":" · 搜索边界");
+    params.append(hint);
+    params.title+="　"+hint.textContent;
+  }
+  const more=mkButton("⋯",()=>branchActions(key,c,children,i));
+  more.title=en?"Branch details and actions":"查看分支、继续延拓或删除";
+  more.setAttribute("aria-label",more.title+" "+title);
+  row.append(toggle,params,more);
+  return row;
+}
+function branchActions(key,c,children,i=c?.index){
+  const en=document.documentElement.lang==="en",tr=(zh,english)=>en?english:zh;
+  const step=p.pipeline[i],name=curveLabel(c||{step,index:i});
+  dialog(name,"",null);
+  const items=[[tr("通道","Channel"),tr(seriesNames[key],key==="grav"?"Gravity":"Magnetics")]];
+  if(c){
+    items.push([tr("测点数","Stations"),String(c.rows.length)],[tr("单位","Unit"),c.unit]);
+    if(c.parent)items.push([tr("输入","Input"),curveLabel(c.parent)]);
+    if(c.knownSurface){
+      const [a,b]=limits(c.heights);
+      items.push([tr("高程范围","Elevation"),fmt(a,3)+" – "+fmt(b,3)+" m"]);
+    }
+    const info=c.info||{},alpha=info.alpha??step?.alpha;
+    if(Number.isFinite(alpha))items.push(["α",alpha.toPrecision(5)]);
+    if(Number.isFinite(info.alpha)&&step?.op==="down"&&step.surface!=="drape")
+      items.push([tr("理论增益上限","Gain limit"),fmt((1+info.alpha)/(2*Math.sqrt(info.alpha)),2)+" ×"]);
+    if(Number.isFinite(info.rmse))items.push([tr("拟合 RMSE","Fit RMSE"),info.rmse.toPrecision(4)+" "+c.unit]);
+    if(info.sources)items.push([tr("等效源数","Sources"),String(info.sources)],[tr("求解器","Solver"),info.solver==="Cholesky"?"Cholesky":"CGLS · "+info.iteration]);
+  }
+  const desc=children.length?tr("直接下游　","Direct children  ")+children.map(curveLabel).join(" / "):"";
+  const note=document.createElement("div");
+  analysisNote(note,items,desc,c?.info?.converged===false?[tr("未收敛，请检查参数","Not converged. Review settings.")]:[]);
+  $("dialogBody").append(note);
+  const action=(text,fn)=>{
+    const btn=mkButton(text,()=>{$("dialog").close();fn()});
+    $("actions").prepend(btn);
+  };
+  if(step)action(tr("删除步骤","Delete step"),()=>mutateBranch(i,true));
+  if(c&&c.unit===units[key]){
+    for(const op of ["down","up"])action(op==="up"?tr("从此上延","Continue up"):tr("从此下延","Continue down"),
+      ()=>continuationDialog(op,[key],undefined,c));
+  }
+}
+function mutateBranch(index,remove){
+  const origin=p,step=p.pipeline[index],en=document.documentElement.lang==="en";
+  const tr=(zh,english)=>en?english:zh;
+  const update=q=>{
+    if(remove)q.pipeline.splice(index,1);
+    else q.pipeline[index]={...step,enabled:!step.enabled};
+  };
+  const apply=()=>{
+    check(origin===p,tr("测线已变化，请重新选择","Line changed. Select the step again."));
+    const next={...p,pipeline:p.pipeline.slice()};
+    update(next);
+    prepareLine(()=>processData(next),()=>change(update,remove?tr("删除步骤","Deleted step"):tr("切换步骤","Toggled step")));
+  };
+  const linked=step.curveId?p.pipeline.flatMap((s,i)=>s.key===step.key&&s.inputId===step.curveId?["#"+(i+1)]:[]):[];
+  const name=curveLabel({index,step});
+  if(linked.length&&(remove||step.enabled)){
+    dialog(name,"",null);
+    $("dialogBody").textContent=tr("下列步骤明确引用了此曲线。请先更改它们的输入或删除下游步骤，再进行此操作。","Change the input of these dependent steps or delete them first.")+"　"+linked.join(", ");
+    return;
+  }
+  const following=p.pipeline.find((s,j)=>j>index&&s.key===step.key&&s.enabled);
+  const reroute=following&&following.inputId==null&&(!remove||step.enabled);
+  if(!remove&&!reroute)return apply();
+  dialog(name,"",remove?tr("删除步骤","Delete step"):tr("确认切换","Apply"),apply);
+  $("dialogBody").textContent=reroute?tr("后续顺序处理的输入将改变，相关结果会重新计算。","The next sequential input will change. Dependent results will be recalculated."):tr("删除此步骤并保留原始观测。","Delete this step and keep the observations.");
+  $("cancel").focus();
 }
 function setStage(index){
   activeStage=index;
@@ -405,7 +494,7 @@ function analysisNote(host,items,description,warnings=[]){
     for(const warning of warnings)reportElement(ul,"li",warning);
   }
 }
-function continuationDialog(op,support,index){
+function continuationDialog(op,support,index,branch){
   const editing=index!==undefined,old=editing?p.pipeline[index]:{},down=op==="down";
   const [name,param,value]=operations[op];
   const defs=[["处理对象",old.key||keys().find(k=>support.includes(k))||support[0],support.map(k=>[k,seriesNames[k]])],[param,old.value??value]];
@@ -466,8 +555,8 @@ function continuationDialog(op,support,index){
         picker.replaceChildren(new Option(curveLabel(data.original),"raw"),
           ...options.map(c=>new Option(curveLabel(c)+(c.step.inputId?" ← "+curveLabel(c.parent):""),String(c.index))));
         const last=options.at(-1);
-        const selected=editing?(old.inputId?options.find(c=>c.step.curveId===old.inputId):last):
-          (last?.step.op==="up"||last?.step.op==="down"?last.parent:last);
+        const selected=branch??(editing?(old.inputId?options.find(c=>c.step.curveId===old.inputId):last):
+          (last?.step.op==="up"||last?.step.op==="down"?last.parent:last));
         picker.value=String(selected?.index??"raw");
         if(!picker.value)picker.value="raw";
       }
