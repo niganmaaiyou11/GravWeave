@@ -17,8 +17,13 @@ body header #menus button[aria-expanded=true]{
 #menu.commandMenu{padding:0;width:min(552px,calc(100vw - 12px));border-radius:5px;font-size:var(--gw-ui-font,13px)}
 .cmdCols{display:grid;grid-template-columns:34% 1fr}
 .cmdGroups,.cmdItems{min-width:0;padding:6px}
-.cmdGroups{background:var(--pale);border-right:1px solid var(--line)}
-#menu .cmdGroups .on{background:var(--paper);box-shadow:inset 3px 0 var(--primary)}
+.cmdGroups{background:var(--chrome);border-right:1px solid var(--line-soft)}
+#menu.commandMenu .cmdGroups button:hover{background:var(--panel)!important}
+#menu.commandMenu .cmdGroups button.on{background:var(--paper)!important;color:var(--ink)!important;box-shadow:inset 3px 0 var(--primary)}
+#dialogBody #commandReason{margin:0;font-size:14px;color:var(--ink)}
+#actions:has(.cmdNext){flex-wrap:wrap}
+#actions .cmdNext{border:1px solid var(--line);background:var(--paper);color:var(--primary)}
+#actions .cmdNext:hover{border-color:var(--primary)}
 #menu .cmdGroups button::after{content:"›";margin-left:auto}
 #menu.commandMenu button,#results .cmdHit button{min-width:0;white-space:normal;height:auto;min-height:35px;padding:6px 9px;text-align:left;line-height:1.45;font-size:inherit;color:var(--ink)}
 #menu.commandMenu kbd{font-size:12px;padding-left:8px;white-space:nowrap}
@@ -27,14 +32,11 @@ body header #menus button[aria-expanded=true]{
 #results .cmdHit button:first-child{flex:1;gap:8px;justify-content:space-between}
 #results .cmdHit button:last-child:not(:only-child){width:35px;flex:none;font-size:17px}
 .cmdHit small{font-size:12px;color:var(--muted);text-align:right}
-#menu.commandMenu [aria-disabled=true],#stagePanel button[aria-disabled=true],#results .cmdHit button[aria-disabled=true]{color:var(--muted);cursor:help}
 #menus button:focus-visible,#menu button:focus-visible,#results button:focus-visible,#stagePanel button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 #stagePanel>button[data-command]{min-height:30px;height:auto;font-size:var(--gw-ui-font,13px);white-space:normal;text-align:left;padding-block:5px}
 #results{max-height:52vh;overflow:auto}
-.night .cmdGroups{background:#192b33}
-.night #menu .cmdGroups .on{background:#294956;color:#eefaff}
 .night #menu.commandMenu button,.night #results .cmdHit button{color:#eef3f6}
-.night #menu.commandMenu button[aria-disabled=true],.night #menu.commandMenu kbd,.night .cmdHelp,.night .cmdHit small{color:#b8cbd5}
+.night #menu.commandMenu kbd,.night .cmdHelp,.night .cmdHit small{color:#b8cbd5}
 
 #batchForm{margin-top:12px}
 #batchForm>button{margin:5px 8px 4px 0}

@@ -188,26 +188,59 @@ const GWCommandUI=(()=>{
   function keep(key,values){
     try{localStorage.setItem(key,JSON.stringify(values))}catch{toast(t("偏好仅在本次会话有效","Preferences apply for this session only"))}
   }
+  function prerequisite(c){
+    if(c.planned)return null;
+    if(["view.seismic.volume","view.seismic.combined","inversion.parameters.seismic","data.seismic.headers","layout.data.seismic","view.seismic.section","data.seismic.coordinates"].includes(c.id)&&!GWSeismic.ready())
+      return {message:t("当前工区还没有可用的地震资料。请先导入 SEG-Y 文件。","Import a SEG-Y file into this workspace first."),actions:["data.seismic.import"]};
+    if(["processing.grid.fft","processing.grid.contact","layout.data.grid"].includes(c.id)&&!p?.plane)
+      return {message:t("当前工区没有规则网格。请先用平面网格化生成网格。","No regular grid is available. Grid the scattered data first."),actions:["processing.grid.create"]};
+    if(!c.op||!p)return null;
+    if(["normal","free","bouguer"].includes(c.op)&&!p.obs.grav)
+      return {message:t("当前测线缺少重力观测。请先导入重力数据。","Import gravity observations for this line first."),actions:["data.line.gravity"]};
+    if(["main","rtp"].includes(c.op)&&!p.obs.mag)
+      return {message:t("当前测线缺少磁力观测。请先导入磁力数据。","Import magnetic observations for this line first."),actions:["data.line.magnetic"]};
+    if(!layerKeys().length)
+      return {message:t("当前测线没有观测数据。请先导入重力或磁力观测。","No observations on this line. Import gravity or magnetic observations first."),actions:["data.line.gravity","data.line.magnetic"]};
+    return null;
+  }
   function why(c){
-    if(["view.seismic.volume","view.seismic.combined","inversion.parameters.seismic","data.seismic.headers","layout.data.seismic","view.seismic.section","data.seismic.coordinates"].includes(c.id)&&!GWSeismic.ready())return t("请先导入 SEG-Y","Import SEG-Y first");
+    const need=prerequisite(c);
+    if(need)return need.message;
     if(c.id==="inversion.results.compare"&&!p?.jointRuns?.length)return t("请先完成地震约束反演","Run seismic constraints first");
     if(c.planned)return t("计划于 v","Planned for v")+c.planned;
     if(c.id==="processing.pipeline.batch"&&lineTask)return t("请先等待或停止当前测线处理","Finish or stop the current line job first");
     if(c.id.startsWith("inversion.voxel.")&&imageProcess)return t("成像任务进行中，可在后台任务中查看","Imaging in progress. See Background jobs");
-    if(["processing.grid.fft","processing.grid.contact","layout.data.grid"].includes(c.id)&&!p?.plane)return t("需要规则网格，先选择平面网格化","Create a regular grid first");
     if(["edit.bodies.vertices","edit.bodies.clone","edit.bodies.remove"].includes(c.id)&&!p?.bodies?.[selected])return t("请先选中模型单元","Select a model body first");
     if(c.id==="edit.history.undo"&&!undo.length)return t("没有可撤销的修改","Nothing to undo");
     if(c.id==="edit.history.redo"&&!redo.length)return t("没有可重做的修改","Nothing to redo");
     if(["inversion.iteration.pause","inversion.iteration.stop"].includes(c.id)&&(!inversion||inversion.done))return t("没有正在迭代的任务","No iteration in progress");
     if(c.id==="view.workspace.slice"&&!p?.imaging)return t("请先生成成像结果","Run imaging first");
-    if((c.op)&&p&&!layerKeys().length)return t("请先导入重力或磁力观测","Import gravity or magnetic observations first");
     return "";
   }
   function run(value){
     if(value==="添加处理步骤")return palette("",true);
     const c=registry.find(value);
     if(!c){toast(t("未识别命令","Unknown command"));return}
-    const reason=why(c);if(reason){toast(reason);return}
+    const reason=why(c);
+    if(reason){
+      const need=prerequisite(c);
+      if(!need){toast(reason);return}
+      dialog(label(c.id),"",null,null);
+      const body=$("dialogBody");
+      const message=document.createElement("p");
+      message.textContent=reason;
+      message.id="commandReason";
+      body.append(message);
+      for(const id of need.actions){
+        const next=mkButton(label(id),()=>{$("dialog").close();run(id);});
+        next.className="cmdNext";
+        next.dataset.next=id;
+        next.setAttribute("aria-describedby",message.id);
+        $("actions").insertBefore(next,$("cancel"));
+      }
+      $("actions").firstElementChild.focus();
+      return;
+    }
     if(c.id!=="help.find.commands"){
       if(recent.includes(c.id))recent.splice(recent.indexOf(c.id),1);
       usage[c.id]=Math.min(999,(usage[c.id]||0)+1);keep("gwCommandUsage",usage);
@@ -222,7 +255,7 @@ const GWCommandUI=(()=>{
   function button(id,ico=""){
     const c=registry.find(id),b=mkButton(label(id),()=>run(id),ico);
     b.dataset.command=id;b.dataset.gwFixed="1";b.title=why(c)||registry.path(c,en());
-    b.setAttribute("aria-disabled",String(!!why(c)));return b;
+    if(why(c))b.setAttribute("aria-description",why(c));return b;
   }
   const stageCommands=[
     [["data.line.terrain","map"],["data.line.gravity","gravity"],["data.line.magnetic","magnet"],["data.spatial.grid","upload"],["data.spatial.stations","points"],["view.workspace.table","table"]],
@@ -265,11 +298,16 @@ const GWCommandUI=(()=>{
       for(const el of groups.children)el.classList.toggle("on",el===b);
       help.textContent=label(tab.id)+" / "+label(g.id);items.replaceChildren();
       for(const c of g.items){
-        const a=button(c.id),reason=why(c);
-        const hint=document.createElement("kbd");hint.textContent=reason?(c.planned?"v"+c.planned:t("需检查","Check")):c.key;
-        a.append(hint);
-        a.onmouseenter=a.onfocus=()=>help.textContent=a.title;
-        a.onclick=()=>{if(reason){help.textContent=reason;return}close(true);run(c.id)};
+        const a=button(c.id);
+        if(c.key||c.planned){
+          const hint=document.createElement("kbd");
+          hint.textContent=c.planned?"v"+c.planned:c.key;
+          a.append(hint);
+        }
+        const detail=a.title;
+        a.removeAttribute("title");
+        a.onmouseenter=a.onfocus=()=>{help.textContent=detail;place(node);};
+        a.onclick=()=>{close(true);run(c.id)};
         items.append(a);
       }
       if(!menu.hidden)place(node);
@@ -313,7 +351,7 @@ const GWCommandUI=(()=>{
       if(!c)continue;
       const text=Array.from(b.childNodes).find(n=>n.nodeType===3);
       if(text)text.nodeValue=label(c.id);
-      b.title=registry.path(c,en());
+      b.title=why(c)||registry.path(c,en());
     }
   }
   function palette(query="",onlyOps=false){
@@ -340,9 +378,9 @@ const GWCommandUI=(()=>{
       }
       const add=(name,detail,reason,action,c)=>{
         const row=document.createElement("div");row.className="cmdHit";
-        const b=mkButton(name,()=>{if(reason){$("dialogError").textContent=reason;return}$("dialog").close();action()});
+        const b=mkButton(name,()=>{if(reason&&(!c||!prerequisite(c))){$("dialogError").textContent=reason;return}$("dialog").close();action()});
         const small=document.createElement("small");small.textContent=reason||detail;b.append(small);
-        b.setAttribute("aria-disabled",String(!!reason));row.append(b);
+        if(reason)b.setAttribute("aria-description",reason);row.append(b);
         if(c){
           const pin=mkButton(pins.includes(c.id)?"★":"☆",()=>{
             const at=pins.indexOf(c.id);if(at<0){pins.unshift(c.id);pins.splice(32)}else pins.splice(at,1);
