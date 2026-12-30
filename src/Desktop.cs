@@ -599,7 +599,6 @@ partial class Desktop : Form {
             StorePreferences(new Dictionary<string,object>{{"theme",night?"dark":"light"}});
             var themePatch = new { @event = "settings", settings = new { theme = night ? "dark" : "light" } };
             SettingsPost(themePatch);
-            ContPost(themePatch);
             LearningPost(themePatch);
             return;
         }
@@ -610,7 +609,6 @@ partial class Desktop : Form {
                 StorePreferences(patch);
                 var payload = new { @event = "settings", settings = patch };
                 SettingsPost(payload);
-                ContPost(payload);
                 LearningPost(payload);
             }
             return;
@@ -666,8 +664,6 @@ partial class Desktop : Form {
                 else if(action=="batchLocate"&&Directory.Exists(exportFolder))System.Diagnostics.Process.Start("explorer.exe","\""+exportFolder+"\"");
                 else if(action=="settingsOpen")await OpenSettings();
                 else if(action=="dlOpen")await OpenLearning();
-                else if(action=="contOpen")await OpenContinuation(msg);
-                else if(action=="contStatus")ContPost(new { @event="inputStatus",token=msg["token"],message=msg["message"],error=msg["error"] });
                 else if(action=="dlFeedback")LearningPost(msg["feedback"]);
                 else if(action=="dlRun")await LearningRun(msg);
                 else if(action=="planeFft"||action=="briggs"){

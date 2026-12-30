@@ -167,6 +167,7 @@ const GW_ZH_TO_EN = {
   "按密度差着色": "Shaded by Δρ", "按磁化强度差着色": "Shaded by ΔM", "按磁化率差着色": "Shaded by Δχ",
   "测线距离 / m": "Line Distance / m",
   "重力异常处理结果": "Processed Gravity", "磁异常处理结果": "Processed Magnetics",
+  "输入曲线":"Input curve", "结果曲线":"Result curve", "原始曲线":"Original curve",
   "原始观测层": "Raw observation layer", "虚线　前一步   实线　处理结果": "Dashed: previous   Solid: result",
 
   // Layers & Export menus

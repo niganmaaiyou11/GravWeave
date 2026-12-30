@@ -85,7 +85,7 @@ for ($i=0; $i -lt $sizes.Length; $i++) {
 foreach ($image in $images) { $writer.Write([byte[]]$image) }
 $writer.Dispose()
 $compiler="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$assets = @('workspace-view.js','survey-batch.js','survey-flow.js','commands.js','command-ui.js','command-ui.css','i18n.js','settings.html','settings.css','settings.js','palettes.js','presentation.js','ops.js','ui-wiring.js','streaming.js','qc.js','tensor.js','dl_engine.py','dl_extensions.py','learning.js','dl.html','dl-tools.js','dl-session.js','dl-modules.js','dl-panel.js','dl-panel.html','dl.css','dl.js','cont.html','cont.css','cont.js','fft.bundle.js','hub.js' ,'polyhedron.js','composer.js','igrf14coeffs.txt','field.js','volume.js','pcg.js','channels.js','archive.js','plane.js','plane.bundle.js','workbench.js','workbench.css','platform.js','continuation.js','operations.js','platform.css','app.png','index.html','app.css','app.js','solver.js','analysis.js','imaging.js','segy-export.js','seismic-core.js','section.html','ui-theme.css','section.css','delivery.js','cube.js','cube-view.js','section.js','seismic-assets.js','joint.js','joint-core.js','joint-solver.js','reference.js','segy.js','segy-view.js','survey-io.js','methods.js')
+$assets = @('workspace-view.js','survey-batch.js','survey-flow.js','commands.js','command-ui.js','command-ui.css','i18n.js','settings.html','settings.css','settings.js','palettes.js','presentation.js','ops.js','ui-wiring.js','streaming.js','qc.js','tensor.js','dl_engine.py','dl_extensions.py','learning.js','dl.html','dl-tools.js','dl-session.js','dl-modules.js','dl-panel.js','dl-panel.html','dl.css','dl.js','fft.bundle.js','hub.js' ,'polyhedron.js','composer.js','igrf14coeffs.txt','field.js','volume.js','pcg.js','channels.js','archive.js','plane.js','plane.bundle.js','workbench.js','workbench.css','platform.js','continuation.js','operations.js','platform.css','app.png','index.html','app.css','app.js','solver.js','analysis.js','imaging.js','segy-export.js','seismic-core.js','section.html','ui-theme.css','section.css','delivery.js','cube.js','cube-view.js','section.js','seismic-assets.js','joint.js','joint-core.js','joint-solver.js','reference.js','segy.js','segy-view.js','survey-io.js','methods.js')
 $options = @('/nologo',"/resource:$cache\field.dll,field.dll",'/optimize+','/platform:x64','/target:winexe','/codepage:65001',"/win32icon:$icon",
     "/win32manifest:$base\app.manifest",
     "/out:$target\dist\GravWeave.exe",'/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll',
@@ -117,7 +117,7 @@ foreach ($asset in $assets) {
 foreach ($item in $assets) {
     if (!(Test-Path -LiteralPath "$base/$item")) {throw "Missing asset $item"}
 }
-& $compiler @options "$base\Desktop.cs" "$base\WindowLayout.cs" "$base\Delivery.cs" "$base\Seismic.cs" "$base\Archive.cs" "$base\ProjectDb.cs" "$base\Learning.cs" "$base\PluginReview.cs" "$base\ContinuationView.cs" "$base\SettingsView.cs" "$base\Preferences.cs" "$base\BatchExport.cs"
+& $compiler @options "$base\Desktop.cs" "$base\WindowLayout.cs" "$base\Delivery.cs" "$base\Seismic.cs" "$base\Archive.cs" "$base\ProjectDb.cs" "$base\Learning.cs" "$base\PluginReview.cs" "$base\SettingsView.cs" "$base\Preferences.cs" "$base\BatchExport.cs"
 if ($LASTEXITCODE -ne 0) { throw '编译失败' }
 
 Copy-Item "$cache/field.dll" "$target/sdk/field.dll" -Force

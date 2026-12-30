@@ -77,7 +77,6 @@ const GWCommandUI=(()=>{
     "data.qc.level": ()=>levelCrossings(),
     "data.qc.compare": ()=>networkBatches(),
     "data.qc.remove": ()=>removeNetwork(),
-    "processing.profile.continuation": ()=>drapeFigure(),
     "processing.profile.up": ()=>stageOperation("up"),
     "processing.profile.down": ()=>stageOperation("down"),
     "processing.profile.level": ()=>stageOperation("levelLine"),
@@ -201,7 +200,7 @@ const GWCommandUI=(()=>{
     if(c.id==="edit.history.redo"&&!redo.length)return t("没有可重做的修改","Nothing to redo");
     if(["inversion.iteration.pause","inversion.iteration.stop"].includes(c.id)&&(!inversion||inversion.done))return t("没有正在迭代的任务","No iteration in progress");
     if(c.id==="view.workspace.slice"&&!p?.imaging)return t("请先生成成像结果","Run imaging first");
-    if((c.op||c.id==="processing.profile.continuation")&&p&&!layerKeys().length)return t("请先导入重力或磁力观测","Import gravity or magnetic observations first");
+    if((c.op)&&p&&!layerKeys().length)return t("请先导入重力或磁力观测","Import gravity or magnetic observations first");
     return "";
   }
   function run(value){
@@ -227,7 +226,7 @@ const GWCommandUI=(()=>{
   }
   const stageCommands=[
     [["data.line.terrain","map"],["data.line.gravity","gravity"],["data.line.magnetic","magnet"],["data.spatial.grid","upload"],["data.spatial.stations","points"],["view.workspace.table","table"]],
-    [["processing.profile.continuation","wave"],["processing.profile.level","map"],["processing.grid.create","points"],["processing.grid.fft","layers"],["processing.pipeline.batch","stack"],["layout.data.profile","download"]],
+    [["processing.profile.up","wave"],["processing.profile.level","map"],["processing.grid.create","points"],["processing.grid.fft","layers"],["processing.pipeline.batch","stack"],["layout.data.profile","download"]],
     [],
     [["inversion.parameters.fit","play"],["inversion.parameters.geometry","move"],["inversion.voxel.profile","map"],["inversion.voxel.volume","stack"],["inversion.learning.open","layers"],["inversion.iteration.monitor","wave"]],
     [["layout.page.limits","edit"],["view.layers.options","layers"],["layout.figures.export","download"],["layout.page.create","stack"],["layout.reports.atlas","file"],["layout.reports.report","file"]]

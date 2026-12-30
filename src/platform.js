@@ -188,6 +188,12 @@ function platformUpdate(stageOnly=false){
         params.append((info.fallback?" 回退":limit?" 搜索边界":"")+" α="+info.alpha.toPrecision(3));
         params.title="下延 α="+info.alpha.toPrecision(5)+"，理论增益上限 "+fmt((1+info.alpha)/(2*Math.sqrt(info.alpha)),2)+" 倍"+(limit?"。自动选参触及搜索边界，请检查噪声并对比手动阻尼。":"");
       }
+      if(step.enabled&&step.inputId){
+        const curve=processed[step.key].curves.find(c=>c.index===i);
+        params.prepend("#"+(i+1)+" ");
+        params.append(" ← "+curveLabel(curve.parent));
+        params.title+="　输入曲线 "+curveLabel(curve.parent);
+      }
       params.title||="编辑步骤参数与顺序";
       line.append(mkButton("",()=>change(q=>q.pipeline[i].enabled=!step.enabled,"切换步骤"),step.enabled?"eye":"hidden"),params,
         mkButton("",()=>change(q=>q.pipeline.splice(i,1),"删除步骤"),"trash"));
@@ -359,6 +365,12 @@ function prepareLine(probe,apply,onError){
   }).catch(e=>{if(!controller.signal.aborted)toast(e.message);onError?.(e);})
     .finally(()=>{bar.remove();if(lineTask===controller)lineTask=null;});
 }
+function curveLabel(c){
+  const en=document.documentElement.lang==="en",s=c.step;
+  if(!s)return en?"Original":"原始曲线";
+  const op=s.op==="up"?(en?"Up":"上延"):s.op==="down"?(en?"Down":"下延"):s.name||operations[s.op][0];
+  return "#"+(c.index+1)+" "+op+(['up','down','levelLine'].includes(s.op)?" "+s.value+" m":"");
+}
 function continuationDialog(op,support,index){
   const editing=index!==undefined,old=editing?p.pipeline[index]:{},down=op==="down";
   const [name,param,value]=operations[op];
@@ -370,6 +382,8 @@ function continuationDialog(op,support,index){
   if(!editing)surfaces.push(["level","先归算至水平面，再做 FFT"]);
   defs.push(["延拓方式",old.surface||"fft",surfaces]);
   if(!editing)defs.push(["归算基准面高程 / m",0]);
+  const inputIndex=defs.length;
+  defs.push(["输入曲线","raw",[]]);
   if(editing)defs.push(["执行次序（从 1 开始）",index+1]);
   fieldsDialog(name,defs,args=>{
     const at=editing?args.pop()-1:p.pipeline.length;
@@ -378,14 +392,21 @@ function continuationDialog(op,support,index){
     const selection=surface==="drape"?"manual":args[2];
     check(value>0,"延拓距离应为正");
     const step={op,key,value,surface:surface==="level"?"fft":surface,enabled:old.enabled??true,...(down?{selection,alpha}:{})};
+    const input=args[inputIndex],parent=input==="raw"?null:processed[key].curves.find(c=>String(c.index)===input);
+    check(input==="raw"||parent,"请选择输入曲线");
+    const ref=parent?(parent.step.curveId||crypto.randomUUID()):"raw";
+    if(old.curveId)step.curveId=old.curveId;
+    const first=surface==="level"?{op:"levelLine",key,value:args[surfaceIndex+1],alpha:.0001,enabled:true}:step;
+    first.inputId=ref;
     const update=q=>{
+      if(parent)q.pipeline[parent.index]={...q.pipeline[parent.index],curveId:ref};
       if(editing)q.pipeline.splice(index,1);
-      if(surface==="level")q.pipeline.splice(at,0,{op:"levelLine",key,value:args[surfaceIndex+1],alpha:.0001,enabled:true},step);
+      if(surface==="level")q.pipeline.splice(at,0,first,step);
       else q.pipeline.splice(at,0,step);
     };
     const next={...p,pipeline:p.pipeline.slice(),obs:{[key]:p.obs[key]}};
     update(next);
-    prepareLine(()=>{if(surface!=="fft")processData(next);},()=>{
+    prepareLine(()=>processData(next),()=>{
     change(update,"更新步骤　"+name);
     mode=key==="grav"?"g":"m";buildPanel();showProcessingResults();
     if(step.enabled&&surface==="drape"){
@@ -399,21 +420,34 @@ function continuationDialog(op,support,index){
   });
   const note=document.createElement("p");$("dialogBody").append(note);
   const surface=$("arg"+surfaceIndex),base=$("arg"+(surfaceIndex+1));
-  let priorKey;
+  const picker=$("arg"+inputIndex);
+  $("arg0").parentElement.after(picker.parentElement);
+  let priorKey,priorInput;
   function update(){
     try{
       const key=$("arg0").value,dist=Number($("arg1").value);
-      const before=p.pipeline.filter((_,i)=>i!==index).slice(0,editing?Number($("arg"+(defs.length-1)).value)-1:p.pipeline.length);
-      const layer=processData({...p,pipeline:before})[key],rows=layer.rows;
+      const data=processed[key];
+      if(priorKey!==key){
+        const options=data.curves.filter(c=>(!editing||c.index<index)&&c.unit===units[key]);
+        picker.replaceChildren(new Option(curveLabel(data.original),"raw"),
+          ...options.map(c=>new Option(curveLabel(c)+(c.step.inputId?" ← "+curveLabel(c.parent):""),String(c.index))));
+        const last=options.at(-1);
+        const selected=editing?(old.inputId?options.find(c=>c.step.curveId===old.inputId):last):
+          (last?.step.op==="up"||last?.step.op==="down"?last.parent:last);
+        picker.value=String(selected?.index??"raw");
+        if(!picker.value)picker.value="raw";
+      }
+      const layer=data.curves.find(c=>String(c.index)===picker.value)??data.original,rows=layer.rows;
       const dx=(rows.at(-1)[0]-rows[0][0])/(rows.length-1);
       const lo=Math.min(...layer.heights),hi=Math.max(...layer.heights),relief=hi-lo;
       const peak=Math.max(...rows.map(r=>Math.abs(r[1])));
-      const hasStep=layer.diagnostics.some(d=>["up","down","levelLine"].includes(d.op));
-      if(priorKey!==key&&!editing){
-        surface.value=!hasStep&&relief>1e-6&&rows.length<=Continuation.maxStations?"drape":"fft";
-        base.value=Math.ceil(hi);
+      if((priorKey!==key||priorInput!==picker.value)&&(!editing||priorKey)){
+        surface.value=layer.knownSurface&&relief>1e-6&&rows.length<=Continuation.maxStations?"drape":"fft";
+        if(!editing)base.value=Math.ceil(hi);
       }
-      priorKey=key;
+      priorKey=key;priorInput=picker.value;
+      for(const opt of surface.options)opt.disabled=opt.value==="level"?layer.continued:
+        opt.value==="drape"?!layer.knownSurface:layer.draped&&relief>1e-6;
       const draped=surface.value==="drape",level=surface.value==="level";
       if(!editing)base.parentElement.hidden=!level;
       if(down){
@@ -425,13 +459,13 @@ function continuationDialog(op,support,index){
       if(Math.max(Math.abs(rows[0][1]),Math.abs(rows.at(-1)[1]))>.1*peak)warnings.push("端点幅值超过峰值的 10%，注意边界效应");
       if((draped||level)&&rows.length>Continuation.maxStations)warnings.push("超过 "+Continuation.maxStations+" 点，请先重采样");
       else if((draped||level)&&rows.length>384)warnings.push("保留全部测点，使用 384 个等效源，短波分辨率受限");
-      if(hasStep&&(draped||level))warnings.push("请先旁路之前的归算或延拓");
+      if(layer.continued)warnings.push("串联延拓会累积平滑和阻尼影响，反向延拓无法保证恢复原场");
       if(level&&Number(base.value)<hi)warnings.push("基准面低于最高测点");
       if(!level&&!draped&&relief>1e-6)warnings.push("直接 FFT 忽略起伏，建议改用沿地形或先归算");
       if(down)warnings.push("下延面不得穿过异常源");
       const target=level?fmt(Number(base.value)+delta,3)+" m":draped?fmt(lo+delta,3)+" 至 "+fmt(hi+delta,3)+" m":
         layer.knownSurface&&relief<1e-6?fmt(lo+delta,3)+" m":"未定义";
-      note.textContent=(p.obs[key].elevations?"文件观测高程":"工程地形 + 仪器高度")+"　平均点距 "+fmt(dx,2)+" m，延拓 "+fmt(dist/dx,2)+" 倍点距，高差 "+fmt(relief,2)+" m。目标高程 "+target+"。"+
+      note.textContent=curveLabel(layer)+"　"+(layer.continued?"所选结果面":p.obs[key].elevations?"文件观测高程":"工程地形 + 仪器高度")+"　平均点距 "+fmt(dx,2)+" m，延拓 "+fmt(dist/dx,2)+" 倍点距，高差 "+fmt(relief,2)+" m。目标高程 "+target+"。"+
         (draped?"采用二维等效源。":level?"将添加归算与延拓两个步骤。":"水平 FFT 假定等高观测。")+
         (warnings.length?"注意："+warnings.join("。")+"。":"");
     }catch(e){note.textContent=e.message;}
@@ -447,7 +481,7 @@ function levelDialog(support,index){
     check(!old||Number.isInteger(order)&&order>=1&&order<=p.pipeline.length,"执行次序超出范围");
     const update=q=>{
       if(old)q.pipeline.splice(index,1);
-      q.pipeline.splice(old?order-1:q.pipeline.length,0,{key,value,alpha,op:"levelLine",enabled:old?.enabled??true});
+      q.pipeline.splice(old?order-1:q.pipeline.length,0,{...old,key,value,alpha,op:"levelLine",enabled:old?.enabled??true});
     };
     const next={...p,pipeline:p.pipeline.slice(),obs:{[key]:p.obs[key]}};
     update(next);
@@ -576,80 +610,6 @@ function addAnnotation(){
 function exportText(name,data,ext="csv",paper){
   return send("save",{ext,name:name+"."+ext,data,paper}).then(result=>{if(result)toast("已保存 "+result);});
 }
-function buildContPayload(){return GWSurveyFlow.preview()}
-function syncContinuationWindow(){
-  try{
-    send("contOpen",{payload:buildContPayload()}).catch(reportFailure);
-  }catch(e){reportFailure(e);}
-}
-function applyContinuationFromWindow(msg){return GWSurveyFlow.apply(msg)}
-function drapeFigure(){
-  if(native){
-    syncContinuationWindow();
-    return;
-  }
-  const available=layerKeys();
-  check(available.length,"请先导入重力或磁力观测值");
-  const key=keys().find(k=>available.includes(k))||available[0];
-  fieldsDialog("沿地形延拓对比图",[
-    ["原始通道",key,available.map(k=>[k,seriesNames[k]])],
-    ["双向距离 / m",50],["下延阻尼 α",.0025]
-  ],([k,value,alpha])=>{
-    check(value>0,"请输入正距离");
-    const compute=()=>["up","down"].map(op=>processData({...p,obs:{[k]:p.obs[k]},
-      pipeline:[{op,key:k,surface:"drape",enabled:true,value,alpha}]})[k]);
-    prepareLine(compute,()=>{
-    const layers=compute();
-    check(layers.every(l=>l.diagnostics[0].converged),"等效源求解达到上限，请检查点距和阻尼");
-    const rows=[p.obs[k].rows,...layers.map(l=>l.rows)];
-    const dpi=p.dpi||300,canvas=document.createElement("canvas");
-    const ctx=surface(canvas,1200,640,dpi/100);
-    ctx.fillStyle="white";ctx.fillRect(0,0,1200,640);
-    const all=rows.flat().map(r=>r[1]),lo=Math.min(...all),hi=Math.max(...all);
-    const pad=(hi-lo||Math.abs(hi)||1)*.09;
-    const a=rows[0][0][0],b=rows[0].at(-1)[0];
-    const X=x=>130+(x-a)/(b-a)*1025,Y=y=>566-(y-lo+pad)/(hi-lo+2*pad)*455;
-    function text(s,x,y,size=16){
-      ctx.fillStyle="black";ctx.font=size+'px "Microsoft YaHei", sans-serif';
-      ctx.fillText(s,x,y);
-    }
-    function line(x,y,u,v){
-      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();
-    }
-    ctx.textAlign="center";text(seriesNames[k]+"原场与沿地形上下延拓 "+value+" m 对比",600,36,23);
-    text("测线距离 x (m)",644,625,18);
-    ctx.save();ctx.translate(30,339);ctx.rotate(-Math.PI/2);
-    text(seriesNames[k]+" ("+units[k]+")",0,0,18);ctx.restore();
-    ctx.strokeStyle="black";ctx.strokeRect(110,111,1065,455);
-    for(const x of ticks(a,b,10)){line(X(x),566,X(x),572);text(+x.toPrecision(7),X(x),594);}
-    ctx.textAlign="right";
-    for(const y of ticks(lo-pad,hi+pad,8)){line(104,Y(y),110,Y(y));text(+y.toPrecision(6),98,Y(y)+5);}
-    if(lo<=0&&hi>=0){ctx.strokeStyle="#888";line(110,Y(0),1175,Y(0));}
-    ctx.textAlign="left";
-    rows.forEach((curve,i)=>{
-      ctx.strokeStyle=["#343434","#1266bc","#c7102d"][i];ctx.lineWidth=1.8;
-      const marker=(x,y)=>{
-        ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();
-        if(i===0)ctx.arc(x,y,2.7,0,2*Math.PI);
-        else if(i===1)ctx.rect(x-2.6,y-2.6,5.2,5.2);
-        else{ctx.moveTo(x,y-3.6);ctx.lineTo(x-3.4,y+2.8);ctx.lineTo(x+3.4,y+2.8);}
-        ctx.fill();
-      };
-      const left=245+i*265;
-      line(left,75,left+40,75);marker(left+20,75);
-      text(["原场（原测点）","上延 "+value+" m","下延 "+value+" m"][i],left+52,80);
-      ctx.beginPath();
-      curve.forEach(([x,y],j)=>j?ctx.lineTo(X(x),Y(y)):ctx.moveTo(X(x),Y(y)));
-      ctx.stroke();
-      for(const [x,y] of curve)marker(X(x),Y(y));
-    });
-    exportText(seriesNames[k]+"沿地形延拓对比",pngWithResolution(canvas,dpi),"png").catch(reportFailure);
-    });
-  },"导出 PNG");
-  const note=document.createElement("p");
-  note.textContent="从导入的原场分别计算两条曲线，忽略已有处理步骤，不改变工区。下延可能放大噪声或穿过异常源。";
-  $("dialogBody").append(note);
-}
 function exportProcess(){
   const available=layerKeys().filter(k=>processed[k]?.previous);
   check(available.length,"请先启用至少一个测线处理步骤。网格请用「平面成果导出」。");
@@ -657,16 +617,25 @@ function exportProcess(){
   fieldsDialog("导出处理结果　单通道",[
     ["测线通道",current,available.map(k=>[k,seriesNames[k]+"　"+processed[k].unit+"　"+processed[k].rows.length+" 点"])],
     ["文件格式","dat",[["dat","DAT　无表头"],["csv","CSV　含列名和单位"],["txt","TXT　制表符分列"],["json","JSON　含处理步骤"]]],
-    ["坐标列","none",[["down","三列　距离、d 向下为正、处理值"],["up","三列　距离、高程向上为正、处理值"],["none","两列　距离、处理值"]]]
-  ],([k,ext,vertical])=>{
-    const steps=p.pipeline.filter(s=>s.enabled&&s.key===k).map((s,i)=>({...s,...processed[k].diagnostics[i]}));
-    exportText("处理结果_"+seriesNames[k],formatProcessed(k,processed[k],steps,ext,p.lineName,vertical),ext).catch(e=>toast(e.message));
+    ["坐标列","none",[["down","三列　距离、d 向下为正、处理值"],["up","三列　距离、高程向上为正、处理值"],["none","两列　距离、处理值"]]],
+    ["结果曲线","",[]]
+  ],([k,ext,vertical,id])=>{
+    const layer=processed[k].curves.find(c=>String(c.index)===id);
+    check(layer,"请选择结果曲线");
+    const steps=[];
+    for(let c=layer;c.step;c=c.parent)steps.unshift({...c.step,...c.info});
+    exportText("处理结果_"+seriesNames[k]+"_"+(layer.index+1),formatProcessed(k,layer,steps,ext,p.lineName,vertical),ext).catch(e=>toast(e.message));
   },"另存为");
-  const note=document.createElement("p");
-  $("arg0").onchange=()=>{
-    const layer=processed[$("arg0").value];
+  const note=document.createElement("p"),result=$("arg3");
+  $("arg0").parentElement.after(result.parentElement);
+  result.onchange=()=>{
+    const layer=processed[$("arg0").value].curves.find(c=>String(c.index)===result.value);
     $("arg2").value=layer.knownSurface?"down":"none";
-    note.textContent=layer.knownSurface?"按当前结果面输出，距离和垂向坐标单位均为 m。":"起伏数据直接做水平 FFT 无法确定目标高程，仅支持两列。";
+    note.textContent=layer.knownSurface?"按所选结果面输出，距离和垂向坐标单位均为 m。":"起伏数据直接做水平 FFT 无法确定目标高程，仅支持两列。";
+  };
+  $("arg0").onchange=()=>{
+    result.replaceChildren(...processed[$("arg0").value].curves.map(c=>new Option(curveLabel(c)+" ← "+curveLabel(c.parent)+" · "+c.unit,String(c.index))));
+    result.selectedIndex=result.length-1;result.onchange();
   };
   $("arg0").onchange();
   $("dialogBody").append(note);

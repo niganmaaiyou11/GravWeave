@@ -297,7 +297,7 @@
                     type: "select",
                     key: "defaultDpi",
                     label: t("默认导出分辨率 (DPI)", "Default export DPI"),
-                    desc: t("应用于 PNG 图像导出与独立延拓对比图默认清晰度", "Resolution applied to PNG exports and continuation figure windows"),
+                    desc: t("PNG 图像导出的默认清晰度", "Default PNG export resolution"),
                     keywords: "dpi png resolution 分辨率 清晰度",
                     options: [
                       ["300", "300 dpi"],

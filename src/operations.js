@@ -73,7 +73,7 @@ function observationZ(model,key,x){
   const z=model.obs[key].elevations;
   return z?(z.length===1?z[0][1]:interpolate(z,x)):interpolate(model.terrain,x)+(model.height||0);
 }
-function applyStep(rows,step,model,diagnostic={}){
+function applyStep(rows,step,model,diagnostic={},inputZ){
   const {op,value:v}=step;
   check(operations[op]&&Number.isFinite(v),"处理参数无效");
   if(op==="levelLine"||(["up","down"].includes(op)&&step.surface==="drape"))check(!model.terrainPlaceholder||model.obs[step.key].elevations?.length,"请先导入有效高程，空白工区的占位地形不能用于沿地形延拓或归算");
@@ -107,7 +107,7 @@ function applyStep(rows,step,model,diagnostic={}){
     check(!["up","down","rtp","match"].includes(op)||v>0,"高度、波长或阻尼必须大于零");
     if(step.surface==="drape"&&["up","down"].includes(op)){
       check(!step.selection||step.selection==="manual","沿地形延拓仅支持手动阻尼");
-      return Continuation.drape(rows,rows.map(([x])=>observationZ(model,step.key,x)),op==="up"?v:-v,step.alpha??.0025,diagnostic);
+      return Continuation.drape(rows,inputZ||rows.map(([x])=>observationZ(model,step.key,x)),op==="up"?v:-v,step.alpha??.0025,diagnostic);
     }
     return transformSignal(rows,op,v,model.field,step,diagnostic);
   }
@@ -156,13 +156,17 @@ function processData(model){
     const source=model.obs[k];
     if(!source)continue;
     const diagnostics=[];
-    let level,continued=false,draped=false,shift=0;
+    const curves=[],byId=new Map();
     const aligned=!source.elevations||source.rows.every(([x])=>
       Math.abs(observationZ(model,k,x)-interpolate(model.terrain,x)-(model.height||0))<1e-6);
-    let rows=source.rows,previous=null,unit=units[k];
-    for(const step of model.pipeline||[]){
+    const original={rows:source.rows,unit:units[k],shift:0,continued:false,draped:false,
+      heights:source.rows.map(([x])=>observationZ(model,k,x)),knownSurface:!model.terrainPlaceholder||!!source.elevations?.length};
+    let current=original;
+    for(const [index,step] of (model.pipeline||[]).entries()){
       if(step.key!==k||!step.enabled)continue;
-      previous=rows;
+      const parent=step.inputId==="raw"?original:step.inputId==null?current:byId.get(step.inputId);
+      check(parent,"输入曲线不可用，请先更改引用它的延拓步骤，或恢复上游步骤及顺序");
+      let {rows,unit,level,continued,draped,shift}=parent;
       if(step.op==="levelLine"){
         check(!continued&&unit===units[k],"请在延拓及导数处理之前做一次曲面归算");
         level=step.value;continued=true;
@@ -170,7 +174,8 @@ function processData(model){
       if(["up","down"].includes(step.op)){
         check(unit===units[k],"请先旁路改变单位的处理步骤");
         check(!step.surface||["fft","drape"].includes(step.surface),"延拓方式无效");
-        check(!draped&&(!continued||step.surface!=="drape"),"沿地形延拓须从原始观测面开始，请先旁路其他延拓或归算步骤");
+        if(step.surface==="drape")check(parent.knownSurface,"输入曲线缺少有效高程，无法沿地形延拓");
+        else check(!draped||parent.heights.every(z=>Math.abs(z-parent.heights[0])<1e-6),"起伏延拓结果请继续使用沿地形方式");
         draped=step.surface==="drape";
         continued=true;
         const delta=step.value*(step.op==="up"?1:-1);
@@ -178,17 +183,24 @@ function processData(model){
         else shift+=delta;
       }
       const info={op:step.op};
-      rows=applyStep(rows,step,model,info);
+      rows=applyStep(rows,step,model,info,parent.heights);
       diagnostics.push(info);
       if(["vdr","thdr","asa"].includes(step.op))unit+="/m";
       if(step.op==="vdr2")unit+="/m²";
       if(step.op==="formula"&&step.sameUnit!==true)unit="自定义";
       if(step.op==="tilt")unit="°";
+      check(rows.every(validXY),"处理结果超限，请检查参数");
+      const heights=rows.map(([x])=>level??(observationZ(model,k,x)+shift));
+      const knownSurface=original.knownSurface&&(!continued||draped||level!==undefined||heights.every(z=>Math.abs(z-heights[0])<1e-6));
+      current={index,step,parent,rows,unit,heights,level,shift,continued,draped,knownSurface,info};
+      curves.push(current);
+      if(step.curveId!=null){
+        check(typeof step.curveId==="string"&&step.curveId!=="raw"&&!byId.has(step.curveId),"处理曲线编号重复或无效");
+        byId.set(step.curveId,current);
+      }
     }
-    check(rows.every(validXY),"处理结果超限，请检查参数");
-    const heights=rows.map(([x])=>level??(observationZ(model,k,x)+shift));
-    const knownSurface=(!model.terrainPlaceholder||!!source.elevations?.length)&&(!continued||draped||level!==undefined||heights.every(z=>Math.abs(z-heights[0])<1e-6));
-    processed[k]={rows,previous,unit,diagnostics,level,heights,knownSurface,aligned,compatible:unit===units[k]&&!continued&&aligned};
+    processed[k]={...current,original,curves,previous:current.parent?.rows??null,diagnostics,aligned,
+      compatible:current.unit===units[k]&&!current.continued&&aligned};
   }
   return processed;
 }

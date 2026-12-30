@@ -36,7 +36,7 @@ function openExample(observed=false){
 async function closeWorkspace(){
   if(!mayDiscard())return;
   if(transferPending){toast("文件正在传输，请完成后再关闭");return;}
-  GWWorkspaceView.reset();GWSurveyBatch.reset();GWSurveyFlow.invalidate(true);
+  GWWorkspaceView.reset();GWSurveyBatch.reset();
   appJobQueue.setWorkspaceEpoch(appJobQueue.workspaceEpoch+1);
   lineTask?.abort();Continuation.clear();activePlaneStore=null;
   stopImage();stopPlane();if(job){job.terminate();job=null;}

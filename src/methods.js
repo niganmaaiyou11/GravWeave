@@ -598,11 +598,17 @@ function startMacro(){
 function macroSteps(steps){
   const allowed=["up","down","levelLine","shift","drift","smooth","spike","detrend","sample","polynomial","match","normal","free","bouguer","main","vdr","vdr2","thdr","asa","tilt","rtp","formula"];
   if(!Array.isArray(steps)||!steps.length||steps.length>100)throw Error("宏须含 1–100 个处理步骤");
+  const ids=new Map();
   return steps.map(step=>{
     if(!allowed.includes(step.op)||!["grav","mag"].includes(step.key)||!Number.isFinite(step.value)||typeof step.enabled!=="boolean")
       throw Error("宏含不支持的步骤或无效参数。逐点编辑、外部改正表及网络平差不跨线重放");
     if(step.op==="formula"&&(typeof step.formula!=="string"||step.formula.length>1024))throw Error("公式无效");
     const entry={};
+    if(step.inputId!=null){
+      check(step.inputId==="raw"||ids.has(step.inputId),"请将输入曲线一同录入宏");
+      entry.inputId=step.inputId==="raw"?"raw":ids.get(step.inputId);
+    }
+    if(step.curveId)ids.set(step.curveId,entry.curveId=crypto.randomUUID());
     for(const k of ["op","key","value","enabled","surface","selection","alpha","formula","sameUnit"]){
       if(step[k]!==undefined){
         if(!["string","number","boolean"].includes(typeof step[k]))throw Error("宏参数类型无效");

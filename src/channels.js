@@ -223,7 +223,7 @@ function lineFormula(index=-1){
     ["执行次序",old?index+1:p.pipeline.length+1]
   ],([key,formula,unit,pos])=>{
     check(Number.isInteger(pos)&&pos>=1&&pos<=p.pipeline.length+(old?0:1),"执行次序超出范围");
-    const step={op:"formula",key,formula,value:0,sameUnit:unit==="same",enabled:old?.enabled??true};
+    const step={curveId:old?.curveId,op:"formula",key,formula,value:0,sameUnit:unit==="same",enabled:old?.enabled??true};
     const pipeline=p.pipeline.slice();
     if(old)pipeline.splice(index,1);
     pipeline.splice(pos-1,0,step);

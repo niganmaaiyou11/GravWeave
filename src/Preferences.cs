@@ -94,7 +94,6 @@ partial class Desktop {
         SettingsPost(new { @event="settings",settings=view,mode=DeploymentMode(),safeMode=SafeMode });
         if(!IsDisposed&&browser.CoreWebView2!=null)
             browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {settingsApply=display}));
-        ContPost(new { @event="settings",settings=display });
         LearningPost(new { @event="settings",settings=display });
     }
     void SetNativePreference(string name) {

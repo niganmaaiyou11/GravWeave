@@ -5,7 +5,7 @@ const root=path.join(__dirname,"..");
 const read=name=>fs.readFileSync(path.join(root,name),"utf8");
 const registry=require("../src/commands");
 const scripts=read("build.ps1"),desktop=read("src/Desktop.cs"),ui=read("src/command-ui.js");
-for(const page of ["index","cont","dl","settings","dl-panel","section"]){
+for(const page of ["index","dl","settings","dl-panel","section"]){
   const html=read("src/"+page+".html");
   const sources=Array.from(html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g),m=>m[1]);
   assert(page==="dl-panel"||sources.includes("i18n.js"),page+" missing shared preferences");
@@ -14,7 +14,7 @@ for(const page of ["index","cont","dl","settings","dl-panel","section"]){
   new vm.Script(sources.map(s=>read("src/"+s)).join("\n;\n"),{filename:page+".html"});
 }
 for(const file of ["commands.js","command-ui.js","command-ui.css","ui-theme.css","section.css","section.html","section.js","fft.bundle.js","seismic-core.js","segy-export.js","joint-core.js","joint.js","joint-solver.js","reference.js","cube.js","cube-view.js","delivery.js"])assert(desktop.includes('"'+file+'"'));
-assert.equal(registry.entries.length,163);
+assert.equal(registry.entries.length,162);
 assert.equal(registry.tree.length,9);
 const paths=new Set(),shortcuts=new Set();
 for (const tab of registry.tree){
@@ -34,6 +34,6 @@ for (const tab of registry.tree){
     }
   }
 }
-assert.equal(paths.size,326);
-assert.equal(registry.find("沿地形延拓对比图").id,"processing.profile.continuation");
-console.log("PASS: 6 document script scopes, 163 unique bilingual command paths and handlers");
+assert.equal(paths.size,324);
+assert.ok(!registry.find("processing.profile.continuation"));
+console.log("PASS: 5 document script scopes, 162 unique bilingual command paths and handlers");

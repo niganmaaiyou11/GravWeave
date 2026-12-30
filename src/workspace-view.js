@@ -36,7 +36,7 @@ const GWWorkspaceView=(()=>{
     if(pendingCamera){renderVolume.restore(pendingCamera);pendingCamera=null}
   }
   function context(anchor,id){
-    const items=["processing.profile.continuation","view.workspace.profile","layout.data.profile","processing.pipeline.batch"];
+    const items=["processing.profile.up","processing.profile.down","view.workspace.profile","layout.data.profile","processing.pipeline.batch"];
     menu(anchor,items.map(k=>["blank",GWCommands.text(k,document.documentElement.lang==="en"),"",()=>{
       if(k==="processing.pipeline.batch"){
         GWSurveyBatch.open("batch",{ids:[id],keys:keys(),ops:["up","down"]});return;

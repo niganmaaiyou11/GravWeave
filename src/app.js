@@ -64,8 +64,6 @@ native?.addEventListener("message",({data})=>{
     return;
   }
   if(data.dlRequest)return learningRequest(data.dlRequest);
-  if(data.contSync)return syncContinuationWindow();
-  if(data.contApply){try{applyContinuationFromWindow(data.contApply);}catch(e){reportFailure(e);}return;}
   if(data.preferencesError){toast("settings.json 无法读取，原文件已保留，本次设置仅在会话内有效");return;}
   if(data.settingsSync){
     if(typeof gwLoadSettings==="function")native?.postMessage({action:"settingsChanged",settings:gwLoadSettings()});
@@ -471,7 +469,7 @@ function historyStep(source,dest) {
   recalc("已更新工程");
 }
 function load(data) {
-  GWWorkspaceView.reset();GWSurveyBatch.reset();GWSurveyFlow.invalidate(true);
+  GWWorkspaceView.reset();GWSurveyBatch.reset();
   lineTask?.abort();Continuation.clear();
   data=migrate(data);
   if(data.version===1&&Array.isArray(data.bodies)){
@@ -496,7 +494,6 @@ function load(data) {
   recalc("工程已加载");
 }
 function recalc(message) {
-  GWSurveyFlow.invalidate();
   if(planeTask)stopPlane();
   if(imageProcess)stopImage();
   if(typeof lineTask!=="undefined"&&lineTask){lineTask.abort();lineTask=null;}
@@ -986,6 +983,15 @@ function draw(canvas=$("chart"),requested=view){
     const top=start+(compact?27:35),bottom=start+rowHeight-10;
     const layer=!model&&requested==="profile"&&displayLayer&&processed[key];
     const unit=layer?layer.unit:units[key];
+    const continuing=layer&&["up","down"].includes(layer.step?.op);
+    const overlays=[];
+    if(continuing){
+      overlays.push(layer.original);
+      const other=layer.curves.findLast(c=>c.step.op===(layer.step.op==="up"?"down":"up")&&c.unit===unit);
+      if(layer.parent.step)overlays.push(layer.parent);
+      if(other&&!overlays.includes(other))overlays.push(other);
+    }else if(layer?.previous)overlays.push(layer.parent);
+    const curveInk=op=>op==="up"?(ctx.dark?"#75b9ef":"#205b86"):op==="down"?(ctx.dark?"#ff8975":"#b43b2a"):(ctx.dark?"#ccccca":"#44443f");
     const data=model?null:layer?layer.rows.map(r=>r[1]):gridView?grid?.[key]:residual?profile.delta[key].rows.map(r=>r[1]):profile[key];
     let min=0,max=1;
     if(data)[min,max]=limits(data);
@@ -993,7 +999,7 @@ function draw(canvas=$("chart"),requested=view){
     if(!model&&!gridView&&!residual) {
       if(ref&&!layer)limit=Math.max(limit,...limits(ref[key]).map(Math.abs));
       if(contribution&&!layer)limit=Math.max(limit,...limits(contribution[key]).map(Math.abs));
-      if(layer?.previous)limit=Math.max(limit,...limits(layer.previous.map(r=>r[1])).map(Math.abs));
+      for(const c of overlays)limit=Math.max(limit,...limits(c.rows.map(r=>r[1])).map(Math.abs));
       if(!layer&&visible.observed&&processed[key]?.compatible)for(const row of processed[key].rows)limit=Math.max(limit,Math.abs(row[1]));
     }
     if(!limit)limit=1;
@@ -1034,6 +1040,12 @@ function draw(canvas=$("chart"),requested=view){
     if(!model&&!gridView&&!residual&&ref)stats="┄ 基准    "+stats;
     if(!model&&!gridView&&!residual&&p.obs[key]&&visible.observed)stats=(document.documentElement.lang==="en"&&!exporting?"○ Observed    ":"○ 参考    ")+stats;
     if(layer)stats=layer.previous?"虚线　前一步   实线　处理结果":"原始观测层";
+    if(continuing){
+      const en=document.documentElement.lang==="en";
+      const labels=[...overlays,layer].map((c,i)=>(c===layer?"━ ":i===0?"┄ ":"╌ ")+curveLabel(c));
+      stats=labels.join("   ");
+      if(stats.length*10>w-240)stats=[...overlays,layer].map(c=>c.step?(c===layer?"━ ":"╌ ")+"#"+(c.index+1):(en?"┄ Raw":"┄ 原场")).join("  ");
+    }
     if(!model&&!gridView&&!residual&&contribution&&!layer)stats="选中体 "+(selected+1)+"　"+stats;
     if(!model&&narrow&&!layer)stats=profile.delta[key]&&!gridView?"RMSE "+profile.delta[key].rmse.toPrecision(4):fmt(min,3)+" ~ "+fmt(max,3)+" "+unit;
     if(w>435)caption(ctx,stats,w-16,start+14,"#50677c",narrow?11:12,"right");
@@ -1066,10 +1078,11 @@ function draw(canvas=$("chart"),requested=view){
       path(ctx,rows,X,Y);
       ctx.lineTo(X(rows.at(-1)[0]),Y(0));ctx.lineTo(X(rows[0][0]),Y(0));ctx.closePath();
       ctx.fillStyle=scaleGradient(ctx,Y(limit),Y(-limit));ctx.fill();
-      path(ctx,rows,X,Y);ctx.strokeStyle=key==="grav"?(ctx.dark?"#df6b58":"#b43b2a"):(ctx.dark?"#6ba7d6":"#205b86");ctx.lineWidth=1.75;ctx.stroke();
-      if(!residual&&layer?.previous){
-        path(ctx,layer.previous,X,Y);ctx.setLineDash([4,3]);ctx.strokeStyle=ctx.dark?"#8d9094":"#686862";ctx.stroke();ctx.setLineDash([]);
-      }
+      path(ctx,rows,X,Y);ctx.strokeStyle=continuing?curveInk(layer.step.op):key==="grav"?(ctx.dark?"#df6b58":"#b43b2a"):(ctx.dark?"#6ba7d6":"#205b86");ctx.lineWidth=1.75;ctx.stroke();
+      overlays.forEach((c,i)=>{
+        path(ctx,c.rows,X,Y);ctx.setLineDash(i===0?[4,3]:i===1?[9,3]:[2,3]);
+        ctx.strokeStyle=curveInk(c.step?.op);ctx.lineWidth=1.5;ctx.stroke();ctx.setLineDash([]);
+      });
       if(!residual&&contribution&&!layer){
         path(ctx,profile.x.map((x,i)=>[x,contribution[key][i]]),X,Y);
         ctx.setLineDash([4,3]);ctx.strokeStyle=ctx.dark?"#64a882":"#2e6a4c";ctx.stroke();ctx.setLineDash([]);

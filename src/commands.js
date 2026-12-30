@@ -126,7 +126,6 @@ const GWCommands=(()=>{
     ["data.seismic.manage","地震资料管理","Manage seismic surveys","","","","",""],
     ["data.seismic.headers","道头表","Trace headers","","","","",""],
     ["data.seismic.coordinates","坐标映射","Map coordinates","","","","",""],
-    ["processing.profile.continuation","延拓对比","Compare continuations","沿地形延拓对比图","","上下延拓 上延 下延 ytdb continuation drape","",""],
     ["processing.profile.up","向上延拓","Upward continuation","","","up","up",""],
     ["processing.profile.down","正则化向下延拓","Regularized downward continuation","","","down","down",""],
     ["processing.profile.level","曲面归算至水平面","Reduce to a horizontal plane","","","levelLine","levelLine",""],
