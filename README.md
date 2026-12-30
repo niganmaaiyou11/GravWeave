@@ -4,7 +4,7 @@
 
 GravWeave 在本地工区中管理测线、测网和地质模型。可以从实测数据开始做改正、延拓、反演和制图，也可以先搭建合成模型，对照原场、预测场与残差。
 
-[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.9-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.9-beta/GravWeave-beta-v0.2.9-win-x64.zip)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
+[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.2.9-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.2.9-beta/GravWeave-beta-v0.2.9-win-x64.zip)　[用户使用手册 PDF](docs/GravWeave_User_Manual_beta_v0.2.9.pdf)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
 
 [查看 beta v0.3.0 更新预览](#beta-v030-更新预览)
 
