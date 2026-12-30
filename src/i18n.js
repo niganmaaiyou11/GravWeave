@@ -134,7 +134,7 @@ const GW_ZH_TO_EN = {
   // Toolbar modes & views
   "重力异常": "Gravity", "磁异常": "Magnetics", "重磁联合": "Joint",
   "设为基准": "Set Baseline", "色标": "Colorbar",
-  "填色曲线": "Filled Curves", "全剖面": "Full Section", "残差": "Residual",
+  "填色曲线": "Filled Curves", "仅曲线": "Lines Only", "全剖面": "Full Section", "残差": "Residual",
   "读数": "Inspect", "顶点": "Vertices", "平移": "Pan", "图层 ": "Layers ", "图层": "Layers",
 
   // Left / Right sidebars & inspector

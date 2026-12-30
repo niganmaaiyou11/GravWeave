@@ -10,7 +10,7 @@ const icons = {
  stack:"m2 9 4 0 3-6 5 12 3-6h5M3 16h5l2-3m5 6 3-4h3",
  undo:"M9 5 3 11l6 6M3 11h11q7 0 7 8", redo:"m15 5 6 6-6 6m6-6H10q-7 0-7 8",
  compare:"M4 4v16h16M7 15l4-7 4 4 5-8M7 18l4-3 4 1 5-4",
- close:"M5 5l14 14M5 19 19 5",wave:"M2 12h3q4-16 7 0t7 0h3",
+ close:"M5 5l14 14M5 19 19 5",curveLine:"M2 17C6 17 6 5 10 5S14 16 17 16Q20 16 22 9",wave:"M2 12h3q4-16 7 0t7 0h3",
  map:"M2 6l6-3 8 3 6-3v15l-6 3-8-3-6 3ZM8 3v15m8 3V6",
  bars:"M3 12h18M7 12V4m5 8v8m5-8V7",
  plus:"M4 12h16M12 4v16",minus:"M4 12h16",edit:"M4 16 16 4l4 4L8 20l-5 1ZM13 7l4 4",
@@ -136,6 +136,7 @@ function menu(anchor,items) {
 }
 document.addEventListener("pointerdown",e=>{ if(!e.target.closest("#menu")) $("menu").hidden=true; });
 
+let linesOnly=false;
 let p=null,saved,ref=null,selected=0,mode="both",view="profile",tool="read";
 let undo=[],redo=[],draft=[],drag=null,domain,extent,profile,grid,job=null;
 const visible={model:true,observed:true,guide:true,geometry:true,single:false,contours:false,patterns:true,crosshair:true};
@@ -696,7 +697,7 @@ function finishBody(){
 function refresh(){
   if(!job)$("loading").hidden=true;
   platformUpdate();
-  for(const [key,value] of Object.entries({mode,view,tool,kind:p.kind})){
+  for(const [key,value] of Object.entries({mode,view:view==="profile"&&linesOnly?"lines":view,tool,kind:p.kind})){
     document.querySelectorAll("[data-"+key+"]").forEach(el=>{
       el.classList.toggle("on",el.dataset[key]===value);
       el.setAttribute("aria-pressed",el.dataset[key]===value);
@@ -732,6 +733,7 @@ installTabs("modes","mode",value=>{
 installTabs("kinds","kind",value=>{if(value!==p.kind)change(q=>q.kind=value,"磁性参数已切换");});
 installTabs("views","view",value=>{
   if(value==="res"&&!keys().some(k=>profile.delta[k])) {toast("请先导入当前模式的参考异常数据");return;}
+  if(value==="profile"||value==="lines"){linesOnly=value==="lines";value="profile";}
   view=value;refresh();
 });
 installTabs("tools","tool",setTool);
@@ -959,6 +961,7 @@ function draw(canvas=$("chart"),requested=view){
   const contribution=visible.single&&p.bodies[selected]?.active?
     solveModel({...p,bodies:[p.bodies[selected]],offset:[0,0]},profile.x,profile.z):null;
   const gridView=requested==="grid",residual=requested==="res";
+  const linePlot=requested==="profile"&&linesOnly;
   const kinds=keys().filter(k=>!residual||profile.delta[k]);
   if(visible.model)kinds.push("model");
   const w=exporting?1320:plot.clientWidth;
@@ -968,7 +971,7 @@ function draw(canvas=$("chart"),requested=view){
   ctx.fillStyle=ctx.dark?"#121416":"#ffffff";ctx.fillRect(0,0,w,h);
   const [xmin,xmax]=exporting?extent:domain;
   const narrow=w<770,compact=h/kinds.length<210;
-  const left=narrow?56:69,right=w-(narrow?70:87);
+  const left=narrow?56:69,right=w-(linePlot?36:narrow?70:87);
   const X=x=>left+(right-left)*(x-xmin)/(xmax-xmin);
   const xTicks=ticks(xmin,xmax,Math.max(4,Math.floor((right-left)/85)));
   const list=[];
@@ -1075,9 +1078,11 @@ function draw(canvas=$("chart"),requested=view){
       for(const x of xTicks)line(ctx,X(x),top,X(x),bottom,"#eeede7");
       line(ctx,left,Y(0),right,Y(0),"#c9c4b8",1);
       const rows=layer?layer.rows:residual?profile.delta[key].rows:profile.x.map((x,i)=>[x,data[i]]);
-      path(ctx,rows,X,Y);
-      ctx.lineTo(X(rows.at(-1)[0]),Y(0));ctx.lineTo(X(rows[0][0]),Y(0));ctx.closePath();
-      ctx.fillStyle=scaleGradient(ctx,Y(limit),Y(-limit));ctx.fill();
+      if(!linePlot){
+        path(ctx,rows,X,Y);
+        ctx.lineTo(X(rows.at(-1)[0]),Y(0));ctx.lineTo(X(rows[0][0]),Y(0));ctx.closePath();
+        ctx.fillStyle=scaleGradient(ctx,Y(limit),Y(-limit));ctx.fill();
+      }
       path(ctx,rows,X,Y);ctx.strokeStyle=continuing?curveInk(layer.step.op):key==="grav"?(ctx.dark?"#df6b58":"#b43b2a"):(ctx.dark?"#6ba7d6":"#205b86");ctx.lineWidth=1.75;ctx.stroke();
       overlays.forEach((c,i)=>{
         path(ctx,c.rows,X,Y);ctx.setLineDash(i===0?[4,3]:i===1?[9,3]:[2,3]);
@@ -1094,7 +1099,7 @@ function draw(canvas=$("chart"),requested=view){
 
     }
     ctx.restore();
-    if(!model){
+    if(!model&&!linePlot){
       ctx.fillStyle=scaleGradient(ctx,top,bottom);ctx.fillRect(right+12,top,7,bottom-top);
       for(const v of [-1,0,1])caption(ctx,Number((v*limit).toPrecision(3)),right+24,(bottom+top-v*(bottom-top))/2,"#7a7c78",10);
     }
