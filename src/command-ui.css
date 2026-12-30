@@ -1,4 +1,19 @@
-#menus button[aria-expanded=true],#menu .cmdGroups .on{background:var(--pale);color:var(--primary);font-weight:600}
+/* The shared button hover is nearly identical to the title strip. */
+#menus button:enabled:hover:not([aria-expanded=true]){
+  background:color-mix(in srgb,var(--primary) 18%,var(--chrome))!important;
+  color:var(--ink)!important;
+  box-shadow:inset 0 -2px var(--primary);
+}
+body header #menus button[aria-expanded=true]{
+  background:var(--primary)!important;
+  color:var(--ink-inv)!important;
+}
+#menus button[aria-expanded=true]:focus-visible{outline-color:var(--ink-inv)}
+@media (forced-colors:active){
+  #menus button:enabled:hover{outline:1px solid Highlight;outline-offset:-1px}
+  #menus button[aria-expanded=true]{outline:2px solid Highlight;outline-offset:-2px}
+}
+#menu .cmdGroups .on{color:var(--primary);font-weight:600}
 #menu.commandMenu{padding:0;width:min(552px,calc(100vw - 12px));border-radius:5px;font-size:var(--gw-ui-font,13px)}
 .cmdCols{display:grid;grid-template-columns:34% 1fr}
 .cmdGroups,.cmdItems{min-width:0;padding:6px}
@@ -17,7 +32,7 @@
 #stagePanel>button[data-command]{min-height:30px;height:auto;font-size:var(--gw-ui-font,13px);white-space:normal;text-align:left;padding-block:5px}
 #results{max-height:52vh;overflow:auto}
 .night .cmdGroups{background:#192b33}
-.night #menu .cmdGroups .on,.night #menus button[aria-expanded=true]{background:#294956;color:#eefaff}
+.night #menu .cmdGroups .on{background:#294956;color:#eefaff}
 .night #menu.commandMenu button,.night #results .cmdHit button{color:#eef3f6}
 .night #menu.commandMenu button[aria-disabled=true],.night #menu.commandMenu kbd,.night .cmdHelp,.night .cmdHit small{color:#b8cbd5}
 
