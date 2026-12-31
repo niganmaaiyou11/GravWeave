@@ -245,29 +245,119 @@ const GWJoint=(()=>{
      worker.postMessage(job);
    }).className="primary";
  }
+ // Different elevations and station spacing are evaluated in each physical operator.
+ function independentInput(){
+   const channels=["grav","mag"];
+   const layers=channels.map(k=>processed[k]);
+   check(layers.every((d,i)=>d?.knownSurface&&!d.continued&&d.unit===units[channels[i]]),
+     "需要重磁两个通道的真实观测高程与原单位。请先旁路延拓、归算或导数步骤。");
+   for(const [attr,declared] of [["crs",p.crs],["datum",p.verticalDatum]]){
+     const values=[declared,...channels.map(k=>p.obs[k].source?.mapping?.[attr])].filter(Boolean);
+     check(new Set(values).size<=1,"两通道的水平或垂向基准不一致，请先统一坐标基准");
+   }
+   const lo=Math.max(...layers.map(d=>d.rows[0][0])),hi=Math.min(...layers.map(d=>d.rows.at(-1)[0]));
+   check(hi>lo,"两个通道没有重叠区间");
+   const observations={};
+   let min=Math.min(...p.terrain.map(r=>r[1]));
+   channels.forEach((k,i)=>{
+     const d=layers[i],o={x:[],y:[],z:[],offset:p.offset?.[i]??0};
+     d.rows.forEach(([x,y],j)=>{
+       if(x<lo||x>hi)return;
+       const z=d.heights[j];
+       check(Number.isFinite(z),"观测高程缺失");
+       o.x.push(x);o.y.push(y-o.offset);o.z.push(z);min=Math.min(min,z);
+     });
+     check(o.x.length>=2&&o.x.length<=5000,"共同区间内每场需要 2 至 5000 个站点");
+     observations[k]=o;
+   });
+   const identity=JSON.stringify(["interface-v1",p.id,p.crs,p.verticalDatum,p.field,p.kind,lo,hi,min,observations]);
+   return {lo,hi,min,identity,observations};
+ }
+ function independent(prior){
+   const source=p,input=independentInput(),{lo,hi,min,observations}=input;
+   const old=prior?.cfg;
+   fieldsDialog("异高重磁界面反演",[
+     ["列数 4–64",prior?.grid.cells.length??24],["初始界面高程 m",old?.initial??min-60],
+     ["底界高程 m",old?.floor??min-200],["界面上限 m",old?.ceiling??min-1],
+     ["横向平滑系数",old?.smooth??.1],["密度差范围 kg/m³",old?.bounds.grav.join(",")??"-800,800","text"],
+     [p.kind==="M"?"磁化强度差范围 A/m":"磁化率差范围 SI",old?.bounds.mag.join(",")??(p.kind==="M"?"-2,2":"-0.1,0.1"),"text"],
+     ["物性范围依据",old?.basis??"","text"]
+   ],([n,initial,floor,ceiling,smooth,g,m,basis])=>{
+     check(source===p&&input.identity===independentInput().identity,"输入已变化，请重新打开");
+     check($("independentSameLine").checked,"请确认同线、同向与基准");
+     check(Number.isInteger(n)&&n>=4&&n<=64&&floor<initial&&initial<ceiling&&ceiling<min,"界面范围须低于最低测点及地表，且底界 < 初始 < 上限");
+     check(smooth>0&&basis.trim(),"请填写正平滑系数和物性依据");
+     const bounds={};
+     for(const [k,text] of [["grav",g],["mag",m]]){
+       const a=text.trim().split(/[,，\s]+/);
+       check(a.length===2&&a.every(v=>v&&Number.isFinite(Number(v)))&&+a[0]<=+a[1],"请输入物性下限、上限");
+       bounds[k]=a.map(Number);
+     }
+     const dx=(hi-lo)/n;
+     const grid={dx,breaks:[],cells:Array.from({length:n},(_,i)=>({x:lo+(i+.5)*dx,weight:0,z:null}))};
+     const cfg={bounds,initial,floor,ceiling,smooth,basis:basis.trim(),sigma:1};
+     const job={grid,cfg,observations,kind:source.kind,field:source.field.slice(),independent:true};
+     const worker=new Worker("joint-solver.js");
+     const d=modal("异高重磁界面反演");d.querySelector("canvas").hidden=true;
+     const out=d.querySelector("output");
+     out.textContent="计算三组平滑系数，关闭窗口可取消";
+     d.addEventListener("close",()=>worker.terminate(),{once:true});
+     worker.onerror=e=>{out.textContent=e.message;worker.terminate()};
+     worker.onmessage=async({data})=>{
+       worker.terminate();
+       try{
+         check(!data.error,data.error);
+         const fingerprint=await digest(input.identity);
+         if(!d.open)return;
+         check(p===source&&independentInput().identity===input.identity,"输入已变化，未写回结果");
+         const record={independent:true,fingerprint,grid,cfg,observations,result:data.result,
+           field:job.field,kind:job.kind,created:new Date().toISOString()};
+         p.jointRuns=[record,...(p.jointRuns||[])].slice(0,5);updateDirty();
+         d.close();await compare();
+       }catch(e){out.textContent=e.message}
+     };
+     worker.postMessage(job);
+   },"运行三组对照");
+   const note=document.createElement("div");
+   const describe=o=>o.x.length+" 点 · 高程 "+limits(o.z).map(v=>fmt(v,3)).join(" 至 ")+" m";
+   analysisNote(note,[["重力",describe(observations.grav)],["磁力",describe(observations.mag)],
+     ["共同里程",fmt(lo,3)+" 至 "+fmt(hi,3)+" m"]],"采用各场当前处理目标及独立高程，扣除模型常数偏移。二维无限走向、固定底界、各场均匀物性。仅拟合共同区间，保留各自站位，不补点。",
+     ["分段界面采用 16 轮坐标搜索。对照平滑系数 0、指定值及双倍值，结果不保证全局最优。"]);
+   $("dialogBody").prepend(note);
+   const label=document.createElement("label"),box=document.createElement("input");
+   box.id="independentSameLine";box.type="checkbox";
+   label.append(box," 两场在同一测线上，里程起点、方向及水平和高程基准一致");$("dialogBody").append(label);
+ }
  async function compare(){
    const runs=p.jointRuns||[];
-   if(!runs.length)throw Error("当前测线暂无地震约束反演记录");
+   if(!runs.length)throw Error("当前测线暂无界面反演记录");
    const d=modal("反演对照　"+p.lineName),choose=document.createElement("select");
-   runs.forEach((v,i)=>choose.add(new Option(v.created+" / "+v.link.segment,String(i))));
+   runs.forEach((v,i)=>choose.add(new Option(v.created+" / "+(v.independent?"异高重磁":v.link.segment),String(i))));
    d.querySelector("section").append(choose);
    const names=["无约束","零权重","候选","双倍权重软约束"];
    const exportButton=action(d,"导出记录 JSON",()=>download("comparison.json",new Blob([JSON.stringify(runs[+choose.value],null,2)])));
    let serial=0;
    const rerun=action(d,"复用参数",async()=>{
-     const c=connect(p.jointLink),rec=runs[+choose.value];
+     const rec=runs[+choose.value];
+     if(rec.independent){
+       if(rec.fingerprint!==await digest(independentInput().identity))throw Error("观测已变化");
+       d.close();independent(rec);return;
+     }
+     const c=connect(p.jointLink);
      if(rec.fingerprint!==await digest(c.identity))throw Error("资料已变化，请重新配准");
      d.close();configure(c,rec);
    });
    async function display(){
      const rec=runs[+choose.value],{grid,result,cfg}=rec;
      const id=++serial;rerun.disabled=true;let valid=false;
-     try{valid=rec.fingerprint===await digest(connect(p.jointLink).identity)}catch{}
+     try{valid=rec.fingerprint===await digest(rec.independent?independentInput().identity:connect(p.jointLink).identity)}catch{}
      if(id!==serial)return;
      rerun.disabled=!valid;exportButton.title="包含原始观测、界面、逐点残差、速度和物性来源";
      d.querySelector("p").textContent=(valid?"当前输入匹配":"已过期或缺少关联资料，仅显示历史记录")+"　"+cfg.basis+"　"+(cfg.fixed?"固定界面":"软约束")+"　σ "+cfg.sigma+" m　平滑 "+cfg.smooth;
+     if(rec.independent)d.querySelector("p").textContent=(valid?"当前输入匹配":"历史结果，当前输入已变化")+"　"+cfg.basis+"　独立站位，16 轮搜索。重力 "+rec.observations.grav.x.length+" 点，磁力 "+rec.observations.mag.x.length+" 点。";
+     const labels=rec.independent?["无平滑","指定平滑","双倍平滑"]:names;
      const c=chart(d),keys=Object.keys(rec.observations),colors=["#555","#8297ac","#b43b2a","#205b86"];
-     names.forEach((name,i)=>{c.fillStyle=colors[i];c.fillText(name,110+230*i,24)});
+     labels.forEach((name,i)=>{c.fillStyle=colors[i];c.fillText(name,110+230*i,24)});
      function series(i,label,arr,axes){
        const y=50+i*216;let min=Infinity,max=-Infinity;
        for(const row of arr)for(const a of row){min=Math.min(min,a);max=Math.max(max,a)}
@@ -283,8 +373,8 @@ const GWJoint=(()=>{
      keys.forEach((k,j)=>series(j+1,k==="grav"?"重力残差 / mGal":"磁残差 / nT",result.map(a=>a.channels[k].residual),rec.observations[k].x));
      c.fillStyle="#1d1f21";c.fillText("里程 m　"+(grid.cells[0].x-grid.dx/2).toFixed(1)+" – "+(grid.cells.at(-1).x+grid.dx/2).toFixed(1),100,705);
      const table=document.createElement("table");
-     for(const row of [["方案","权重","界面偏差 RMS / m",...keys.map(k=>k==="grav"?"mGal / kg·m⁻³":"nT / "+(rec.kind==="M"?"A/m":"SI"))],
-       ...result.map((a,i)=>[names[i],a.fixed?"固定":a.weight,a.deviation.toFixed(3),...keys.map(k=>a.channels[k].rms.toPrecision(4)+" / "+a.channels[k].contrast.map(v=>v.toPrecision(4)).join(", "))])]){
+     for(const row of [["方案",rec.independent?"平滑系数":"权重","界面偏差 RMS / m",...keys.map(k=>k==="grav"?"mGal / kg·m⁻³":"nT / "+(rec.kind==="M"?"A/m":"SI"))],
+       ...result.map((a,i)=>[labels[i],rec.independent?a.smooth:a.fixed?"固定":a.weight,a.deviation==null?"—":a.deviation.toFixed(3),...keys.map(k=>a.channels[k].rms.toPrecision(4)+" / "+a.channels[k].contrast.map(v=>v.toPrecision(4)).join(", "))])]){
        const tr=table.insertRow();for(const v of row)tr.insertCell().textContent=v;
      }
      d.querySelector("article").replaceChildren(table);
@@ -324,5 +414,5 @@ const GWJoint=(()=>{
    if(connect(p.jointLink).identity!==c.identity)throw Error("生成地震特征时配准发生变化");
    return {arrays,fingerprint,source:index.hash,segment:c.cfg.segment,datum:c.cfg.datum};
  }
- return {setup,compare,features,connect,digest};
+ return {setup,compare,features,connect,digest,independent};
 })();

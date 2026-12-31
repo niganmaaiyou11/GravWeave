@@ -180,6 +180,7 @@ const GWCommands=(()=>{
     ["inversion.learning.open","深度学习反演","Deep learning inversion","","","dl unet pinn nn 深度学习工作台","",""],
     ["inversion.parameters.fit","固定几何物性反演","Fixed-geometry inversion","物性反演","","wxfy inversion","",""],
     ["inversion.parameters.geometry","几何反演","Geometry inversion","","","","",""],
+    ["inversion.parameters.independent","异高重磁界面反演","Independent-height joint interface","","","异站 异高 independent stations joint","",""],
     ["inversion.parameters.interface","单界面反演","Single-interface inversion","","","parker oldenburg","",""],
     ["inversion.parameters.bounds","反演约束","Inversion constraints","","","","",""],
     ["inversion.parameters.seismic","地震解释约束","Seismic constraints","","","","",""],

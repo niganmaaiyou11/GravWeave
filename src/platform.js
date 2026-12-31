@@ -208,6 +208,11 @@ function renderBranches(panel){
     const title=document.createElement("strong");
     title.textContent=tr(seriesNames[key],key==="grav"?"Gravity":"Magnetics")+"  ·  "+units[key];
     group.append(title);
+    const controls=document.createElement("div");controls.className="profileActions";
+    controls.append(mkButton(tr("分屏对照","Compare"),()=>compareStations(key)));
+    const archived=p.profileHistory?.[key]?.length;
+    if(archived)controls.append(mkButton(tr("历史 ","History ")+archived,()=>showProfileHistory(key)));
+    group.append(controls);
     if(data.step&&view==="profile"&&displayLayer&&keys().includes(key))group.append(overlayPicker(key,data,tr));
     const raw=mkButton(curveLabel(root)+"  ·  "+root.rows.length,()=>branchActions(key,root,children.get(root)||[]));
     raw.className="branchRoot";group.append(raw);
@@ -1144,10 +1149,55 @@ function toggleSheet(which,force=false){
   if(!$("drawer").hidden)renderSheet();
 }
 let filter="",sortOrder=1;
+function showProfileHistory(key){
+  const list=p.profileHistory[key],field=processed[key],line=p;
+  dialog(seriesNames[key]+" · 历史结果",'<label>归档时间及原因<select id="pastVersion"></select></label><div id="pastChart" class="pastChart"></div><p id="pastNote"></p>',null,null,true);
+  const pick=$("pastVersion"),chart=$("pastChart");
+  list.forEach((item,i)=>pick.add(new Option(new Date(item.at).toLocaleString()+" · #"+(item.oldIndex+1)+" · "+item.reason,String(i))));
+  const chosen=()=>list[Number(pick.value)];
+  function render(){
+    const item=chosen(),rows=item.rows,unit=item.unit;
+    const old={rows,unit,step:{displayName:"历史结果",op:"history"},index:-1};
+    const same=field.unit===unit;
+    const current={...field,step:{displayName:"当前结果",op:"current"}};
+    const lo=Math.min(rows[0][0],extent[0]),hi=Math.max(rows.at(-1)[0],extent[1]);
+    const image=document.createElement("img");image.alt="历史结果与当前计算对照";
+    image.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(vector("profile",{model:false,isolated:true,channel:key,
+      curveSet:{main:old,others:same?[current]:[]},distanceRange:[lo,hi],lines:true,trim:true,width:860,rowHeight:320}));
+    chart.replaceChildren(image);
+    const inputs=item.steps.map((step,i)=>curveLabel({step,index:i})).join(" → ");
+    $("pastNote").textContent="历史结果仅供对照，不参与当前计算。"+(same?"仅按里程对照，观测面可能不同。":"单位不同，未叠加当前结果。")+
+      "　"+rows.length+" 点 · "+unit+"　"+inputs+"　原文件摘要 "+(item.sourceHash||"未记录");
+  }
+  pick.onchange=render;render();
+  $("actions").prepend(mkButton("导出历史 DAT",()=>{
+    const item=chosen(),data={rows:item.rows,heights:item.elevations,knownSurface:!!item.elevations,unit:item.unit};
+    exportText("history-"+key,formatProcessed(key,data,[],"dat",p.id,data.knownSurface?"up":"none"),"dat").catch(reportFailure);
+  }),mkButton("用当前观测重算",()=>{
+    check(p===line,"测线已变化，请重新打开历史");
+    const item=chosen();
+    if(!confirm("将历史参数链追加为新分支，使用当前原场和当前高程重新计算。原有步骤保留，最终结果将切换到新分支。"))return;
+    let inputId="raw";
+    const steps=item.steps.map(step=>{
+      const copy={...step,inputId,curveId:crypto.randomUUID(),enabled:true,configuredAt:new Date().toISOString()};
+      inputId=copy.curveId;
+      return copy;
+    });
+    const next={...p,pipeline:[...p.pipeline,...steps]};
+    prepareLine(()=>processData(next),()=>{
+      change(q=>q.pipeline.push(...steps),"从历史参数重算");
+      $("dialog").close();showProcessingResults();
+    });
+  }),mkButton("清空历史",()=>{
+    if(!confirm("清空本通道历史结果？当前处理链保持不变。"))return;
+    change(q=>{q.profileHistory={...q.profileHistory};delete q.profileHistory[key]},"清空曲线历史");
+    $("dialog").close();
+  }));
+}
 function compareStations(key){
   const field=processed[key];
   check(field,"请先导入观测");
-  const main=profileCurves(key,field).main;
+  const {main,others}=profileCurves(key,field);
   const layers=[["原始场","profile",{processed:true,original:true}],["当前主曲线","profile",{processed:true}],
     ["模型预测","profile",{processed:false}],["最终目标残差","res",{}]];
   dialog("测线对照 · "+seriesNames[key],'<div class="profileMatrix"></div><p id="stationValues"></p><div class="sourceMapping"><label>里程 / m<select id="stationPick"></select></label><label>标记<select id="markType"><option value="bookmark">书签</option><option value="interpret">解释</option><option value="exclude">建议排除</option></select></label><label>说明或排除理由<input id="stationText" maxlength="240"></label></div><p>标记仅供审阅，不删除或自动剔除测点。缺少同面、同单位目标时不计算残差。</p><div id="stationMarks"></div>',"保存标记",()=>{
@@ -1162,17 +1212,94 @@ function compareStations(key){
   const locations=Array.from(new Set([...field.original.rows,...main.rows].map(r=>r[0]))).sort((a,b)=>a-b);
   for(const x of locations)pick.append(new Option(String(x),String(x)));
   const maps=[new Map(field.original.rows),new Map(main.rows),new Map(profile.x.map((x,i)=>[x,profile[key][i]])),new Map(profile.delta[key]?.rows||[])];
+  $("dialog").style.width="1160px";
+  const toolbar=document.createElement("div");toolbar.className="stationLayout";
+  toolbar.innerHTML='<select aria-label="分屏方式"><option value="four">四图</option><option value="side">左右对照</option><option value="stack">上下对照</option></select><select aria-label="第一图"></select><select aria-label="第二图"></select><label><input type="checkbox" checked>联动里程</label><label><input type="checkbox" checked>同步范围</label><label><input type="checkbox">统一色限</label>';
+  const [layout,first,second]=toolbar.querySelectorAll("select");
+  const [linked,syncRange,syncLimit]=toolbar.querySelectorAll("input");
+  matrix.before(toolbar);
+  const frames=[],ranges=layers.map(()=>extent.slice());
+  const compatibleLimit=main.unit===units[key];
+  syncLimit.disabled=!compatibleLimit;
+  if(!compatibleLimit)syncLimit.parentElement.title="单位不同，不能共用色限";
+  const shared=Math.max(1e-12,...[...maps,...others.map(c=>new Map(c.rows))].map(m=>{
+    let peak=0;for(const v of m.values())peak=Math.max(peak,Math.abs(v));return peak;
+  }));
+  let active=0,focused=-1;
+  function mark(x){
+    frames.forEach(({panel,cursor},i)=>{
+      if(!panel)return;
+      cursor.hidden=(!linked.checked&&active!==i)||x<panel.xmin||x>panel.xmax;
+      cursor.style.left=panel.X(x)/6+"%";
+      cursor.style.top=panel.top/2.6+"%";
+      cursor.style.height=(panel.bottom-panel.top)/2.6+"%";
+    });
+  }
+  function zoom(i,scale,center){
+    const [a,b]=ranges[i],total=extent[1]-extent[0];
+    const width=Math.max(total/64,Math.min(total,(b-a)*scale));
+    const left=Math.max(extent[0],Math.min(center-(center-a)*width/(b-a),extent[1]-width));
+    ranges[i]=[left,left+width];active=i;
+    if(syncRange.checked)for(let j=0;j<ranges.length;j++)ranges[j]=ranges[i].slice();
+    paint();
+  }
   layers.forEach(([title,type,opts],i)=>{
+    first.add(new Option(title,String(i)));second.add(new Option(title,String(i)));
     const box=document.createElement("div");matrix.append(box);
-    reportElement(box,"strong",title+(i===1?" · "+curveLabel(main):""));
+    const head=mkButton(title+(i===1?" · "+curveLabel(main):""),()=>{
+      focused=focused===i?-1:i;active=i;paint();
+    });
+    head.title="聚焦此图或返回分屏";box.append(head);
+    const frame={box,type,opts};frames.push(frame);
     if(type==="res"&&!profile.delta[key]){reportElement(box,"p","当前目标不可直接与预测值比较");return}
-    const img=document.createElement("img");img.alt=title;
-    img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(vector(type,{...opts,isolated:true,model:false,channel:key,width:600,rowHeight:260,trim:true}));
-    box.append(img);
+    const wrap=document.createElement("div");wrap.className="stationPlot";
+    const img=document.createElement("img");img.alt=title;img.draggable=false;
+    const cursor=document.createElement("i");cursor.hidden=true;
+    wrap.append(img,cursor);box.append(wrap);Object.assign(frame,{img,cursor});
+    const locate=e=>{
+      const b=wrap.getBoundingClientRect(),a=frame.panel;
+      const t=((e.clientX-b.left)*600/b.width-a.left)/(a.right-a.left);
+      return a.xmin+Math.min(1,Math.max(0,t))*(a.xmax-a.xmin);
+    };
+    wrap.onclick=e=>{active=i;pick.selectedIndex=nearest(locations,locate(e));show()};
+    wrap.onwheel=e=>{
+      if(!e.ctrlKey)return;
+      e.preventDefault();zoom(i,e.deltaY<0?.8:1.25,locate(e));
+    };
   });
+  second.value="1";
+  function paint(){
+    const four=layout.value==="four",pair=[+first.value,+second.value];
+    first.hidden=second.hidden=four;
+    matrix.dataset.layout=focused!==-1?"stack":layout.value;
+    frames.forEach((frame,i)=>{
+      const {box,img,type,opts}=frame;
+      box.hidden=focused!==-1?focused!==i:!four&&!pair.includes(i);
+      box.style.order=four?i:pair.indexOf(i);
+      if(box.hidden||!img)return;
+      img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(vector(type,{...opts,
+        isolated:true,model:false,channel:key,width:600,rowHeight:260,trim:true,distanceRange:ranges[i],
+        sharedLimit:syncLimit.checked?shared:0,onPanel:panel=>frame.panel=panel}));
+    });
+    mark(Number(pick.value));
+  }
+  toolbar.onchange=e=>{
+    if(e.target===syncRange&&syncRange.checked)for(let j=0;j<ranges.length;j++)ranges[j]=ranges[active].slice();
+    if(e.target.matches("select")){
+      focused=-1;
+      if(first.value===second.value)(e.target===first?second:first).value=String((Number(first.value)+1)%4);
+      active=+first.value;
+    }
+    paint();
+  };
+  toolbar.append(mkButton("全范围",()=>{ranges.forEach((_,i)=>ranges[i]=extent.slice());focused=-1;paint()}));
+  $("dialog").addEventListener("cancel",exitFocus);
+  function exitFocus(e){if(focused!==-1){e.preventDefault();focused=-1;paint()}}
+  $("dialog").addEventListener("close",()=>$("dialog").removeEventListener("cancel",exitFocus),{once:true});
+  paint();
   function show(){
     const x=Number(pick.value);
-    track(x);
+    mark(x);track(x);
     $("stationValues").textContent=layers.map(([title],i)=>title+" "+(maps[i].has(x)?fmt(maps[i].get(x),6)+" "+(i===1?main.unit:units[key]):"—")).join("　");
     $("stationText").value=p.stationNotes?.find(m=>m.key===key&&m.x===x&&m.type===$("markType").value)?.text||"";
   }

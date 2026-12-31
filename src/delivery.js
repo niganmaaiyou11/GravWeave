@@ -85,13 +85,86 @@ const GWDelivery=(()=>{
    files["README.txt"]="GravWeave "+OPS_VERSION+"\r\n解压后先查看 SVG 与 manifest.json。DAT 无表头，列顺序见清单，距离与高程均为米。原场为导入映射后的数值。步骤号从 1 开始，清单索引从 0 开始，-1 代表原场。打开 profile.gmp2 复算本测线处理结果。无模型、外部插件和原文件路径。此包不复现反演或训练。\r\n";
    return {files,fields};
  }
- async function reproduce(){
+ function imageRecord(image){
+   const {cfg,dl}=image;
+   const select=(o,keys)=>Object.fromEntries(keys.filter(k=>o?.[k]!==undefined).map(k=>[k,o[k]]));
+   return {
+     schema:"gravweave-imaging-review/1",stale:!!image.stale,
+     grid:select(cfg,["nx","ny","nz","x0","y0","top","dx","dy","dz","channels","kind"]),
+     solver:select(cfg,["solver","backend","iterations","choose","smooth","tolerance","wx","wy","wz","reference","refG","refM","noise","bounds","fallbackFrom"]),
+     training:dl?select(dl,["epoch","lastEpoch","loadedEpoch","bestEpoch","device","weightsSha256","stoppedEarly","optimizer","scheduler"]):null,
+     errors:image.errors,history:image.history,fields:image.values,predictions:image.predictions,
+     stations:image.rows?.map(r=>select(r,["x","y","z","grav","mag"])),
+     diagnostics:image.diagnostics,components:image.components,uncertainty:image.uncertainty,
+     interfaceElevation:image.interfaceElevation
+   };
+ }
+ async function printSnapshot(files,fields,review){
+   const paper=$("paper");
+   paper.replaceChildren();
+   const root=reportElement(paper,"div","","technicalReport");
+   function page(title){
+     const section=reportElement(root,"div","","techPage");
+     reportElement(section,"div","GRAVWEAVE     /     "+OPS_VERSION+"     ·     测线处理复核","techBar");
+     reportElement(section,"h2",title);
+     return section;
+   }
+   for(const field of fields){
+     const section=page(seriesNames[field.key]+" · 处理剖面");
+     reportElement(section,"p","里程和高程均以米计，高程向上为正。图件按当前选择绘制，附表列出全部启用的处理结果。");
+     const figure=reportElement(section,"figure","");
+     insertGraphic(figure,files[field.key+".svg"]);
+     reportElement(figure,"figcaption","图中主曲线　"+(field.main<0?"原场":"步骤 "+(field.main+1)));
+     const table=reportElement(section,"table","");
+     const row=values=>{const tr=table.insertRow();for(const value of values)tr.insertCell().textContent=value};
+     row(["步骤","文件","输入","单位","阻尼 α","收敛"]);
+     for(const r of field.results)row([r.id<0?"原场":r.id+1,r.file,r.id<0?"—":r.parent<0?"原场":r.parent+1,r.unit,
+       r.alpha==null?"—":Number(r.alpha).toPrecision(4),r.converged==null?"未记录":r.converged?"是":"否"]);
+     reportElement(section,"p","原文件 SHA-256　"+(field.originalSHA256||"未记录"),"techRef");
+   }
+   if(review){
+     const section=page("成像结果复核");
+     reportElement(section,"p",review.stale?"输入已变化，本页为历史结果，不能用作当前拟合结论。":"随附数值快照用于检查结果，不包含训练权重。","summary");
+     for(const [k,d] of Object.entries(review.diagnostics||{})){
+       reportElement(section,"p",(seriesNames[k]||k)+"　"+(d.converged?"收敛":d.targetReached?"达到目标":"未收敛")+"　α "+(d.alpha??"—"));
+     }
+     if(review.training){
+       const t=review.training;
+       reportElement(section,"p","最后更新步 "+(t.lastEpoch??"未知")+"　最佳验证步 "+(t.bestEpoch??"未记录")+"　采用权重步 "+(t.loadedEpoch??"未知"));
+     }
+     for(const [k,v] of Object.entries(review.errors||{}))reportElement(section,"p",(seriesNames[k]||k)+"　RMSE "+v+" "+(units[k]||""));
+   }
+   try{
+     await document.fonts.ready;
+     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+     check(root.isConnected,"报告已切换，请重新导出");
+     return await send("profileReportPdf",{});
+   }finally{root.remove()}
+ }
+ let printing=false;
+ async function reproduce(includeImage){
+   check(!printing,"正在生成复现包");
+   printing=true;
+   try{
    const {files,fields}=lineSnapshot();
+   const review=includeImage&&p.imaging?imageRecord(p.imaging):null;
+   if(review){
+     files["imaging-review.json"]=JSON.stringify(review);
+     files["README.txt"]+="成像快照仅用于复核，未包含训练权重、插件、外部先验及其文件路径。\r\n";
+   }
+   const pdf=await printSnapshot(files,fields,review);
+   files["profile-report.pdf"]=pdf;
    const manifest={schema:"gravweave-profile/1",version:OPS_VERSION,created:new Date().toISOString(),fields,sha256:{}};
-   for(const [name,content] of Object.entries(files))manifest.sha256[name]=await digest(content);
+   let size=0;
+   for(const [name,content] of Object.entries(files)){
+     size+=JSON.stringify(content).length;
+     check(size<56000000,"材料超过单包限制，请精简处理链或取消附带成像快照");
+     manifest.sha256[name]=await digest(name==="profile-report.pdf"?Uint8Array.from(atob(content),ch=>ch.charCodeAt(0)):content);
+   }
    files["manifest.json"]=JSON.stringify(manifest,null,2);
    files["SHA256SUMS.txt"]=Object.entries({...manifest.sha256,"manifest.json":await digest(files["manifest.json"])}).map(([name,sum])=>sum+"  "+name).join("\n")+"\n";
    await exportText("profile-reproduction",files,"zip");
+   }finally{printing=false}
  }
  function verifyPackage(){
    const picker=document.createElement("input");picker.multiple=true;picker.type="file";
@@ -139,10 +212,15 @@ const GWDelivery=(()=>{
        unloaded:pendingDbLines().length,layoutConfigured:!!p.layout,lines:list},null,2),"json");
    },true);
    const docs=$("dialogBody");
-   reportElement(docs,"p","测线复现包仅包含当前测线的归一化观测、处理参数、每步 DAT、曲线 SVG 与校验清单。请检查图中名称及数据分享权限。解压后可多选文件只读核对。");
+   reportElement(docs,"p","测线复现包仅包含当前测线的归一化观测、处理参数、每步 DAT、曲线 SVG、PDF 与校验清单。请检查图中名称及数据分享权限。解压后可多选文件只读核对。");
+   const include=document.createElement("input");include.type="checkbox";include.id="includeImageReview";
+   if(p.imaging){
+     const label=document.createElement("label");
+     label.append(include," 附带成像复核快照（含测点坐标和物性值，不含模型权重）");docs.append(label);
+   }
    docs.append(mkButton("核对解压文件",verifyPackage),mkButton("导出测线复现包",()=>{
      check($("reviewRights").value.trim()&&$("reviewUnits").checked&&$("reviewOverwrite").checked,"请先完成交付检查");
-     reproduce().catch(reportFailure);
+     $("dialog").close();reproduce(include.checked).catch(reportFailure);
    }));
  }
  function updates(){

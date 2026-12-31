@@ -445,7 +445,7 @@ partial class Desktop : Form {
         } finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }
     static byte[] Decode(string name, string value) {
-        return name.EndsWith(".png") ? Convert.FromBase64String(value) : Encoding.UTF8.GetBytes(value);
+        return (name.EndsWith(".png") || name=="profile-report.pdf") ? Convert.FromBase64String(value) : Encoding.UTF8.GetBytes(value);
     }
     static void WriteGrid(Stream stream,double[] data,double[] grid,string mode){
         int width=(int)grid[0],height=(int)grid[1],size=width*height;
@@ -760,6 +760,19 @@ partial class Desktop : Form {
                                 browser.CoreWebView2.PostSharedBufferToScript(block,CoreWebView2SharedBufferAccess.ReadOnly,json.Serialize(new {id=msg["id"],name=info.Name}));
                             }
                             return;
+                    }
+                } else if (action=="profileReportPdf") {
+                    var settings=browser.CoreWebView2.Environment.CreatePrintSettings();
+                    settings.ShouldPrintBackgrounds=true;
+                    settings.ShouldPrintHeaderAndFooter=false;
+                    settings.MarginLeft=settings.MarginRight=settings.MarginTop=settings.MarginBottom=0;
+                    settings.PageWidth=210.0/25.4;
+                    settings.PageHeight=297.0/25.4;
+                    using(var stream=await browser.CoreWebView2.PrintToPdfStreamAsync(settings))
+                    using(var bytes=new MemoryStream()){
+                        await stream.CopyToAsync(bytes);
+                        if(bytes.Length==0||bytes.Length>16000000)throw new IOException("报告为空或超过 16 MB，请缩小图件");
+                        result=Convert.ToBase64String(bytes.ToArray());
                     }
                 } else if (action=="save") {
                     string ext=(string)msg["ext"];

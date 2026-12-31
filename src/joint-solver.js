@@ -87,7 +87,10 @@ if(typeof module!=="undefined")module.exports=fitSection;
 else self.onmessage=({data})=>{
  try{
    const {cfg}=data;
-   const result=[fitSection(data,0),fitSection(data,0,false),fitSection(data,cfg.weight,cfg.fixed),fitSection(data,cfg.weight*2)];
+   const result=data.independent?[0,cfg.smooth,2*cfg.smooth].map(smooth=>{
+     const fit=fitSection({...data,cfg:{...cfg,smooth}},0);
+     return {...fit,smooth};
+   }):[fitSection(data,0),fitSection(data,0,false),fitSection(data,cfg.weight,cfg.fixed),fitSection(data,cfg.weight*2)];
    self.postMessage({result});
  }catch(e){self.postMessage({error:e.message})}
 };

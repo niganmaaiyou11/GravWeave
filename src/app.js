@@ -267,6 +267,16 @@ function validXY(row) {
   return Array.isArray(row)&&row.length===2&&row.every(v=>Number.isFinite(v)&&Math.abs(v)<1e9);
 }
 function validate(data) {
+  if(data.profileHistory!=null){
+    for(const [key,list] of Object.entries(data.profileHistory)){
+      check(["grav","mag"].includes(key)&&Array.isArray(list)&&list.length<=5,"曲线历史格式无效");
+      for(const item of list)check(item&&Array.isArray(item.rows)&&item.rows.length>0&&item.rows.length<=20000&&
+        item.rows.every((r,i)=>validXY(r)&&(!i||r[0]>item.rows[i-1][0]))&&typeof item.unit==="string"&&
+        (item.elevations==null||Array.isArray(item.elevations)&&item.elevations.length===item.rows.length&&item.elevations.every(Number.isFinite))&&
+        Array.isArray(item.steps)&&item.steps.length>0&&item.steps.every(s=>s&&s.key===key&&Object.hasOwn(operations,s.op)),
+        "曲线历史记录损坏");
+    }
+  }
   if(data.stationNotes!=null)check(Array.isArray(data.stationNotes)&&data.stationNotes.length<=20000&&
     data.stationNotes.every(m=>m&&Number.isFinite(m.x)&&["grav","mag"].includes(m.key)&&
       ["bookmark","interpret","exclude"].includes(m.type)&&typeof m.text==="string"&&m.text.length<=240),"测点标记无效");
@@ -425,9 +435,49 @@ function updateDirty() {
 }
 const resultLineEdits=new WeakMap();
 function calculationSteps(line){return line.pipeline.map(({displayName,...step})=>step)}
+// Keep results out of the active pipeline. History is immutable, local to each line.
+function retainProfileHistory(next,label,calculated){
+  if(next.id!==p.id)return;
+  const history={...next.profileHistory};
+  for(const key of ["grav","mag"]){
+    if(!next.obs[key]){delete history[key];continue}
+    const prior=processed[key];
+    if(!prior?.curves.length)continue;
+    const steps=line=>calculationSteps(line).filter(s=>s.key===key).map(({curveId,configuredAt,revision,...s})=>s);
+    const before=steps(p),after=steps(next);
+    const sameInput=JSON.stringify([p.obs[key],p.terrain,p.height,p.field,p.terrainPlaceholder])===
+      JSON.stringify([next.obs[key],next.terrain,next.height,next.field,next.terrainPlaceholder]);
+    if(sameInput&&JSON.stringify(before)===JSON.stringify(after.slice(0,before.length)))continue;
+    // Compare by curve identity, never by the absolute position of a different channel.
+    const fresh=calculated[key]?.curves||[],entries=[];
+    for(let n=prior.curves.length-1;n>=0&&entries.length<5;n--){
+      const old=prior.curves[n],id=old.step.curveId;
+      const current=id?fresh.find(c=>c.step.curveId===id):fresh[n];
+      if(sameInput&&current&&current.unit===old.unit&&current.step.op===old.step.op&&
+        current.knownSurface===old.knownSurface&&JSON.stringify(current.rows)===JSON.stringify(old.rows)&&
+        (!old.knownSurface||JSON.stringify(current.heights)===JSON.stringify(old.heights)))continue;
+      const chain=[];
+      for(let c=old;c?.step;c=c.parent)chain.push({...c.step});
+      entries.push({at:new Date().toISOString(),reason:label,unit:old.unit,rows:old.rows,
+        elevations:old.knownSurface?old.heights:null,steps:chain.reverse(),sourceHash:p.obs[key].source?.sha256||null,
+        oldIndex:old.index,sourceChanged:!sameInput});
+    }
+    if(!entries.length)continue;
+    entries.push(...(history[key]||[]));
+    let bytes=0;
+    history[key]=[];
+    for(const item of entries.slice(0,5)){
+      bytes+=JSON.stringify(item).length;
+      if(bytes>4000000)break;
+      history[key].push(item);
+    }
+  }
+  if(Object.keys(history).length)next.profileHistory=history;
+  else delete next.profileHistory;
+}
 function change(fn, label="已更新",addedResultId=null) {
-  const {mapData,dem3d,survey3d,lines,imaging,plane,...editable}=p;
-  let next={...clone(editable),mapData,dem3d,survey3d,lines:lines.slice(),imaging,plane};
+  const {mapData,dem3d,survey3d,lines,imaging,plane,profileHistory,...editable}=p;
+  let next={...clone(editable),mapData,dem3d,survey3d,lines:lines.slice(),imaging,plane,profileHistory};
   fn(next);
   next=syncPolyModels(next);
   if(next.id===p.id&&next.mapData?.rows!==mapData?.rows&&next.plane===plane)delete next.plane;
@@ -445,7 +495,8 @@ function change(fn, label="已更新",addedResultId=null) {
   }
   const remaining=checkOverlap(next);
   if(next.topology==="cut"&&remaining.length)throw Error("另有单元重叠，请先逐对裁剪或切换为警告模式");
-  processData(next);
+  const calculated=processData(next);
+  retainProfileHistory(next,label,calculated);
   if(next.imaging&&next.imaging===p.imaging&&next.id===p.id&&
     (next.survey3d!==p.survey3d||next.imaging.cfg.demName&&next.dem3d!==p.dem3d||JSON.stringify([next.field,next.kind,next.obs,next.height,calculationSteps(next),next.offset,next.terrain])!==
      JSON.stringify([p.field,p.kind,p.obs,p.height,calculationSteps(p),p.offset,p.terrain])))next.imaging={...next.imaging,stale:true};
@@ -1071,7 +1122,7 @@ function profileOverlays(layer){
     return overlays.filter(c=>c.unit===unit);
 }
 function plotChannels(requested,options){
-  if(requested==="res")return keys().filter(k=>profile.delta[k]);
+  if(requested==="res")return (options?.channel?[options.channel]:keys()).filter(k=>profile.delta[k]);
   return options?.channel?[options.channel]:keys();
 }
 function draw(canvas=$("chart"),requested=view,options={}){
@@ -1089,7 +1140,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
   const dpr=exporting?(p.dpi||300)/120:window.devicePixelRatio;
   const ctx=canvas.vector||surface(canvas,w,h,dpr);
   ctx.fillStyle=ctx.dark?"#121416":"#ffffff";ctx.fillRect(0,0,w,h);
-  const [xmin,xmax]=exporting?extent:domain;
+  const [xmin,xmax]=exporting?(options.distanceRange||extent):domain;
   const narrow=w<770,compact=h/kinds.length<210;
   const left=narrow?56:69,right=w-(linePlot?36:narrow?70:87);
   const X=x=>left+(right-left)*(x-xmin)/(xmax-xmin);
@@ -1106,7 +1157,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
     let top=start+(compact?27:35);
     const bottom=start+rowHeight-10;
     const source=!model&&requested==="profile"&&(options.processed??displayLayer)&&processed[key];
-    const {main:layer,others:overlays}=source&&options.original?{main:source.original,others:[]}:profileCurves(key,source,options.finalResult);
+    const {main:layer,others:overlays}=options.curveSet??(source&&options.original?{main:source.original,others:[]}:profileCurves(key,source,options.finalResult));
     const unit=layer?layer.unit:units[key];
     const continuing=layer&&["up","down"].includes(layer.step?.op);
     const showLegend=continuing||overlays.length>0||layer?.step;
@@ -1122,6 +1173,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
       if(!options.isolated&&!layer&&visible.observed&&processed[key]?.compatible)for(const row of processed[key].rows)limit=Math.max(limit,Math.abs(row[1]));
     }
     if(!limit)limit=1;
+    if(options.sharedLimit>0&&!gridView&&!model)limit=options.sharedLimit;
     const autoLimit=limit;
     if(!model&&gridView&&grid)limit=gridLimit(key,limit);
     else if(!model&&!layer&&customLimits[key]>0)limit=customLimits[key];
@@ -1152,7 +1204,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
     const pen=(curve,base)=>{
       if(model||requested!=="profile")return base;
       const id=key+"_"+(curve?.step?curve.index:curve?"raw":"forward");
-      const name=curve?(continuing?continuationLabel(curve,enPlot):curve.step?operations[curve.step.op][0]:"原始场"):"正演曲线";
+      const name=curve?(curve.step?.displayName|| (continuing?continuationLabel(curve,enPlot):curve.step?operations[curve.step.op][0]:"原始场")):"正演曲线";
       const style={...base,...options.pens?.[id]};
       options.collect?.(id,seriesNames[key]+" / "+name,style);
       return style;
@@ -1172,6 +1224,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
     const Y=z=>bottom-(z-zlo)/(zhi-zlo)*(bottom-top);
     const panel={key,left,right,top,bottom,X,Y,zlo,zhi,xmin,xmax};
     list.push(panel);
+    options.onPanel?.(panel);
     let stats=model?(p.guide&&visible.guide?"F1 倾角 45°　":"")+trDraw("按"+props[propertyKeys()[0]]+"着色"):
       (data?fmt(min,4)+"  ~  "+fmt(max,4)+" "+unit:"");
     if(!model&&gridView&&grid)stats=stretchLabels[gridStretch()]+"   "+stats;

@@ -960,19 +960,25 @@ def field_angle_deg(f1, f2):
 
 
 def check_split_leakage(entries):
-    train_items = [e for e in entries if e["split"] == "train"]
-    eval_items = [e for e in entries if e["split"] in ("val", "test", "eval")]
-    for tr in train_items:
-        for ev in eval_items:
-            if tr["id"] == ev["id"]:
-                raise ValueError(f"数据泄露：训练与验证存在重复工区/测线编号 {tr['id']}")
-            if tr.get("fingerprint") and ev.get("fingerprint") and tr["fingerprint"] == ev["fingerprint"]:
-                raise ValueError(f"数据泄露：{tr['id']} 与 {ev['id']} 观测/几何指纹完全相同")
-            if tr["crs"] == ev["crs"]:
-                is_2d = int(tr["cfg"].get("ny", 1)) == 1 and int(ev["cfg"].get("ny", 1)) == 1
-                tol = max(float(tr["cfg"].get("dx", 1.0)), float(ev["cfg"].get("dx", 1.0)), 1.0)
-                if bboxes_overlap(tr["bbox"], ev["bbox"], is_2d=is_2d, tol=tol):
-                    raise ValueError(f"数据泄露：训练工区 {tr['id']} 与验证工区 {ev['id']} 空间范围重叠（同基准 {tr['crs']}）")
+    # Holdout groups stay together, even when their crops have disjoint extents.
+    roles = {"train": "train", "val": "val", "eval": "test", "test": "test"}
+    labeled = [e for e in entries if e["split"] in roles]
+    for index, left in enumerate(labeled):
+        for right in labeled[index + 1:]:
+            if roles[left["split"]] == roles[right["split"]]:
+                continue
+            pair = f"{left['id']} ({left['split']}) 与 {right['id']} ({right['split']})"
+            if left["id"] == right["id"]:
+                raise ValueError(f"数据泄露：{pair} 编号相同")
+            if left.get("groupId") and left["groupId"] == right.get("groupId"):
+                raise ValueError(f"数据泄露：{pair} 来自同一工区或测线组")
+            if left.get("fingerprint") and left["fingerprint"] == right.get("fingerprint"):
+                raise ValueError(f"数据泄露：{pair} 观测及掩膜指纹相同")
+            if left["crs"] == right["crs"]:
+                is_2d = all(int(e["cfg"].get("ny", 1)) == 1 for e in (left, right))
+                tol = max(float(left["cfg"].get("dx", 1)), float(right["cfg"].get("dx", 1)), 1.0)
+                if bboxes_overlap(left["bbox"], right["bbox"], is_2d=is_2d, tol=tol):
+                    raise ValueError(f"数据泄露：{pair} 空间范围重叠（同基准 {left['crs']}）")
 
 
 def extrapolation_risk(tr_stat, ev_stat):
@@ -1094,6 +1100,9 @@ def run_multi_survey(job, root, dll):
 
     # Check leakage before touching any evaluation survey outputs.
     leakage_entries = []
+    if any("groupId" in s for s in surveys):
+        if any(not isinstance(s.get("groupId"), str) or not s["groupId"].strip() for s in surveys):
+            raise ValueError("分组盲测要求每个工区都提供非空 groupId")
     pre_errors = {}
     validated = {}
     for s in surveys:
@@ -1140,7 +1149,7 @@ def run_multi_survey(job, root, dll):
                 raise ValueError("空气掩膜必须为 0 或 1")
             fp = hashlib.sha256(obs_s.reshape(2,n_s)[ref_ids].tobytes() + mask_s.tobytes()).hexdigest()
             validated[sid]=(in_path,hashlib.sha256(raw_s.tobytes()).digest(),expect_s)
-            leakage_entries.append(dict(id=sid, split=split, crs=eff_crs, cfg=s_cfg,
+            leakage_entries.append(dict(id=sid, split=split, groupId=s.get("groupId", "").strip().casefold(), crs=eff_crs, cfg=s_cfg,
                                         bbox=survey_bbox(s_cfg, ds), fingerprint=fp))
         except Exception as exc:
             pre_errors[sid] = str(exc)[:240]
@@ -1374,7 +1383,10 @@ def run_multi_survey(job, root, dll):
 
     report = dict(
         action=action,
-        leakageChecked=True,
+        leakageChecked=any(e["split"] == "train" for e in leakage_entries) and
+                       any(e["split"] in ("val", "test", "eval") for e in leakage_entries),
+        splitAudit=[dict(id=e["id"], split=e["split"], groupId=e.get("groupId") or None,
+                         fingerprint=e["fingerprint"]) for e in leakage_entries],
         createdAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         totalCount=len(results),
         failedCount=sum(1 for r in results if not r["ok"]),

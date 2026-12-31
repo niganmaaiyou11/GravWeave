@@ -125,7 +125,34 @@ const GWWorkspaceView=(()=>{
         return;
       }
       const batch=mkButton("",()=>runCommand("processing.pipeline.batch"),"stack");
-      const count=()=>batch.lastChild.textContent=GWSurveyBatch.checked.size?tr("批量延拓","Run batch")+" ("+GWSurveyBatch.checked.size+")":tr("选择批次…","Select batch…");
+      const actions=document.createElement("div");actions.className="profileActions";
+      const selection=()=>[p,...p.lines].filter(l=>GWSurveyBatch.checked.has(l.id));
+      const common=(selected,type)=>["grav","mag"].filter(k=>selected.every(l=>l.obs[k]&&
+        (type!=="processed"||l.pipeline?.some(s=>s.enabled&&s.key===k))));
+      function openSelected(type){
+        const selected=selection(),keys=common(selected,type);
+        check(selected.length&&keys.length,tr("没有共同的可用通道","No common fields"));
+        GWSurveyBatch.open(type,{keys,ids:selected.map(l=>l.id),ops:["up","down"]});
+      }
+      const raw=mkButton(tr("导出原场","Raw data"),()=>openSelected("raw"));
+      const results=mkButton(tr("导出结果","Processed"),()=>openSelected("processed"));
+      const info=document.createElement("small");
+      const selectAll=mkButton("",()=>{
+        const all=[p,...p.lines],reset=all.every(l=>GWSurveyBatch.checked.has(l.id));
+        GWSurveyBatch.checked.clear();
+        if(!reset)for(const l of all)GWSurveyBatch.checked.add(l.id);
+        drawBody();
+      });
+      actions.append(selectAll,batch,raw,results);
+      const count=()=>{
+        const selected=selection(),n=selected.length,fields=n?common(selected,"raw"):[];
+        selectAll.textContent=n===p.lines.length+1?tr("清空选择","Clear"):tr("全选","All");
+        batch.lastChild.textContent=n?tr("批量延拓","Run batch")+" ("+n+")":tr("选择批次…","Select batch…");
+        batch.hidden=n>0&&!fields.length;raw.hidden=!fields.length;
+        results.hidden=!n||!common(selected,"processed").length;
+        batch.onclick=()=>n?openSelected("batch"):runCommand("processing.pipeline.batch");
+        info.textContent=n?tr("已选 ","Selected ")+n+" · "+(fields.map(k=>k==="grav"?tr("重力","Gravity"):tr("磁力","Magnetics")).join(" + ")||tr("无共同通道","No common fields")):"";
+      };
       for(const line of [p,...p.lines]){
         const row=document.createElement("div");row.className="row";
         const box=document.createElement("input");box.type="checkbox";box.checked=GWSurveyBatch.checked.has(line.id);
@@ -137,7 +164,7 @@ const GWWorkspaceView=(()=>{
         b.onkeydown=e=>{if(e.key==="F10"&&e.shiftKey){e.preventDefault();context(b,line.id)}};
         row.append(box,b);list.append(row);
       }
-      count();group.append(batch);
+      count();group.append(info,actions);
     }
     drawBody();
   }
