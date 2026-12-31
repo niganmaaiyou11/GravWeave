@@ -370,7 +370,7 @@ const GWCommandUI=(()=>{
     menu.style.top=Math.max(3,Math.min(box.bottom+3,innerHeight-menu.offsetHeight-5))+"px";
   }
   function cycle(target,key){
-    const a=Array.from(target.parentElement.querySelectorAll(":scope > button"));
+    const a=Array.from(target.parentElement.querySelectorAll(":scope > button:not([hidden])"));
     if(!a.length)return;
     const i=a.indexOf(target),change=["ArrowUp","ArrowLeft"].includes(key)?-1:1;
     a[key==="Home"?0:key==="End"?a.length-1:(i+change+a.length)%a.length].focus();
@@ -384,8 +384,15 @@ const GWCommandUI=(()=>{
     const show=(g,b)=>{
       if(b.classList.contains("on"))return;
       for(const el of groups.children)el.classList.toggle("on",el===b);
-      help.textContent=label(tab.id)+" / "+label(g.id);items.replaceChildren();
+      help.textContent=tab.overflow?label(g.id):label(tab.id)+" / "+label(g.id);
+      items.replaceChildren();items.scrollTop=0;
+      let previousGroup;
+
       for(const c of g.items){
+        if(tab.overflow&&c.group!==previousGroup){
+          const heading=document.createElement("strong");
+          heading.textContent=label(c.group);items.append(heading);previousGroup=c.group;
+        }
         const a=button(c.id);
         if(c.key||c.planned){
           const hint=document.createElement("kbd");
@@ -401,8 +408,8 @@ const GWCommandUI=(()=>{
       if(!menu.hidden)place(node);
     };
     for(const g of tab.groups){
-      const b=mkButton(label(g.id),()=>{show(g,b);items.firstElementChild.focus()});
-      b.onfocus=()=>show(g,b);groups.append(b);
+      const b=mkButton(label(g.id),()=>{show(g,b);items.querySelector("button").focus()});
+      b.onmouseenter=b.onfocus=()=>show(g,b);groups.append(b);
     }
     menu.onkeydown=e=>{
       const k=e.key;
@@ -410,30 +417,64 @@ const GWCommandUI=(()=>{
       e.preventDefault();e.stopPropagation();
       if(k==="Escape")return close(true);
       if(k==="ArrowLeft")return items.contains(e.target)?groups.querySelector(".on").focus():close(true);
-      if(k==="ArrowRight")return items.firstElementChild.focus();
+      if(k==="ArrowRight")return items.querySelector("button").focus();
       cycle(e.target,k);
     };
     menu.hidden=false;
-    const first=tab.id==="file"&&!layerKeys().length?2:0;
-    groups.children[first].focus();place(node);
+    groups.firstElementChild.focus();place(node);
   }
+  let fitMenus=()=>{},menuObserver;
   function mount(){
     const bar=$("menus");bar.replaceChildren();bar.dataset.gwFixed="1";
-    for(const tab of registry.tree){
-      const b=mkButton(label(tab.id),()=>open(tab,b));b.dataset.section=tab.id;
+    const overflow={overflow:true,groups:[]};
+    const buttons=registry.tree.map(tab=>makeTab(tab));
+    const more=makeTab(overflow);
+    function makeTab(tab){
+      const b=mkButton(tab.overflow?t("更多","More"):label(tab.id),()=>open(tab,b));
+      if(tab.overflow)b.id="moreMenus";
+      else b.dataset.section=tab.id;
       b.setAttribute("aria-expanded","false");b.setAttribute("aria-haspopup","true");
       b.onkeydown=e=>{
         if(e.key==="ArrowDown"){e.preventDefault();open(tab,b)}
         else if(["ArrowLeft","ArrowRight","Home","End"].includes(e.key)){e.preventDefault();close();cycle(b,e.key)}
       };
-      bar.append(b);
+      bar.append(b);return b;
     }
+    // Keep file, data and processing reachable longest. Measure translated text at the actual UI scale.
+    const priority=["help","edit","tools","view","layout","inversion","model","processing","data","file"];
+    fitMenus=()=>{
+      if(!bar.clientWidth)return;
+      const focus=document.activeElement;
+      more.textContent=t("更多","More");
+      for(const b of bar.children)b.hidden=false;
+      const widths=buttons.map(b=>b.getBoundingClientRect().width);
+      const gap=parseFloat(getComputedStyle(bar).columnGap)||0;
+      let width=widths.reduce((sum,n)=>sum+n+gap,0)-gap;
+      const available=bar.clientWidth-1;
+      more.hidden=width<=available;
+      if(!more.hidden){
+        width+=more.getBoundingClientRect().width+gap;
+        for(const id of priority){
+          if(width<=available)break;
+          const i=buttons.findIndex(b=>b.dataset.section===id);
+          buttons[i].hidden=true;width-=widths[i]+gap;
+        }
+      }
+      overflow.groups=registry.tree.filter((tab,i)=>buttons[i].hidden)
+        .map(tab=>({id:tab.id,items:tab.groups.flatMap(g=>g.items)}));
+      if(anchor?.hidden||anchor===more)close();
+      if(focus.hidden&&focus.parentElement===bar)(more.hidden?buttons[0]:more).focus();
+    };
+    menuObserver?.disconnect();
+    menuObserver=new ResizeObserver(fitMenus);
+    menuObserver.observe(bar);fitMenus();
   }
   function language(){
     close();
     for(const b of document.querySelectorAll("[data-section]")){
       if(registry.tree.some(t=>t.id===b.dataset.section))b.textContent=label(b.dataset.section);
     }
+    fitMenus();
     for(const b of document.querySelectorAll("button[data-command]")){
       const c=registry.find(b.dataset.command);
       if(!c)continue;
@@ -503,7 +544,7 @@ const GWCommandUI=(()=>{
     if(!menu.hidden&&anchor&&menu.contains(e.target))return;
     if(e.target.matches("input,textarea,select,[contenteditable=true]")||e.altKey||e.metaKey||e.shiftKey)return;
     const k=e.key.toLowerCase();
-    if(k==="f10"){e.preventDefault();$("menus").firstElementChild.focus();return}
+    if(k==="f10"){e.preventDefault();$("menus").querySelector("button:not([hidden])").focus();return}
     const id=shortcut.get((e.ctrlKey?"ctrl+":"")+(k==="delete"?"del":k));
     if(id){e.preventDefault();close(true);run(id)}
   }

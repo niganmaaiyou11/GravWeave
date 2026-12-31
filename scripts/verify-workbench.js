@@ -15,7 +15,10 @@ for(const page of ["index","dl","settings","dl-panel","section"]){
 }
 for(const file of ["commands.js","command-ui.js","command-ui.css","ui-theme.css","section.css","section.html","section.js","fft.bundle.js","seismic-core.js","segy-export.js","joint-core.js","joint.js","joint-solver.js","reference.js","cube.js","cube-view.js","delivery.js"])assert(desktop.includes('"'+file+'"'));
 assert.equal(registry.entries.length,162);
-assert.equal(registry.tree.length,9);
+assert.deepEqual(registry.tree.map(t=>t.id),["file","edit","view","data","processing","model","inversion","layout","tools","help"]);
+for(const cmd of registry.entries){
+  for(const old of cmd.oldPaths)assert(registry.matches(cmd,old.replaceAll(" / "," → "))>0,old);
+}
 const paths=new Set(),shortcuts=new Set();
 for (const tab of registry.tree){
   assert(tab.groups.length<=6);

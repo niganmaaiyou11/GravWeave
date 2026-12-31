@@ -7,15 +7,15 @@ const GWCommands=(()=>{
     ["view","视图","View"],
     ["data","数据","Data"],
     ["processing","处理","Process"],
-    ["model","建模","Model"],
+    ["model","建模与正演","Model & forward"],
     ["inversion","反演","Invert"],
-    ["layout","成图","Layout"],
+    ["layout","成果","Results"],
+    ["tools","工具","Tools"],
     ["help","帮助","Help"]
   ];
   const groups=[
     ["file.workspace","工区","Workspace"],
     ["file.versions","版本与快照","Versions & snapshots"],
-    ["file.examples","示例","Examples"],
     ["file.output","成果位置","Results"],
     ["edit.history","历史","History"],
     ["edit.bodies","模型单元","Model bodies"],
@@ -52,7 +52,10 @@ const GWCommands=(()=>{
     ["layout.figures","图件与模型","Figures & models"],
     ["layout.reports","报告与图册","Reports & atlases"],
     ["help.find","查找与说明","Search & help"],
-    ["help.tools","计算工具","Utilities"],
+    ["help.examples","示例","Examples"],
+    ["tools.preferences","偏好设置","Preferences"],
+    ["tools.utilities","计算工具","Utilities"],
+    ["tools.diagnostics","任务与诊断","Jobs & diagnostics"],
     ["help.diagnostics","任务与诊断","Jobs & diagnostics"]
   ];
   // id, Chinese, English, legacy caption, shortcut, aliases, processing operation, planned version.
@@ -227,11 +230,23 @@ const GWCommands=(()=>{
   };
   tabs.forEach(define);groups.forEach(define);
   const idOfParent=id=>id.slice(0,id.lastIndexOf("."));
+  // Preserve handler IDs and old paths independently of the visible menu tree.
+  const destinations=new Map([
+    ["file.examples","help.examples"],
+    ["processing.pipeline.curves","view.workspace"],
+    ["help.find.settings","tools.preferences"],
+    ["help.tools","tools.utilities"],
+    ["help.diagnostics.jobs","tools.diagnostics"],
+    ["help.diagnostics.index","tools.diagnostics"]
+  ]);
+  const previous=new Map([["model",["建模","Model"]],["layout",["成图","Layout"]],
+    ["file.examples",["示例","Examples"]],["help.tools",["计算工具","Utilities"]]]);
   const entries=rows.map(([id,zh,en,legacy,key,alias,op,planned])=>{
     define([id,zh,en]);
-    const group=idOfParent(id),tab=idOfParent(group);
+    const source=idOfParent(id),group=destinations.get(id)||destinations.get(source)||source,tab=idOfParent(group);
+    const oldPaths=[0,1].map(lang=>[idOfParent(source),source,id].map(k=>(previous.get(k)||labels.get(k))[lang]).join(" / "));
     if(!labels.has(group)||!labels.has(tab))throw Error("Orphan command: "+id);
-    const c=Object.freeze({id,group,tab,zh,en,legacy,key,alias,op,planned});
+    const c=Object.freeze({id,group,tab,zh,en,legacy,key,alias,op,planned,oldPaths:Object.freeze(oldPaths)});
     byId.set(id,c);
     for(const word of [zh,en,legacy].filter(Boolean))names.set(word,c);
     return c;
@@ -241,8 +256,8 @@ const GWCommands=(()=>{
   const tree=tabs.map(([id])=>({id,groups:groups.filter(([g])=>idOfParent(g)===id).map(([g])=>({id:g,items:entries.filter(c=>c.group===g)}))}));
   function find(value){return byId.get(value)||names.get(value)}
   function matches(c,query,initials){
-    const parts=[c.zh,c.en,c.legacy,c.key,c.id,c.alias,path(c,false),path(c,true),initials];
-    const term=query.trim().toLowerCase();
+    const parts=[c.zh,c.en,c.legacy,c.key,c.id,c.alias,path(c,false),path(c,true),...c.oldPaths,initials||""];
+    const term=query.trim().toLowerCase().replace(/\s*[→/]\s*/g," / ");
     if(!term)return 1;
     if(parts.slice(0,5).some(x=>x.toLowerCase()===term))return 4;
     return parts.some(x=>x.toLowerCase().startsWith(term))?3:parts.join(" ").toLowerCase().includes(term)?2:0;
