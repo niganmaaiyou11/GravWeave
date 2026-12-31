@@ -521,7 +521,10 @@ const GWCommandUI=(()=>{
         results.append(row);
       };
       for(const {c} of list.sort((a,b)=>b.score-a.score)){
-        add(label(c.id),label(c.tab)+" / "+label(c.group)+(c.key?"　"+c.key:""),why(c),()=>run(c.id),c);
+        const location=label(c.tab)+" / "+label(c.group)+(c.key?"　"+c.key:"");
+        const context=p?(p.lineName||p.id)+" · "+keys().map(k=>k==="grav"?t("重力","Gravity"):t("磁力","Magnetics")).join(" + "):t("未打开工区","No workspace");
+        const reason=why(c);
+        add(label(c.id),location+"　"+context,reason?location+"　"+context+"　"+reason:"",()=>run(c.id),c);
       }
       if(!onlyOps)for(const line of [p,...p.lines]){
         const name=line.lineName||line.id;

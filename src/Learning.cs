@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -356,6 +357,18 @@ partial class Desktop {
                     SaveConfiguredPython(d.FileName);
                     var _=ProbeLearningEnv();return;
                 }
+            }
+            if(type=="historyCsv"){
+                var csv=(string)msg["csv"];
+                if(csv.Length>32*1024*1024||!csv.StartsWith("epoch,loss,")||csv.Any(c=>!(Char.IsLetterOrDigit(c)||",._+-\r\n".Contains(c))))
+                    throw new IOException("训练曲线数据无效");
+                using(var d=new SaveFileDialog{FileName="training-steps.csv",Filter="CSV|*.csv"}){
+                    if(d.ShowDialog(learning)!=DialogResult.OK)return;
+                    if(!Path.GetExtension(d.FileName).Equals(".csv",StringComparison.OrdinalIgnoreCase))throw new IOException("请选择 CSV 文件");
+                    WriteAtomic(d.FileName,Encoding.UTF8.GetBytes(csv));
+                    LearningPost(new { @event="status",text="已保存训练原值 CSV" });
+                }
+                return;
             }
             if(trainer!=null)throw new IOException("请等待当前任务结束");
             if(type=="saveRun"){

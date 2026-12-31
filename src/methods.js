@@ -69,12 +69,20 @@ function editStep(i){
   fieldsDialog(step.name||name,defs,args=>{
     const at=args.pop()-1;
     check(Number.isInteger(at)&&at>=0&&at<p.pipeline.length,"执行次序超出范围");
+    previewOrder(i,at);
     change(q=>{
       const [current]=q.pipeline.splice(i,1);
       if(label)current.value=args[0];
       q.pipeline.splice(at,0,current);
     },"处理流水线已更新");
   });
+  const order=$("arg"+(defs.length-1)),hint=document.createElement("p");
+  $("dialogBody").append(hint);
+  order.oninput=()=>{
+    try{hint.textContent=previewOrder(i,Number(order.value)-1).join("；")||"输入关系不变"}
+    catch(e){hint.textContent=e.message}
+  };
+  order.oninput();
 }
 function sourceChoices(){
   const available=layerKeys().filter(k=>processed[k].compatible);

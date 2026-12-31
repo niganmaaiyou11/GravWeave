@@ -9,7 +9,7 @@ const GWWorkspaceView=(()=>{
   // Reject stale step numbers after edits, including changes to upstream branches.
   function signature(data){
     if(!signatures.has(data))signatures.set(data,JSON.stringify(data.curves.map(c=>
-      [c.index,c.parent.index,c.unit,Object.entries(c.step).sort(([a],[b])=>a.localeCompare(b,"en"))])));
+      [c.index,c.parent.index,c.unit,Object.entries(c.step).filter(([k])=>k!=="displayName").sort(([a],[b])=>a.localeCompare(b,"en"))])));
     return signatures.get(data);
   }
   function preferences(line){
@@ -19,6 +19,7 @@ const GWWorkspaceView=(()=>{
     }
     return choices.get(line.id);
   }
+  function snapshotSelection(data,main,others){return {signature:signature(data),main,others}}
   function selectCurves(key,data,main,others){
     preferences(p)[key]=main?{signature:signature(data),main:main.index??-1,others:others.map(c=>c.index??-1)}:undefined;
   }
@@ -140,5 +141,5 @@ const GWWorkspaceView=(()=>{
     }
     drawBody();
   }
-  return {attach,reset,curves,selectCurves,save,restore,restoreCamera,profileFor,restoreProfile,render,active:()=>activePanel()};
+  return {attach,reset,snapshotSelection,curves,selectCurves,save,restore,restoreCamera,profileFor,restoreProfile,render,active:()=>activePanel()};
 })();

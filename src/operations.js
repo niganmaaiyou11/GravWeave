@@ -168,6 +168,7 @@ function processData(model){
       check(parent,"输入曲线不可用，请先更改引用它的延拓步骤，或恢复上游步骤及顺序");
       let {rows,unit,level,continued,draped,shift}=parent;
       if(step.op==="levelLine"){
+        check(parent.knownSurface,"归算至水平面需要已知观测高程");
         check(!continued&&unit===units[k],"请在延拓及导数处理之前做一次曲面归算");
         level=step.value;continued=true;
       }

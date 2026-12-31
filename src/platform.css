@@ -438,3 +438,21 @@ body.focus aside,body.focus .split,body.focus #drawer,body.focus #drawerbar{disp
 
 .overlayPicker>label{display:block;margin-top:8px;font-weight:600}
 .overlayPicker select{display:block;width:100%;min-width:0;margin-top:4px;font-weight:400}
+
+.sourceMapping{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 14px}
+.sourceMapping label{min-width:0;display:grid;gap:4px}
+.sourceMapping :is(select,input){width:100%;min-width:0}
+.sourcePreview{overflow:auto;max-height:130px;background:var(--paper);border:1px solid var(--line-soft);padding:10px}
+#mapQc{padding:8px 12px;border-left:3px solid var(--primary);background:var(--pale);font-variant-numeric:tabular-nums}
+
+.profileMatrix{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:8px}
+.profileMatrix>div{background:white;color:black;padding:6px;border:1px solid var(--line-soft);overflow-wrap:anywhere}
+.profileMatrix img{display:block;width:100%}
+#stationMarks button:first-child{white-space:normal;height:auto;overflow-wrap:anywhere;text-align:left;flex:1}
+#stationValues{font-variant-numeric:tabular-nums}
+
+.paneToggle{flex:none;min-width:26px}
+.paneToggle[aria-expanded=true]{box-shadow:inset 0 -2px var(--primary)}
+body.focus .paneToggle{display:none}
+#dampingPlot table{width:100%;font-variant-numeric:tabular-nums}
+#dampingPlot td{padding:5px;text-align:right;border-bottom:1px solid var(--line-soft)}

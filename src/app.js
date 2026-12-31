@@ -220,6 +220,7 @@ native?.addEventListener("sharedbufferreceived",e=>{
     const bytes=new Uint8Array(buf);
     try {
       if(/\.(tiff?|shp)$/i.test(name))call.resolve({name,bytes:bytes.slice().buffer});
+      else if(/\.(csv|txt|dat)$/i.test(name))call.resolve(surveyText(name,bytes));
       else call.resolve({name,text:new TextDecoder().decode(bytes)});
     }finally{native.releaseBuffer(buf);}
   }else if(imaging){
@@ -266,6 +267,9 @@ function validXY(row) {
   return Array.isArray(row)&&row.length===2&&row.every(v=>Number.isFinite(v)&&Math.abs(v)<1e9);
 }
 function validate(data) {
+  if(data.stationNotes!=null)check(Array.isArray(data.stationNotes)&&data.stationNotes.length<=20000&&
+    data.stationNotes.every(m=>m&&Number.isFinite(m.x)&&["grav","mag"].includes(m.key)&&
+      ["bookmark","interpret","exclude"].includes(m.type)&&typeof m.text==="string"&&m.text.length<=240),"测点标记无效");
   for(const layer of [data.sectionPhoto,data.mapPhoto])if(layer){
     check(typeof layer.src==="string"&&layer.src.startsWith("data:image/jpeg;base64,")&&layer.src.length<16000000&&
       Array.isArray(layer.bounds)&&layer.bounds.length===4&&layer.bounds.every(Number.isFinite)&&layer.bounds[0]<layer.bounds[1]&&layer.bounds[2]<layer.bounds[3]&&
@@ -420,6 +424,7 @@ function updateDirty() {
   scheduleBackup(dirty);
 }
 const resultLineEdits=new WeakMap();
+function calculationSteps(line){return line.pipeline.map(({displayName,...step})=>step)}
 function change(fn, label="已更新",addedResultId=null) {
   const {mapData,dem3d,survey3d,lines,imaging,plane,...editable}=p;
   let next={...clone(editable),mapData,dem3d,survey3d,lines:lines.slice(),imaging,plane};
@@ -442,8 +447,8 @@ function change(fn, label="已更新",addedResultId=null) {
   if(next.topology==="cut"&&remaining.length)throw Error("另有单元重叠，请先逐对裁剪或切换为警告模式");
   processData(next);
   if(next.imaging&&next.imaging===p.imaging&&next.id===p.id&&
-    (next.survey3d!==p.survey3d||next.imaging.cfg.demName&&next.dem3d!==p.dem3d||JSON.stringify([next.field,next.kind,next.obs,next.height,next.pipeline,next.offset,next.terrain])!==
-     JSON.stringify([p.field,p.kind,p.obs,p.height,p.pipeline,p.offset,p.terrain])))next.imaging={...next.imaging,stale:true};
+    (next.survey3d!==p.survey3d||next.imaging.cfg.demName&&next.dem3d!==p.dem3d||JSON.stringify([next.field,next.kind,next.obs,next.height,calculationSteps(next),next.offset,next.terrain])!==
+     JSON.stringify([p.field,p.kind,p.obs,p.height,calculationSteps(p),p.offset,p.terrain])))next.imaging={...next.imaging,stale:true};
   if(next.id!==p.id){
     lineHistory.set(p.id,{undo,redo});
     ({undo,redo}=lineHistory.get(next.id)||{undo:[],redo:[]});
@@ -530,6 +535,7 @@ function recalc(message) {
   if(job) {job.terminate();job=null;}
   if(inversion&&inversion.source!==p){inversion.done=true;inversion=null;}
   if(gridMemory){native.releaseBuffer(gridMemory);gridMemory=null;}
+  lastReading="";
   processed=processData(p);
   overlaps=checkOverlap(p);
   grid=null;drag=null;
@@ -668,7 +674,12 @@ function buildPanel(){
     row.className="row";
     row.innerHTML=icon(key==="grav"?"gravity":"magnet")+'<span>'+textEscape(obs?obs.name:seriesNames[key]+"参考值")+'</span><div class="grow"></div>'+
       (obs?obs.rows.length+" 点":"")+'<button>'+(obs?"移除":"导入")+'</button>';
-    row.querySelector("button").onclick=()=>obs?change(q=>{delete q.obs[key];q.pipeline=q.pipeline.filter(step=>step.key!==key);},"已移除参考值"):openData(key);
+    row.querySelector("button").onclick=()=>{
+      if(!obs)return openData(key);
+      const count=p.pipeline.filter(step=>step.key===key).length;
+      if(confirm("移除"+seriesNames[key]+"及关联的 "+count+" 个处理步骤？源文件不受影响。"))
+        change(q=>{delete q.obs[key];q.pipeline=q.pipeline.filter(step=>step.key!==key);},"已移除参考值");
+    };
     $("sources").append(row);
   }
 }
@@ -1023,6 +1034,7 @@ function strokeProfile(ctx,style){
   ctx.setLineDash(style.dash);ctx.stroke();ctx.setLineDash([]);
 }
 function continuationLabel(curve,en){
+  if(typeof curve.step?.displayName==="string"&&curve.step.displayName)return curve.step.displayName.slice(0,32);
   if(!curve.step)return en?"Original field":"原始场";
   const names=en?{up:"Upward",down:"Downward",levelLine:"Level"}:{up:"上延",down:"下延",levelLine:"归算至"};
   const parts=[];
@@ -1066,7 +1078,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
   if(canvas!==$("chart")&&requested==="grid")requireGrid();
   if(!profile||canvas===$("chart")&&(!plot.clientWidth||!plot.clientHeight))return;
   const exporting=canvas!==$("chart");
-  const contribution=visible.single&&p.bodies[selected]?.active?
+  const contribution=!options.isolated&&visible.single&&p.bodies[selected]?.active?
     solveModel({...p,bodies:[p.bodies[selected]],offset:[0,0]},profile.x,profile.z):null;
   const gridView=requested==="grid",residual=requested==="res";
   const linePlot=requested==="profile"&&(options.lines??linesOnly);
@@ -1094,7 +1106,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
     let top=start+(compact?27:35);
     const bottom=start+rowHeight-10;
     const source=!model&&requested==="profile"&&(options.processed??displayLayer)&&processed[key];
-    const {main:layer,others:overlays}=profileCurves(key,source,options.finalResult);
+    const {main:layer,others:overlays}=source&&options.original?{main:source.original,others:[]}:profileCurves(key,source,options.finalResult);
     const unit=layer?layer.unit:units[key];
     const continuing=layer&&["up","down"].includes(layer.step?.op);
     const showLegend=continuing||overlays.length>0||layer?.step;
@@ -1104,10 +1116,10 @@ function draw(canvas=$("chart"),requested=view,options={}){
     if(data)[min,max]=limits(data);
     let limit=Math.max(Math.abs(min),Math.abs(max));
     if(!model&&!gridView&&!residual) {
-      if(ref&&!layer)limit=Math.max(limit,...limits(ref[key]).map(Math.abs));
+      if(!options.isolated&&ref&&!layer)limit=Math.max(limit,...limits(ref[key]).map(Math.abs));
       if(contribution&&!layer)limit=Math.max(limit,...limits(contribution[key]).map(Math.abs));
       for(const c of overlays)limit=Math.max(limit,...limits(c.rows.map(r=>r[1])).map(Math.abs));
-      if(!layer&&visible.observed&&processed[key]?.compatible)for(const row of processed[key].rows)limit=Math.max(limit,Math.abs(row[1]));
+      if(!options.isolated&&!layer&&visible.observed&&processed[key]?.compatible)for(const row of processed[key].rows)limit=Math.max(limit,Math.abs(row[1]));
     }
     if(!limit)limit=1;
     const autoLimit=limit;
@@ -1165,7 +1177,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
     if(!model&&gridView&&grid)stats=stretchLabels[gridStretch()]+"   "+stats;
     if(!model&&profile.delta[key]&&!gridView)stats="RMSE  "+profile.delta[key].rmse.toPrecision(4)+" "+unit+"    "+stats;
     if(!model&&!gridView&&!residual&&ref)stats="┄ 基准    "+stats;
-    if(!model&&!gridView&&!residual&&p.obs[key]&&visible.observed)stats=(document.documentElement.lang==="en"&&!exporting?"○ Observed    ":"○ 参考    ")+stats;
+    if(!options.isolated&&!model&&!gridView&&!residual&&p.obs[key]&&visible.observed)stats=(document.documentElement.lang==="en"&&!exporting?"○ Observed    ":"○ 参考    ")+stats;
     if(layer)stats=layer.previous?"处理结果":"原始观测层";
     if(!model&&!gridView&&!residual&&contribution&&!layer)stats="选中体 "+(selected+1)+"　"+stats;
     if(!model&&narrow&&!layer)stats=profile.delta[key]&&!gridView?"RMSE "+profile.delta[key].rmse.toPrecision(4):fmt(min,3)+" ~ "+fmt(max,3)+" "+unit;
@@ -1209,7 +1221,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
         path(ctx,profile.x.map((x,i)=>[x,contribution[key][i]]),X,Y);
         ctx.setLineDash([4,3]);ctx.strokeStyle=ctx.dark?"#64a882":"#2e6a4c";ctx.stroke();ctx.setLineDash([]);
       }
-      if(!residual&&ref&&!layer){
+      if(!options.isolated&&!residual&&ref&&!layer){
         path(ctx,ref.x.map((x,i)=>[x,ref[key][i]]),X,Y);
         ctx.setLineDash([6,4]);ctx.strokeStyle=ctx.dark?"#989b96":"#5e605c";ctx.lineWidth=1.35;ctx.stroke();ctx.setLineDash([]);
       }
@@ -1223,7 +1235,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
     const edgeColor=ctx.dark?"#45494f":"#c9c4b8";
     line(ctx,left,top,right,top,edgeColor);line(ctx,left,bottom,right,bottom,edgeColor);
     line(ctx,left,top,left,bottom,edgeColor);line(ctx,right,top,right,bottom,edgeColor);
-    if(!model&&!gridView&&(residual||(!layer&&visible.observed&&processed[key]?.compatible))){
+    if(!options.isolated&&!model&&!gridView&&(residual||(!layer&&visible.observed&&processed[key]?.compatible))){
       const samples=residual?profile.delta[key].rows:processed[key].rows;
       ctx.fillStyle=ctx.dark?"#121416":"white";ctx.strokeStyle=key==="grav"?(ctx.dark?"#df6b58":"#b43b2a"):(ctx.dark?"#6ba7d6":"#205b86");ctx.lineWidth=1.2;
       for(const [x,y] of samples){
@@ -1276,6 +1288,12 @@ function profileReading(key,at){
   return {label,unit,value:sample(rows[lo-1]?.[1],rows[lo][1]),interpolated:!exact,
     z:h?sample(h[lo-1],h[lo]):undefined};
 }
+let lastReading="";
+async function copyReading(){
+  if(!lastReading)return toast("请先在剖面上读数");
+  try{await navigator.clipboard.writeText(lastReading);toast("已复制测点读数")}
+  catch{toast("剪贴板不可用，请检查访问权限")}
+}
 function track(x){
   if(!p||!profile)return;
   cursorX=x;
@@ -1316,6 +1334,8 @@ function track(x){
     }
   }
   $("readout").innerHTML=parts.map(v=>"<span>"+v+"</span>").join("");
+  if(at!=null)lastReading=Array.from($("readout").children,n=>n.textContent.trim()).join("\t");
+  else if(!p)lastReading="";
 }
 
 
@@ -1420,80 +1440,137 @@ setInterval(()=>{if(!document.hidden&&lastRatio!==devicePixelRatio)watchResoluti
 new ResizeObserver(watchResolution).observe(document.documentElement,{box:"device-pixel-content-box"});
 watchResolution();
 
+async function surveyText(name,bytes){
+  const size=bytes.length,text=new TextDecoder().decode(bytes);
+  // Copy before the WebView shared buffer is released.
+  const hash=await crypto.subtle.digest("SHA-256",bytes.slice());
+  return {name,text,sha256:Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join(""),size};
+}
 function parseTable(file,kind){
-  const lines=file.text.replace(/^\uFEFF/,"").split(/\r?\n/).map(s=>s.trim()).filter(s=>s&&!s.startsWith("#"));
-  check(lines.length>0,"文件为空");
-  const header=/[,，]/.test(lines[0])?lines[0].split(/[,，]/).map(v=>v.trim()):lines[0].split(/\s+/);
-  const hasHeader=!Number.isFinite(Number(header[0]));
+  const lines=file.text.replace(/^\uFEFF/,"").split(/\r?\n/).filter(s=>s.trim()&&!s.trimStart().startsWith("#"));
+  check(lines.length,"文件为空");
+  const sep=/[,，]/.test(lines[0])?/[,，]/:lines[0].includes("\t")?/\t/:null;
+  const split=s=>sep?s.split(sep).map(x=>x.trim()):s.trim().split(/\s+/);
+  const header=split(lines[0]),empty=v=>/^(?:na|nan|null|\*)?$/i.test(v);
+  const hasHeader=header.every(x=>empty(x)||!Number.isFinite(Number(x.replace("−","-"))))&&header.some(x=>!empty(x));
   if(hasHeader)lines.shift();
+  check(header.length>=2&&header.length<=32&&lines.length&&lines.length<=20000,"需要 2 至 32 列、1 至 20000 行");
   const rows=lines.map((line,i)=>{
-    const parts=/[,，]/.test(line)?line.split(/[,，]/).map(s=>s.trim()):line.split(/\s+/);
-    check(parts.length===header.length&&parts.length>=2&&parts.length<=4,
-      "第 "+(i+1)+" 行缺值或列数不一致，支持 2 至 4 列");
-    return parts.map((v,j)=>j>0&&/^(?:na|nan|null|\*)?$/i.test(v)?null:numeric(v));
+    const parts=split(line);
+    check(parts.length===header.length,"数据行 "+(i+1)+" 列数与首行不一致");
+    return parts.map(v=>empty(v)?null:v);
   });
-  check(rows.length>0&&rows.length<=20000,"需 1 至 20000 行数值");
-  const coord=hasHeader&&/高程|elevation|^z(?:$|[_ (])/i.test(header[1])?"up":"down";
-  const isTerrain=kind==="terrain";
-  const choices=header.map((h,i)=>'<option value="'+i+'">第 '+(i+1)+' 列'+(hasHeader?"　"+textEscape(h):"")+'</option>').join("");
-  const preview=rows.slice(0,4).map(row=>row.map(x=>x==null?"缺失":fmt(x,5)).join("    ")).join("\n");
-  const field=isTerrain?"地形坐标":seriesNames[kind]+"（"+units[kind]+"）";
-  dialog("导入"+field,'<p>'+textEscape(file.name)+"　"+rows.length+' 行，第一列为测线距离（m）</p><pre>'+preview+
-    '</pre><label>'+field+'<select id="col">'+choices+'</select></label>'+
-    '<label>缺失值处理<select id="missing"><option value="refuse">遇到缺失值时停止</option><option value="interpolate">按距离线性插值（仅内部缺口）</option><option value="skip">跳过缺失行</option></select></label>'+
-    (!isTerrain&&header.length>=3?'<label>观测高程来源<select id="obsZ"><option value="">工程地形 + 仪器高度</option>'+choices+'</select></label>':'')+
-    (isTerrain||header.length>=3?'<label>垂向约定<select id="coord"><option value="down">向下为正 d（原始 DAT）</option><option value="up">向上为正 z（高程）</option></select></label>':'')+
-    (isTerrain?(header.length===3?'<label>同时导入第 3 列<select id="withField"><option value="">仅地形</option><option value="grav">重力异常（mGal）</option><option value="mag">磁异常（nT）</option></select></label>':'')+'<p>新建工程。同步导入时以地形为观测面，仪器高度取 0 m。</p>':
-     '<p>文件中的观测高程已包含仪器高度，只用于该通道。与工程观测面不一致时不计算原地形残差。</p>'),
-    isTerrain?"新建地形工程":"导入并对比",()=>{
-      const col=Number($("col").value);
-      check(col>0,"第一列已用作距离，请选择其他列");
-      const raw=rows.map(r=>[r[0],r[col]]).sort((a,b)=>a[0]-b[0]);
-      const complete=raw.filter(row=>row[1]!=null);
-      const missing=$("missing").value;
-      check(raw.every((row,i)=>!i||row[0]>raw[i-1][0]),"距离重复，请先检查测点");
-      check(complete.length>0&&(missing!=="refuse"||complete.length===raw.length),"目标列有缺值，请选择插值或跳过");
-      if(missing==="interpolate")check(raw[0][1]!=null&&raw.at(-1)[1]!=null,"端点缺值无法插值，请选择跳过");
-      const data=missing==="interpolate"?raw.map(([x,y])=>[x,y??interpolate(complete,x)]):complete;
-      if(isTerrain){
-        if($("coord").value==="down")for(const row of data)row[1]*=-1;
-        const next={version:1,name:file.name.slice(0,70),terrain:data,field:(p?.field||regionalField).slice(),kind:p?.kind||"M",bodies:[],obs:{},guide:false};
-        const field=$("withField")?.value;
-        if(field){
-          check(col!==2,"地形和异常值不能使用同一列");
-          const values=new Map(rows.map(r=>[r[0],r[2]]));
-          next.obs[field]={name:file.name,rows:data.map(([x])=>[x,values.get(x)]),elevations:clone(data)};
-          check(next.obs[field].rows.every(validXY),"异常列有缺失，请单独导入并处理缺失值");
+  const adding=kind==="line",terrain=adding||kind==="terrain";
+  const find=(re,fallback)=>{const i=hasHeader?header.findIndex(h=>re.test(h)):-1;return i<0?fallback:i};
+  const xi=find(/^(x|里程|距离|测线距离|distance)(?:$|[_ (])/i,0);
+  const zi=find(/高程|elevation|深度|^[dz](?:$|[_ (])/i,terrain||(!hasHeader&&header.length>=3)?1:-1);
+  const value=terrain?zi:find(kind==="grav"?/重力|mgal|ugal|μgal|gravity|^dg/i:/磁力|磁异常|^dt|magnetic|nt\b/i,header.length===4&&kind==="grav"?2:header.length-1);
+  const choices=header.map((h,i)=>'<option value="'+i+'">第 '+(i+1)+' 列 '+(hasHeader?textEscape(h.slice(0,60)):"")+'</option>').join("");
+  const column=(id,title,optional=false)=>'<label>'+title+'<select id="'+id+'">'+(optional?'<option value="">不导入</option>':'')+choices+'</select></label>';
+  const unit=k=>'<label>输入单位 · '+seriesNames[k]+'<select id="unit_'+k+'">'+(k==="grav"?'<option>mGal</option><option>μGal</option><option>m/s²</option>':'<option>nT</option><option>μT</option><option>T</option>')+'</select></label>';
+  const channels=terrain?["grav","mag"]:[kind];
+  const duplicate=file.sha256&&p&&[p,...p.lines].some(l=>[l.terrainSource,...Object.values(l.obs||{}).map(o=>o?.source)].some(a=>a?.sha256===file.sha256));
+  const replace=!terrain&&p.obs[kind];
+  const warn=duplicate||replace;
+  const field=terrain?"地形高程":seriesNames[kind];
+  const preview=rows.slice(0,5).map(r=>r.map(v=>v?.slice(0,30)??"缺失").join("    ")).join("\n");
+  dialog(adding?"新增测线":"导入"+field,'<p>'+textEscape(file.name)+'　'+rows.length+' 行　'+header.length+' 列</p><pre class="sourcePreview">'+textEscape(preview)+'</pre><div class="sourceMapping">'+
+    column("mapX","测线距离")+column("col",field)+
+    (terrain?channels.map(k=>column("map_"+k,seriesNames[k],true)).join(""):'<label>观测高程<select id="obsZ"><option value="">沿用工程地形与测高</option>'+choices+'</select></label>')+
+    '<label>距离和高程单位<select id="mapLength"><option>m</option><option>km</option><option>ft</option></select></label>'+
+    '<label>垂向约定<select id="coord"><option value="down">向下为正 d</option><option value="up">向上为正 z</option></select></label>'+
+    channels.map(unit).join("")+
+    '<label>缺失值处理<select id="missing"><option value="refuse">停止导入</option><option value="interpolate">内部缺口线性插值</option><option value="skip">跳过缺失行</option></select></label>'+
+    '<label>水平坐标系<input id="mapCRS" maxlength="100" placeholder="未声明"></label><label>垂向基准<input id="mapDatum" maxlength="100" placeholder="未声明"></label><label>已做改正<input id="mapCorrections" maxlength="160" placeholder="未知，不自动改正"></label></div>'+
+    '<p id="mapQc" role="status"></p>'+
+    (terrain?'<p>同步导入时，地形高程作为观测面，测高取 0 m。</p>':'')+
+    (warn?'<label><input id="mapApprove" type="checkbox">'+(duplicate?'当前工区已导入相同文件。':'')+(replace?'确认替换本通道并移除关联处理步骤。':'确认继续导入。')+'</label>':''),
+    adding?"添加测线":terrain?"新建地形工程":"导入并对比",()=>{
+      check(!warn||$("mapApprove").checked,"请先确认重复导入或替换操作");
+      const m=mapping(),{points,missingCount,duplicates}=inspect(m);
+      check(!duplicates,"存在重复里程，请先核对原始数据");
+      const good=points.filter(r=>r.y!=null);
+      check(good.length&&(m.missing!=="refuse"||!missingCount),"目标列有缺值，请选择插值或跳过");
+      if(m.missing==="interpolate")check(points[0].y!=null&&points.at(-1).y!=null,"端点缺值不能插值");
+      const clean=good.map(r=>[r.x,r.y]);
+      const used=m.missing==="skip"?good:points;
+      const data=used.map(r=>[r.x,r.y??interpolate(clean,r.x)]);
+      check(data.every(validXY),"换算后的坐标或观测值超出允许范围");
+      const source={version:1,sha256:file.sha256||null,bytes:file.size??null,mapping:m,rows:rows.length,missingCount,imported:new Date().toISOString()};
+      if(terrain){
+        const next={version:1,name:file.name.slice(0,70),terrain:data,terrainSource:source,field:(p?.field||regionalField).slice(),kind:p?.kind||"M",bodies:[],obs:{},guide:false,height:0,crs:m.crs,verticalDatum:m.datum};
+        for(const k of channels)if(m.columns[k]!=null){
+          const values=used.map(r=>[r.x,required(r.row[m.columns[k]],seriesNames[k])*factor(m.units[k])]);
+          next.obs[k]={name:file.name,rows:values,elevations:clone(data),source};
         }
+        if(adding)Object.assign(next,{name:p.name,id:"L"+crypto.randomUUID(),lineName:file.name,pipeline:[],snapshots:[]});
         validate(next);
+        if(adding){change(q=>q.lines.push(next),"已添加测线");activateLine(next.id);return;}
         if(!mayDiscard())return;
         load(next);saved="";updateDirty();setTool("new");
-        if(field){mode=field==="grav"?"g":"m";buildPanel();showProcessingResults();}
-      }else change(q=>{
-        q.obs[kind]={name:file.name,rows:data};
-        if($("obsZ")?.value){
-          const j=Number($("obsZ").value);
-          check(j>0&&j!==col,"距离、高程和异常值请分别选择不同列");
-          const z=new Map(rows.map(r=>[r[0],r[j]]));
-          const sign=$("coord").value==="down"?-1:1;
-          q.obs[kind].elevations=data.map(([x])=>{
-            check(Number.isFinite(z.get(x)),"观测高程列有缺失，请补齐或选择工程地形");
-            return [x,sign*z.get(x)];
-          });
-        }
-        if(complete.length!==raw.length)Object.assign(q.obs[kind],{raw,missing});
-        q.pipeline=q.pipeline.filter(s=>s.key!==kind);
-      },"参考数据已载入");
-    });
-  $("col").value=String(isTerrain?1:header.length===4&&kind==="grav"?2:header.length-1);
-  if($("coord"))$("coord").value=coord;
-  if($("obsZ")){
-    const looksVertical=!hasHeader||/高程|elevation|深度|^[dz](?:$|[_ (])/i.test(header[1]);
-    $("obsZ").value=looksVertical?"1":"";
-    $("obsZ").onchange=()=>{$("coord").parentElement.hidden=!$("obsZ").value;};
-    $("obsZ").onchange();
+        if(next.obs.grav||next.obs.mag){mode=next.obs.grav&&next.obs.mag?"both":next.obs.grav?"g":"m";buildPanel();showProcessingResults();}
+      }else{
+        check(!m.crs||!p.crs||m.crs===p.crs,"水平坐标系与工区不一致，请先转换");
+        check(!m.datum||!p.verticalDatum||m.datum===p.verticalDatum,"垂向基准与工区不一致，请先转换");
+        change(q=>{
+          const obs={name:file.name,rows:data,source};
+          if(m.z!=null)obs.elevations=used.map(r=>[r.x,required(r.row[m.z],"观测高程")*m.lengthScale*m.sign]);
+          if(missingCount)Object.assign(obs,{raw:points.map(r=>[r.x,r.y]),missing:m.missing});
+          q.obs[kind]=obs;q.pipeline=q.pipeline.filter(s=>s.key!==kind);
+        },"参考数据已载入");
+      }
+    },true);
+  function factor(u){return {mGal:1,"μGal":.001,"m/s²":1e5,nT:1,"μT":1000,T:1e9}[u]}
+  function required(v,label){check(v!=null,label+"存在缺失值");return numeric(v)}
+  function mapping(){
+    const get=id=>$(id).value===""?null:Number($(id).value);
+    const x=get("mapX"),z=get(terrain?"col":"obsZ"),columns={},units={};
+    for(const k of channels){columns[k]=get(terrain?"map_"+k:"col");units[k]=$("unit_"+k).value}
+    const chosen=[x,z,...Object.values(columns)].filter(i=>i!=null);
+    check(x!=null&&(terrain?z!=null:columns[kind]!=null),"请选择距离与目标列");
+    check(new Set(chosen).size===chosen.length,"距离、高程和各通道须使用不同列");
+    const length=$("mapLength").value;
+    return {x,z,columns,units,length,lengthScale:{m:1,km:1000,ft:.3048}[length],sign:$("coord").value==="down"?-1:1,missing:$("missing").value,
+      crs:$("mapCRS").value.trim(),datum:$("mapDatum").value.trim(),corrections:$("mapCorrections").value.trim()||"未知"};
   }
-  if($("withField"))$("withField").value=/^grav\.dat$/i.test(file.name)?"grav":/^mag\.dat$/i.test(file.name)?"mag":"";
+  function inspect(m){
+    const points=rows.map(row=>{
+      const v=row[valueIndex(m)];
+      return {row,x:required(row[m.x],"距离")*m.lengthScale,y:v==null?null:numeric(v)*(terrain?m.sign*m.lengthScale:factor(m.units[kind]))};
+    }).sort((a,b)=>a.x-b.x);
+    return {points,missingCount:points.filter(r=>r.y==null).length,duplicates:points.filter((r,i)=>i&&r.x===points[i-1].x).length};
+  }
+  function valueIndex(m){return terrain?m.z:m.columns[kind]}
+  $("mapX").value=String(xi);$("col").value=String(value);
+  $("mapCRS").value=adding||!terrain?p?.crs||"":"";
+  $("mapDatum").value=adding||!terrain?p?.verticalDatum||"":"";
+  $("coord").value=hasHeader&&/高程|elevation|^z(?:$|[_ (])/i.test(header[zi])?"up":"down";
+  if(!terrain)$("obsZ").value=zi<0?"":String(zi);
+  if(hasHeader){
+    const h=header[xi];
+    if(/\bkm\b|_km$|千米/i.test(h))$("mapLength").value="km";
+    if(/\bft\b|_ft$|英尺/i.test(h))$("mapLength").value="ft";
+  }
+  for(const k of channels){
+    if(terrain){
+      const defaultColumn=hasHeader?-1:header.length===4?(k==="grav"?2:3):header.length===3&&(adding&&k==="grav"||file.name.toLowerCase()===k+".dat")?2:-1;
+      const j=find(k==="grav"?/重力|mgal|ugal|μgal|gravity|^dg/i:/磁力|磁异常|^dt|magnetic|nt\b/i,defaultColumn);
+      $("map_"+k).value=j<0?"":String(j);
+    }
+    const title=hasHeader?header[$(terrain?"map_"+k:"col").value]||"":"";
+    if(k==="grav"&&/m\/s[²2]/i.test(title))$("unit_"+k).value="m/s²";
+    if(k==="grav"&&/[uμµ]gal/i.test(title))$("unit_"+k).value="μGal";
+    if(k==="mag"&&/[uμµ]t\b/i.test(title))$("unit_"+k).value="μT";
+    else if(k==="mag"&&/(?:^|[ _(])T(?:$|\))/.test(title))$("unit_"+k).value="T";
+  }
+  function previewMapping(){
+    try{
+      const m=mapping(),{points,missingCount,duplicates}=inspect(m);
+      $("coord").parentElement.hidden=m.z==null;
+      $("mapQc").textContent="里程 "+fmt(points[0].x,3)+" 至 "+fmt(points.at(-1).x,3)+" m　目标列缺失 "+missingCount+"　重复里程 "+duplicates+(m.z==null&&p?.terrainPlaceholder?"　高程未知，不能沿地形延拓":"");
+    }catch(err){$("mapQc").textContent=err.message}
+  }
+  $("dialogBody").querySelector(".sourceMapping").onchange=previewMapping;previewMapping();
 }
 function mayDiscard(){
   return !p||saved===projectState()||confirm("当前工程有未保存的更改，继续将放弃这些更改。是否继续？");
@@ -1526,7 +1603,7 @@ async function handleDrop(files){
     return openData("gmp",file);
   }
   if(/\.(gmp2?|dat|txt|csv)$/i.test(name)){
-    const file={name,text:await f.text()};
+    const file=await surveyText(name,new Uint8Array(await f.arrayBuffer()));
     if(/\.gmp2?$/i.test(name))return openData("gmp",file);
     if(!p)blankWorkspace();
     fieldsDialog("选择拖入数据的用途",[["数据类型","line",[["terrain","新建地形与异常工区"],["line","新增测线（x,d）"],["grav","重力参考"],["mag","磁力参考"]]]],
@@ -1541,7 +1618,7 @@ async function openData(kind,dropped,approved){
   const file=dropped||await send("open",{ext:kind});
   if(!file)return;
   if(file.database)return readDatabase(file.database,approved);
-  if(kind==="line")return addLine(file);
+
   if(kind==="gmp"){
     const imported=file.workspace||JSON.parse(file.text);
     if((approved!==undefined&&approved===(p?projectState():null))||mayDiscard())load(imported);

@@ -314,6 +314,24 @@ const GWSurveyBatch=(()=>{
         current=run;history();prepare(run);
       }catch(e){$("dialogError").textContent=e.message}
     });
+    if(isBatch){
+      const key="gw.batch.template.v1";
+      form.append(mkButton(t("保存通用参数","Save defaults"),()=>{
+        const settings={dist:Number(dist.value),alpha:Number(alpha.value),source:source.value,surface:surface.value,
+          ext:ext.value,vertical:vertical.value,keys:read(fields),ops:read(directions)};
+        check(settings.keys.length&&settings.ops.length,t("请选择通道与方向","Choose fields and directions"));
+        flow.step(settings.keys[0],"down",settings.dist,settings.surface,settings.alpha);
+        localStorage.setItem(key,JSON.stringify(settings));
+        toast(t("已保存，不含测线和逐线覆盖参数","Saved without lines or overrides"));
+      }),mkButton(t("读取通用参数","Load defaults"),()=>{
+        const preset=JSON.parse(localStorage.getItem(key)||"null");
+        check(preset&&Array.isArray(preset.keys)&&Array.isArray(preset.ops),t("没有已保存的参数","No saved defaults"));
+        for(const [control,value] of [[source,preset.source],[surface,preset.surface],[ext,preset.ext],[vertical,preset.vertical],[dist,preset.dist],[alpha,preset.alpha]])control.value=value;
+        for(const field of fields)field.checked=preset.keys.includes(field.value);
+        for(const dir of directions)dir.checked=preset.ops.includes(dir.value);
+        checkZ();
+      }));
+    }
     go.id="batchCheck";go.className="primary";form.append(go);
     if(current)form.append(mkButton(t("上次运行","Previous run"),history));
   }

@@ -7,18 +7,38 @@ function imagingInput(volume) {
     return p.survey3d;
   }
   const target=keys().map(k=>processed[k]);
-  check(target.every(t=>t?.compatible),"请导入当前模式的参考异常，检查量纲");
+  check(target.every(t=>t?.compatible),"请核对原始场单位和观测面，已延拓或观测面不一致的通道不能直接反演");
+  check(target.every(t=>t.knownSurface),"缺少可靠观测高程，请先导入测点高程或真实地形");
+  for(const prop of ["crs","datum"]){
+    const stated=new Set(keys().map(k=>p.obs[k].source?.mapping?.[prop]).filter(Boolean));
+    check(stated.size<=1,prop==="crs"?"两通道水平坐标系不同":"两通道垂向基准不同");
+  }
   const low=Math.max(...target.map(t=>t.rows[0][0]));
   const high=Math.min(...target.map(t=>t.rows.at(-1)[0]));
   check(high>low,"观测里程没有有效重叠区间");
   // 采用重叠区内较稀疏的原始测点，避免把插值点当成额外独立观测。
   const axes=target.map(t=>t.rows.filter(([x])=>x>=low&&x<=high));
   const axis=axes.sort((a,b)=>a.length-b.length)[0];
+  check(axis.length>=2,"共同范围内测点不足，无法进行剖面反演");
   return axis.map(([x])=>{
     const row={x,y:0,z:terrainAt(x)+(p.height||0)};
     for(const key of keys())row[key]=interpolate(processed[key].rows,x);
     return row;
   });
+}
+function stationAudit(rows){
+  const fields=keys().map(key=>{
+    const layer=processed[key],points=layer.rows;
+    let i=0,interpolated=0,span=0;
+    for(const {x} of rows){
+      while(i<points.length&&points[i][0]<x)i++;
+      if(points[i]?.[0]===x)continue;
+      check(i>0&&i<points.length,"联合输入超出观测区间");
+      span=Math.max(span,points[i][0]-points[i-1][0]);interpolated++;
+    }
+    return {key,original:layer.original.rows.length,processed:points.length,interpolated,maxSpan:span};
+  });
+  return {fields,count:rows.length,start:rows[0].x,end:rows.at(-1).x};
 }
 function requireDemCrs(dem){
   check(dem,"尚未导入独立 DEM");
@@ -202,6 +222,7 @@ function imageWizard(volume,fast=true){
   const rows=imagingInput(volume);
   check(rows.length>=4,"参与反演的共同测点至少需要 4 个");
   const minZ=Math.min(...rows.map(r=>r.z));
+  const audit=volume?null:stationAudit(rows);
   const priorBounds=p.imaging?.cfg?.bounds;
   const [gLow,gHigh]=priorBounds?.grav||[-800,800];
   const [mLow,mHigh]=priorBounds&&p.imaging.cfg.kind===p.kind?priorBounds.mag:(p.kind==="M"?[-.2,.2]:[-.01,.01]);
@@ -227,6 +248,7 @@ function imageWizard(volume,fast=true){
     ["TV 平滑 ε（归一化）",.01],["随机迹探针数","16",[["16","16"],["32","32"],["64","64"]]]];
   fieldsDialog((volume?"三维体元":"二维剖面")+"成像　"+({g:"重力",m:"磁力",both:"重磁联合"})[mode],defs,
     ([nx,ny,nz,top,depth,iterations,smooth,coupling,depthWeight,penalty,solver,choose,tolerance,wx,wy,wz,reference,refG,refM,gl,gu,ml,mu,doi,shiftG,shiftM,threshold,relief,noise,grav,mag,pct,target,engine,epsilon,probes])=>{
+      if(audit?.fields.some(f=>f.interpolated))check($("sameLineReview").checked,"请核对两场的测线位置、里程方向及插值跨度");
       const mask=solver!=="gradient"&&relief==="terrain";
       check([nx,ny,nz,iterations].every(Number.isInteger)&&nx>=2&&nz>=2&&nx<=256&&nz<=256&&
         (volume?ny>=2&&ny<=256:ny===1),"二维东向格数取 1，其余格数取 2–256");
@@ -239,7 +261,7 @@ function imageWizard(volume,fast=true){
       check(nx*ny*nz<=1000000,"无矩阵 PCG 最多 100 万体元");
       const [x0,x1]=limits(rows.map(r=>r.x)),[y0,y1]=limits(rows.map(r=>r.y));
       check(x1>x0&&(!volume||y1>y0),"测点覆盖范围不足");
-      const cfg={backend,allowCpuFallback:backend==="cuda"&&engine==="prefer",nx,ny,nz,top,x0,y0,dx:(x1-x0)/nx,dy:volume?(y1-y0)/ny:0,dz:depth/nz,
+      const cfg={stationAudit:audit,backend,allowCpuFallback:backend==="cuda"&&engine==="prefer",nx,ny,nz,top,x0,y0,dx:(x1-x0)/nx,dy:volume?(y1-y0)/ny:0,dz:depth/nz,
         iterations,smooth,coupling,depthWeight,focus:penalty==="compact",channels:keys(),kind:p.kind};
       if(choose==="joint")check(solver==="bounded"&&mode==="both"&&noise==="sigma"&&doi!=="yes","联合扫描要求重磁联合、有界求解、标准差误差模型并关闭 DOI");
       if(choose==="morozov")check(noise==="sigma"&&target>0,"偏差准则须设置观测误差及正目标 χ²/N");
@@ -371,6 +393,20 @@ function imageWizard(volume,fast=true){
   const size=document.createElement("strong"),info=document.createElement("p"),note=document.createElement("p");
   const fallback=mkButton("改用 L 曲线",()=>{field(11).value="auto";toggle();});
   summary.append(size,info,note,fallback);
+  if(audit){
+    const details=document.createElement("details");
+    reportElement(details,"summary","站位核对 · "+audit.count+" 个参与点");
+    reportElement(details,"p","参与区间 "+fmt(audit.start,3)+" 至 "+fmt(audit.end,3)+" m");
+    for(const field of audit.fields)reportElement(details,"p",seriesNames[field.key]+" · 原始 "+field.original+"，处理 "+field.processed+
+      "，插值 "+field.interpolated+"，最大插值跨度 "+fmt(field.maxSpan,3)+" m");
+    summary.append(details);
+    if(audit.fields.some(f=>f.interpolated)){
+      details.open=true;
+      const label=document.createElement("label"),confirmLine=document.createElement("input");
+      confirmLine.id="sameLineReview";confirmLine.type="checkbox";
+      label.append(confirmLine," 已核对同一测线、里程方向和插值跨度");summary.append(label);
+    }
+  }
   function estimate(){
     const n=rows.length, m=+field(0).value*field(1).value*field(2).value;
     const large=m*n>4000000,over=large&&field(10).value==="gradient",limited=m>1024||n>512||field(33).value!=="auto";

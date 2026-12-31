@@ -4,7 +4,7 @@
 # explicit rollback -> uninstall (verifying real file hashes at every step and leaving user data & shortcuts intact).
 param(
     [string]$ZipPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.3.0-win-x64.zip'),
-    [string]$PreviousZip = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.2.7-win-x64.zip'),
+    [string]$PreviousZip = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.2.9-win-x64.zip'),
     [string]$ExePath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave.exe')
 )
 $ErrorActionPreference = 'Stop'
@@ -87,21 +87,21 @@ try {
     if ($distHash -ne $zipExeHash) { throw "EXE checksum mismatch: dist=$distHash zip=$zipExeHash" }
     Write-Output "PASS: dist/GravWeave.exe matches ZIP GravWeave.exe ($distHash)"
 
-    # 3. Clean-directory offline install (v1) + verify ALL 8 installed files' SHA-256
+    # 3. Clean-directory offline install (v1) + verify ALL 9 installed files' SHA-256
     $appDir = Join-Path $TempRoot 'app'
-    & $InstallScript -Mode install -ZipPath $PreviousZip -TargetDir $appDir -Version '0.2.7-beta' | Out-Host
+    & $InstallScript -Mode install -ZipPath $PreviousZip -TargetDir $appDir -Version '0.2.9-beta' | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'v1 install failed' }
     Assert-InstalledHashes $appDir $PreviousZip
-    Write-Output 'PASS: all 8 installed v1 file hashes verified'
+    Write-Output 'PASS: all 9 installed v1 file hashes verified'
 
     # 4. Run packaged SDK workflow CLI offline in isolated directory
     $cliJson = '{"action":"version"}' | & node (Join-Path $appDir 'sdk\workflow.cjs')
     if ($LASTEXITCODE -ne 0) { throw 'workflow.cjs version failed' }
     $cliVer = ($cliJson | ConvertFrom-Json).version
-    if ($cliVer -ne '0.2.7-beta') { throw "Unexpected workflow version: $cliVer" }
+    if ($cliVer -ne '0.2.9-beta') { throw "Unexpected workflow version: $cliVer" }
     Write-Output "PASS: isolated workflow.cjs version = $cliVer"
 
-    # 5. Upgrade from the retained, real v0.2.7 package to the candidate.
+    # 5. Upgrade from the retained, real v0.2.9 package to the candidate.
     $v2Zip = $ZipPath
     if ((Get-ZipFileHash $PreviousZip 'GravWeave.exe') -eq $zipExeHash) { throw 'Candidate must differ from previous build' }
 
@@ -117,10 +117,10 @@ try {
     }
     if (-not $caughtExpected) { throw 'Expected exact simulated upgrade failure message' }
     $metaAfter = Get-Content -LiteralPath (Join-Path $appDir 'install-meta.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($metaAfter.version -ne '0.2.7-beta') { throw "Rollback did not restore version 0.2.7-beta (got $($metaAfter.version))" }
+    if ($metaAfter.version -ne '0.2.9-beta') { throw "Rollback did not restore version 0.2.9-beta (got $($metaAfter.version))" }
     Assert-InstalledHashes $appDir $PreviousZip
     if (-not (Test-Path -LiteralPath $userMarker)) { throw 'Rollback deleted user marker file' }
-    Write-Output 'PASS: upgrade failure rolled back all 8 real v1 file hashes and preserved user marker'
+    Write-Output 'PASS: upgrade failure rolled back all 9 real v1 file hashes and preserved user marker'
 
     # 7. Normal upgrade v1 -> v2 verifies version AND real v2 hashes
     & $InstallScript -Mode install -ZipPath $v2Zip -TargetDir $appDir -Version '0.3.0-beta' | Out-Host
@@ -137,9 +137,9 @@ try {
     & $InstallScript -TargetDir $appDir -Rollback | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Explicit rollback failed' }
     $metaRb = Get-Content -LiteralPath (Join-Path $appDir 'install-meta.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($metaRb.version -ne '0.2.7-beta') { throw "Explicit rollback version mismatch: $($metaRb.version)" }
+    if ($metaRb.version -ne '0.2.9-beta') { throw "Explicit rollback version mismatch: $($metaRb.version)" }
     Assert-InstalledHashes $appDir $PreviousZip
-    Write-Output 'PASS: explicit rollback restored version and all 8 real v1 file hashes'
+    Write-Output 'PASS: explicit rollback restored version and all 9 real v1 file hashes'
 
     # 9. Uninstall removes managed binaries & backup, preserves user marker & %LOCALAPPDATA%\GravWeave
     & $UninstallScript -TargetDir $appDir -RemoveBackup | Out-Host

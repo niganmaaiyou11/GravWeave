@@ -43,7 +43,10 @@ function spline(axis,v,count,start=axis[0],end=axis.at(-1)){
 }
 // Balanced implicit KD tree, one index array, exact k-nearest query with
 // deterministic coordinate ordering for ties on survey lines.
-function localGrid(rows,nx,ny,k,power){
+function localGrid(rows,nx,ny,k,power,radius=0){
+  requireValid(Number.isFinite(radius)&&radius>=0,"搜索半径必须为非负数");
+  const missing=radius?new Uint8Array(nx*ny):null;
+  let blanks=0;
   const n=rows.length;
   requireValid(n>=3&&n<=1e6,"局部插值需要 3 至 100 万个测点");
   requireValid(Number.isInteger(k)&&k>=2&&k<=64&&power>=.5&&power<=6,"近邻数须为 2–64 的整数，距离指数为 0.5–6");
@@ -90,6 +93,10 @@ function localGrid(rows,nx,ny,k,power){
   for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
     count=0;
     visit(0,n,0,i===nx-1?x1:x0+i*dx,j===ny-1?y1:y0+j*dy);
+    if(radius){
+      while(count&&distances[count-1]>radius*radius)count--;
+      if(!count){missing[j*nx+i]=1;values[j*nx+i]=0;blanks++;continue}
+    }
     let sum=0,total=0;
     if(distances[0]===0){values[j*nx+i]=rows[ids[0]][2];continue;}
     for(let a=0;a<count;a++){
@@ -98,7 +105,8 @@ function localGrid(rows,nx,ny,k,power){
     }
     values[j*nx+i]=sum/total;
   }
-  return {x0,y0,nx,ny,dx,dy,values};
+  requireValid(blanks<values.length,"搜索半径内没有可用网格节点");
+  return {x0,y0,nx,ny,dx,dy,values,...(blanks?{blankMask:missing.join(""),blanks}:{}),...(radius?{radius}:{})};
 }
 // Interpolate along parallel lines first. Restrict output to their shared span.
 function bidirectional(rows,nx,ny,vertical){
@@ -170,11 +178,11 @@ function curvature(rows,nx,ny){
   }
   return g;
 }
-function gridRows(rows,{nx,ny,method,range,neighbors=12,power=2},geometryOnly=false){
+function gridRows(rows,{nx,ny,method,range,neighbors=12,power=2,radius=0},geometryOnly=false){
   requireValid([nx,ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096),"网格每轴需 4–4096 个节点");
   if(method==="bidirN"||method==="bidirE")return bidirectional(rows,nx,ny,method==="bidirN");
   if(method==="curvature")return curvature(rows,nx,ny);
-  if(method==="local")return localGrid(rows,nx,ny,neighbors,power);
+  if(method==="local")return localGrid(rows,nx,ny,neighbors,power,radius);
   const lookup=new Map();
   for(const [x,y,v] of rows){
     requireValid([x,y,v].every(Number.isFinite),"存在无效观测值");

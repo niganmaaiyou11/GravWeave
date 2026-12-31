@@ -128,7 +128,23 @@ function jointScore(result,alpha){
   if(!Number.isFinite(chi))throw Error("联合标准化残差无效");
   return {alpha,grav:scores[0],mag:scores[1],chi,ok};
 }
+function recordInversion(result,requested){
+  const {cfg,diagnostics}=result;
+  const fields=cfg.channels.map(key=>{
+    const d=diagnostics[key],last=d.trace.at(-1);
+    let total=0,bound=0;
+    if(cfg.bounds)result.values[key].forEach((v,i)=>{
+      if(!excluded(cfg,i)){total++;if(boundCode(cfg,key,v))bound++}
+    });
+    return {key,alpha:d.alpha,selected:d.selected,candidates:d.samples,iterations:d.trace.length-1,
+      status:d.converged?"converged":d.targetReached?"target":d.stalled?"stalled":"limit",
+      rmse:result.errors[key],weightedResidual:last[1],relative:last[3],boundFraction:total?bound/total:null};
+  });
+  return {at:new Date().toISOString(),solver:cfg.solver,backend:cfg.backend,selection:cfg.choose,
+    requested,stationAudit:cfg.stationAudit,reference:cfg.reference,noise:cfg.noise,weights:[cfg.wx,cfg.wy,cfg.wz],fields,scan:result.jointScan};
+}
 async function startPcg(cfg,rows,kernel,external=null,ctx=null){
+  const requestedAlpha=cfg.smooth;
   const source=p,marker={terminate(){}},original=cfg;
   imageProcess=marker;switchView("imaging");
   const status=$("imageStatus");
@@ -217,7 +233,14 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
       showCoverage=false;showBounds=false;showDoi=false;
       if(!cfg.mvi)$("slice").value=0;
       imageProcess=null;
-      change(q=>{q.imaging=result;},solverLabel(cfg)+" 成像完成");
+      check(source===p,"测线已变化，未写回旧反演结果");
+      const record=recordInversion(result,requestedAlpha);
+      const ok=record.fields.every(f=>f.status==="converged"||f.status==="target");
+      change(q=>{
+        q.imaging=result;
+        q.inversionLog=[record,...(Array.isArray(q.inversionLog)?q.inversionLog:[])].slice(0,30);
+      },solverLabel(cfg)+(ok?" 成像完成":" 未收敛，已保留诊断"));
+      if(!ok)toast("部分通道未收敛，请查看成像诊断");
       redrawAux();
       if(scan?.fallback)toast("7 档均未收敛，已回退手动 α，请查看诊断");
       else if(cfg.doi&&!result.doi)toast("参考模型试验未全部收敛，已保留主反演，未生成 DOI。请查看诊断。");
@@ -342,10 +365,27 @@ function imageDiagnostics(){
   function note(value){
     const el=document.createElement("p");el.textContent=value;body.append(el);
   }
+  if(Array.isArray(p.inversionLog)&&p.inversionLog.length){
+    const details=document.createElement("details");body.append(details);
+    const summary=document.createElement("summary");summary.textContent="本测线反演记录 · 最近 "+p.inversionLog.length+" 次";details.append(summary);
+    const table=document.createElement("table");details.append(table);
+    const add=values=>{const row=table.insertRow();for(const v of values)row.insertCell().textContent=v??"—"};
+    add(["时间","通道","选参","输入 α","最终 α","终止","数据 RMSE","触界"]);
+    for(const run of p.inversionLog)for(const f of Array.isArray(run?.fields)?run.fields:[]){
+      if(!f)continue;
+      add([run.at,seriesNames[f.key],run.selection,run.requested,f.alpha,
+        ({converged:"收敛",target:"达到目标",stalled:"停滞",limit:"未收敛"})[f.status],
+        Number.isFinite(f.rmse)?f.rmse.toPrecision(4):null,Number.isFinite(f.boundFraction)?(100*f.boundFraction).toFixed(1)+"%":null]);
+    }
+    details.append(mkButton("导出记录 JSON",()=>exportText("inversion-history",JSON.stringify(p.inversionLog,null,2),"json").catch(reportFailure)));
+  }
   if(s.jointScan){
     const table=s.jointScan.candidates;
     note("联合偏差扫描　两场标准化残差平方均值的目标为 1。手动 α "+s.jointScan.manual+
       (s.jointScan.fallback?"　无收敛候选，回退手动值":"　选中 α "+cfg.smooth));
+    const allowed=table.filter(row=>row.ok&&Number.isFinite(row.chi)&&row.alpha>0);
+    if(allowed.length===1)note("仅一个收敛解，无法据此确认最优参数。");
+    if(allowed.length>1)diagnosticPlot(body,"联合候选 · 仅收敛解",allowed.map(row=>[Math.log10(row.alpha),row.chi]),"log₁₀ α","χ²/N",allowed.findIndex(row=>row.alpha===cfg.smooth));
     for(const t of table)note("α "+t.alpha.toPrecision(4)+(t.grav==null||t.mag==null||t.chi==null?("　求解失败："+(t.error||"未知错误")):("　重力 "+t.grav.toPrecision(4)+"　磁力 "+t.mag.toPrecision(4)+"　联合 "+t.chi.toPrecision(4)+(t.ok?"　收敛":"　未收敛，不参与选择"))));
     $("actions").prepend(mkButton("联合扫描 CSV",()=>exportText("joint-scan",["alpha,gravity_chi2,magnetic_chi2,mean_chi2,converged,manual,applied",
       ...table.map(t=>[t.alpha,t.grav??"",t.mag??"",t.chi??"",+t.ok,+(t.alpha===s.jointScan.manual),+(t.alpha===cfg.smooth)].join(","))].join("\r\n")).catch(reportFailure)));

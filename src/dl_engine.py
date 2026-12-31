@@ -1387,7 +1387,8 @@ def run_multi_survey(job, root, dll):
     (root / report_name).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     # A multi-survey report must leave the current single-workspace result intact.
     emit("done", batch=[], epoch=int(state.get("epoch", 0)), slices={}, history=[], seconds=time.monotonic() - start,
-         errors=[0.0], uncertainty=False, stoppedEarly=False, bestEpoch=int(state.get("epoch", 0)),
+         errors=[0.0], uncertainty=False, stoppedEarly=False, bestEpoch=state.get("bestEpoch") or None,
+         lastEpoch=state.get("epoch"), loadedEpoch=state.get("loadedEpoch",state.get("bestEpoch") if state.get("lastModel") is not None else state.get("epoch")),
          outputMode=output_mode, reportFile=report_name,
          **({ "generalization": report } if action == "generalize" else { "heteroReport": report }))
 
@@ -1706,6 +1707,9 @@ def run(job,root,dll):
             if state["meta"]["units"]!=meta["units"]:
                 raise ValueError("迁移前请匹配输入通道和物性单位")
             net.load_state_dict(state["model"])
+            if job["action"] in ("infer","export","resume"):
+                best_epoch=state.get("bestEpoch") or 0
+                best_val=state.get("bestVal",math.inf)
             if job["action"]=="resume":
                 if state.get("training",resume_config)!=resume_config:
                     raise ValueError("续训需保持优化器、调度、精度、正则与样本设置一致")
@@ -1817,7 +1821,8 @@ def run(job,root,dll):
                           training=resume_config,tuning=bool(physics_only),
                           schedule=sched.state_dict() if sched else None,
                           scaler=scaler.state_dict() if scaler else None,
-                          bestState=best_state,bestVal=best_val,bestEpoch=best_epoch,badEpochs=bad_epochs)
+                          bestState=best_state,bestVal=best_val,bestEpoch=best_epoch or None,badEpochs=bad_epochs,
+                          loadedEpoch=best_epoch if last_model is not None else epoch)
             if device.type=="cuda":
                 snapshot["cuda_rng"]=torch.cuda.get_rng_state()
             temp=root/"pending.pt"
@@ -1938,7 +1943,10 @@ def run(job,root,dll):
                 if sched_name=="plateau":sched.step(val_f if size>train else loss.item())
                 else:sched.step()
             cur_lr=float(opt.param_groups[0]["lr"])
-            if patience>0 and size>train:
+            if val_n and not patience and val_f<best_val:
+                best_val=val_f
+                best_epoch=epoch
+            if patience>0 and val_n:
                 if val_f<best_val-1e-9:
                     best_val=val_f;best_epoch=epoch;bad_epochs=0
                     best_state={k:v.detach().cpu().clone() for k,v in net.state_dict().items()}
@@ -2053,6 +2061,13 @@ def run(job,root,dll):
         try:prev_stale=bool(json.loads((root/"model_meta.json").read_text(encoding="utf-8")).get("onnxStale",False))
         except Exception:prev_stale=False
     is_weight_update=job["action"] in ("train","trial","resume","tune")
+    # Report the validation optimum separately from the weights used for prediction.
+    last_epoch=epoch if job["action"]!="onnx" else None
+    loaded_epoch=last_epoch
+    if job["action"] in ("infer","export"):
+        loaded_epoch=state.get("loadedEpoch",best_epoch if state.get("lastModel") is not None else epoch)
+    elif is_weight_update and best_state is not None:
+        loaded_epoch=best_epoch
     model_meta=dict(
         schemaVersion=2, engineVersion="0.3.0-beta-dl",
         createdAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -2063,7 +2078,7 @@ def run(job,root,dll):
         geometryHash=meta["geometry"], maskHash=meta["maskHash"],
         priorHash=meta.get("priorHash"), ftgHash=meta.get("ftgHash"),
         constraintsHash=meta.get("constraintsHash"),
-        epoch=epoch, bestEpoch=best_epoch if best_epoch else epoch, stoppedEarly=stopped_early,
+        epoch=epoch, lastEpoch=last_epoch, loadedEpoch=loaded_epoch, bestEpoch=best_epoch or None, stoppedEarly=stopped_early,
         finalLoss=final_loss, obsRmse=error.tolist(),
         constraints=dict(count=int(fix_mask.sum()), deduplicated=dedup_count, maxError=max_fix_err),
         calibration=calibration,
@@ -2102,7 +2117,7 @@ def run(job,root,dll):
         done_extra["calibration"]=calibration
     emit("done",batch=with_batch,epoch=epoch,slices=slices,history=history[-5000:],seconds=time.monotonic()-start,
          errors=error.tolist(),uncertainty=uncertainty is not None,
-         stoppedEarly=stopped_early,bestEpoch=best_epoch if best_epoch else epoch,**done_extra)
+         stoppedEarly=stopped_early,bestEpoch=best_epoch or None,lastEpoch=last_epoch,loadedEpoch=loaded_epoch,**done_extra)
 
 
 if __name__=="__main__":

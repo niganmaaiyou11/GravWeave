@@ -8,7 +8,17 @@ function restorePlaneView(){
   const select=$("surveyLayer");
   if(select)select.value=Number.isFinite(p.survey3d?.[0]?.grav)?"obs-grav":"pred-grav";
 }
+function validPlaneRange(g){
+  if(!g.blankMask)return limits(g.values);
+  let low=Infinity,high=-Infinity;
+  for(let i=0;i<g.values.length;i++)if(g.blankMask[i]==="0"){
+    low=Math.min(low,g.values[i]);high=Math.max(high,g.values[i]);
+  }
+  return [low,high];
+}
 function validatePlane(g){
+  if(g.blankMask!=null)check(typeof g.blankMask==="string"&&g.blankMask.length===g.nx*g.ny&&
+    /^[01]+$/.test(g.blankMask)&&g.blankMask.includes("0"),"网格空白遮罩无效");
   check([g.nx,g.ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096)&&
     [g.x0,g.y0,g.dx,g.dy].every(Number.isFinite)&&g.dx>0&&g.dy>0&&
     g.x0+g.dx>g.x0&&g.y0+g.dy>g.y0&&
@@ -33,6 +43,7 @@ function planeBudget(nx,ny,fft,available){
 function runPlane(data,finish){
   stopPlane();
   const {grid:g,cfg}=data;
+  check(!g?.blankMask,"网格含无观测支持的空白区。请先截取完整区域或重新网格化，不能对缺值直接做频域处理或解释。");
   const method=["up","down","vdr","shallow","deep","band","direction","reject","micro","rtp","lowRtp","pseudo","thdr","asa","tilt","power"].indexOf(cfg.op);
   const briggs=cfg.method==="curvature";
   if(briggs)check([cfg.nx,cfg.ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096),"每轴 4–4096 节点");
@@ -145,16 +156,16 @@ function planeWizard(example=false,supplied=null){
     ["东西节点数",keep?cols:129],["南北节点数",keep?lines:129],["克里金实际变程 / m",+((span/3).toPrecision(5))]];
   if(z)fields.push(["目标高程 / m",z[1]],["最低点以下源深 / m",+(span/15).toPrecision(4)],["等效源阻尼",.01]);
   const localStart=fields.length;
-  fields.push(["最近邻点数",12],["距离指数",2]);
+  fields.push(["最近邻点数",12],["距离指数",2],["搜索半径 / m（0 不限）",0]);
   if(z)fields.push(["每轴分块数",16],["迭代上限",150],["相对正规残差阈值",1e-6]);
   fieldsDialog("平面网格化　"+rows.length+" 点",fields,values=>{
     const [key,method,nx,ny,range,height,depth,damping]=values;
-    const [neighbors,power,tiles,iterations,tolerance]=values.slice(localStart);
+    const [neighbors,power,radius,tiles,iterations,tolerance]=values.slice(localStart);
     check(!varying||method==="level"||method==="iterative","测点高程不同，请选择等效源曲化平");
-    const cfg={method,nx,ny,range,height,depth,damping,neighbors,power,tiles,iterations,tolerance};
+    const cfg={method,nx,ny,range,height,depth,damping,neighbors,power,radius,tiles,iterations,tolerance};
     if(example&&!p)blankWorkspace();
     runPlane({rows,cfg},g=>({...g,key,unit:input.unit||units[key]||"原单位",name:input.name,crs:example?"本地坐标":p.mapData.crs||p.crs||"本地坐标",
-      steps:[planeMethods[method]+(g.relax?"　"+g.relax.iter+" 轮，"+(g.relax.converged?"已收敛":"未收敛"):method==="local"?"　k="+Math.min(neighbors,rows.length)+"，p="+power:method==="kriging"?"　变程 "+range+" m":method==="iterative"?
+      steps:[planeMethods[method]+(g.relax?"　"+g.relax.iter+" 轮，"+(g.relax.converged?"已收敛":"未收敛"):method==="local"?"　k="+Math.min(neighbors,rows.length)+"，p="+power+(radius?"，半径 "+radius+" m，空白 "+(g.blanks||0):""):method==="kriging"?"　变程 "+range+" m":method==="iterative"?
         (g.iterative.matrixFree?"　无矩阵 ":"　")+g.iterative.count+" 源，"+g.iterative.step+" 轮，"+(g.iterative.converged?"已收敛":"未收敛")+"，RMSE "+g.fit.toPrecision(4):method==="level"?
         "　z="+height+" m，源深 "+depth+" m，阻尼 "+damping+"，RMSE "+g.fit.toPrecision(4):"")]}));
   },"生成网格");
@@ -162,13 +173,14 @@ function planeWizard(example=false,supplied=null){
   localHint.textContent=document.documentElement.lang==="en"
     ?"Larger neighborhoods smooth local extrema. With multiple similar peaks, a different peak may become the maximum."
     :"增大邻域可能平滑局部极值。多峰高度接近时，最大值可能切换到另一处峰顶。";
+  localHint.textContent+=document.documentElement.lang==="en"?" A zero radius permits extrapolation. Cells without samples inside a positive radius are masked.":" 半径为 0 允许外推。设置正半径后，范围内无测点的节点留空。";
   $("arg"+localStart).parentElement.after(localHint);
   const update=()=>{
     const method=$("arg1").value;
     localHint.hidden=method!=="local";
     for(let i=4;i<fields.length;i++){
       const visible=i===4?method==="kriging":i<localStart?["level","iterative"].includes(method):
-        i<localStart+2?method==="local":method==="iterative";
+        i<localStart+3?method==="local":method==="iterative";
       $("arg"+i).parentElement.hidden=!visible;
     }
   };
@@ -407,7 +419,7 @@ function planeExport(){
       ctx.fillStyle="white";ctx.fillRect(0,0,1200,900);
       paintPlane(ctx,g,1200,900,0,planeDisplay==="power"&&g.power);
       data=pngWithResolution(canvas,p.dpi||300);
-    }else if(type==="json")data=JSON.stringify(g);
+    }else if(type==="json")data=JSON.stringify(g.blankMask?{...g,values:g.values.map((v,i)=>g.blankMask[i]==="1"?null:v)}:g);
     else if(type==="fit"){
       ext="csv";
       const f=spectralFits.get(g);
@@ -431,11 +443,11 @@ function planeText(g,type){
   const {nx,ny,x0,y0,dx,dy,values}=g;
   const lines=[];
   if(type==="grd"){
-    lines.push("DSAA",nx+" "+ny,x0+" "+(x0+dx*(nx-1)),y0+" "+(y0+dy*(ny-1)),limits(values).join(" "));
-    for(let j=0;j<ny;j++)lines.push(values.slice(j*nx,(j+1)*nx).join(" "));
+    lines.push("DSAA",nx+" "+ny,x0+" "+(x0+dx*(nx-1)),y0+" "+(y0+dy*(ny-1)),validPlaneRange(g).join(" "));
+    for(let j=0;j<ny;j++)lines.push(values.slice(j*nx,(j+1)*nx).map((v,i)=>g.blankMask?.[j*nx+i]==="1"?"1.70141e38":v).join(" "));
   }else{
     if(type==="csv")lines.push("\uFEFFE_m,N_m,value_"+g.unit);
-    for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)lines.push([x0+i*dx,y0+j*dy,values[j*nx+i]].join(type==="csv"?",":"\t"));
+    for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)if(g.blankMask?.[j*nx+i]!=="1")lines.push([x0+i*dx,y0+j*dy,values[j*nx+i]].join(type==="csv"?",":"\t"));
   }
   return lines.join("\r\n")+"\r\n";
 }
@@ -487,7 +499,7 @@ function planeTiles(g){
 }
 function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
   const raw=g;
-  if(!power&&g.nx*g.ny>1500000){
+  if(!power&&!g.blankMask&&g.nx*g.ny>1500000){
     const {u,v,zoom}=viewport;
     const nx=Math.min(g.nx,Math.max(4,Math.ceil(w*zoom)),Math.max(4,Math.ceil(1024*zoom)));
     const ny=Math.min(g.ny,Math.max(4,Math.ceil(h*zoom)),Math.max(4,Math.ceil(1024*zoom)));
@@ -545,7 +557,7 @@ function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
   const {u,v:vertical,zoom}=viewport;
   const west=x0+u*spanX,south=y0+(1-vertical-1/zoom)*spanY;
   const X=i=>L+(i*dx*scale-u*W)*zoom,Y=j=>T+((1-vertical)*H-j*dy*scale)*zoom;
-  const [lo,hi]=activePlaneStore?.source===raw.values?activePlaneStore.range:limits(raw.values),limit=Math.max(Math.abs(lo),Math.abs(hi))||1;
+  const [lo,hi]=activePlaneStore?.source===raw.values?activePlaneStore.range:validPlaneRange(raw),limit=Math.max(Math.abs(lo),Math.abs(hi))||1;
   const raster=document.createElement("canvas");raster.width=nx;raster.height=ny;
   const c=raster.getContext("2d"),image=c.createImageData(nx,ny);
   const stops=typeof getPaletteStops==="function"?getPaletteStops(p?.palette||"diverging-rdbu",!!ctx.dark,p?.cbMode||"none"):(ctx.dark?nightPalette:palette);
@@ -553,10 +565,11 @@ function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
   const cSpan=colors.length-1;
   const at=(i,j)=>values[j*nx+i];
   for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    if(g.blankMask?.[j*nx+i]==="1")continue;
     const pos=Math.max(0,Math.min(cSpan,(0.5+0.5*at(i,j)/limit)*cSpan)),m=Math.min(cSpan-1,Math.floor(pos)),q=pos-m;
     const off=4*((ny-1-j)*nx+i);
     let shade=1;
-    if(planeRelief){
+    if(planeRelief&&!g.blankMask){
       const sx=(at(Math.min(i+1,nx-1),j)-at(Math.max(i-1,0),j))/dx;
       const sy=(at(i,Math.min(j+1,ny-1))-at(i,Math.max(j-1,0)))/dy;
       shade+=.22*Math.tanh((sx-sy)*Math.min(spanX,spanY)/(14*limit));
@@ -566,6 +579,7 @@ function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
   }
   c.putImageData(image,0,0);
   ctx.save();ctx.beginPath();ctx.rect(L,T,W,H);ctx.clip();
+  if(g.blankMask)ctx.imageSmoothingEnabled=false;
   ctx.drawImage(raster,.5+u*(nx-1),.5+vertical*(ny-1),(nx-1)/zoom,(ny-1)/zoom,L,T,W,H);
   if(p.mapPhoto&&(!p.mapPhoto.crs||!g.crs||p.mapPhoto.crs===g.crs))
     drawRegistered(ctx,p.mapPhoto,x=>X((x-x0)/dx),y=>Y((y-y0)/dy));
@@ -578,6 +592,10 @@ function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
       const text=String(+v.toPrecision(4)),pad=Math.ceil(ctx.measureText(text).width/2)+5;
       let spot=null;
       for(let j=0;j<ny-1;j++)for(let i=0;i<nx-1;i++){
+        if(g.blankMask){
+          const n=j*nx+i,m=g.blankMask;
+          if(m[n]==="1"||m[n+1]==="1"||m[n+nx]==="1"||m[n+nx+1]==="1")continue;
+        }
         const a=at(i,j),b=at(i+1,j),d=at(i,j+1),e=at(i+1,j+1);
         if(v<Math.min(a,b,d,e)||v>=Math.max(a,b,d,e))continue;
         const hits=[];
@@ -650,6 +668,7 @@ function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
     const i=Math.round((u+(x-L)/W/zoom)*(nx-1)),j=Math.round((1-vertical-(y-T)/H/zoom)*(ny-1));
     const col=Math.round((x0-raw.x0+(x-L)/W*spanX/zoom+u*spanX)/raw.dx);
     const row=Math.round((y0-raw.y0+(1-vertical-(y-T)/H/zoom)*spanY)/raw.dy);
+    if(raw.blankMask?.[row*raw.nx+col]==="1")return "空白区 · 搜索半径内无测点";
     return "节点 E "+fmt(raw.x0+col*raw.dx)+"　N "+fmt(raw.y0+row*raw.dy)+" m　"+raw.values[row*raw.nx+col].toPrecision(6)+" "+unit;
   };
 }

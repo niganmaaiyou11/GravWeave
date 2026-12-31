@@ -44,6 +44,21 @@
  }
  function mappingMode(){$("value").disabled=$("step").disabled=Boolean($("mapping").value)}
  $("mapping").onchange=mappingMode;
+ const presetKey="gw.segy.header.v1";
+ $("saveHeaderPreset").onclick=()=>{
+   const key=$("field").value,from=$("mapping").value;
+   if(!from&&!Number.isFinite(num("value")+num("step")))return note("请填写有效的首值及增量",true);
+   localStorage.setItem(presetKey,JSON.stringify({key,from,value:num("value"),step:num("step")}));
+   note("已保存本机道头模板，不保存文件、道范围或筛选项");
+ };
+ $("loadHeaderPreset").onclick=()=>{
+   const saved=JSON.parse(localStorage.getItem(presetKey)||"null");
+   if(!saved||!Object.hasOwn(GWTraceIO.fields,saved.key)||(saved.from?!Object.hasOwn(GWTraceIO.fields,saved.from):!Number.isFinite(saved.value+saved.step)))
+     return note("请先保存有效的道头模板",true);
+   $("field").value=saved.key;$("mapping").value=saved.from;
+   $("value").value=saved.value;$("step").value=saved.step;
+   mappingMode();note("参数已读取，核对道范围并点击预览区间修改后才会应用");
+ };
  $("last").value=Math.min(120,total);
  const persistent=[...document.querySelectorAll("input,select")].filter(n=>!["tool","compare","value","step","match"].includes(n.id));
  function sync(confirm=false){

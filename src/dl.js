@@ -677,6 +677,32 @@ function scheduleTraining(){
   if(trainingTimer)return;
   trainingTimer=setTimeout(drawTraining,Math.max(0,200-(performance.now()-lastPaint)));
 }
+// Mean over consecutive visible optimizer steps. Never bridge gaps or mutate exported samples.
+function rawTrainingCsv(rows){
+  const keys=["epoch","loss","data","physics","smooth","cross","val","validationCount","stepLr","lr"];
+  const weights=["data","physics","smooth","cross"];
+  return [[...keys,...weights.map(k=>"weight_"+k)].join(","),...rows.map(row=>
+    [...keys.map(k=>row[k]),...weights.map(k=>row.weights?.[k])].map(v=>Number.isFinite(v)?v:"").join(","))].join("\r\n");
+}
+$("historyCsv").onclick=()=>{
+  if(!current?.history.length)return status("尚无可导出的训练步");
+  post("historyCsv",{csv:rawTrainingCsv(current.history)});
+};
+function averageTraining(rows,size,keys){
+  const result=rows.map(r=>({...r}));
+  for(const key of keys){
+    let start=0,sum=0;
+    for(let i=0;i<rows.length;i++){
+      if(i&&rows[i].epoch!==rows[i-1].epoch+1){start=i;sum=0}
+      const value=rows[i][key];
+      if(!Number.isFinite(value)){start=i+1;sum=0;continue}
+      if(i-start===size)sum-=rows[start++][key];
+      sum+=value;
+      result[i][key]=sum/(i-start+1);
+    }
+  }
+  return result;
+}
 function drawTraining(){
   clearTimeout(trainingTimer);trainingTimer=null;
   const plot=$("plot");
@@ -686,13 +712,15 @@ function drawTraining(){
   if(plottedHistory!==all){lockedStep=null;plottedHistory=all;}
   const limit=Number($("plotRange").value),source=limit?all.slice(-limit):all;
   const weighted=$("plotMetric").selectedIndex===2;
-  const history=weighted?source.map(r=>{
+  const rawHistory=weighted?source.map(r=>{
     const row={...r};
     for(const key of ["data","physics","smooth","cross"])
       row[key]=Number.isFinite(r[key])&&r.weights?.[key]>0?r[key]*r.weights[key]:null;
     return row;
   }):source;
   const validation=$("plotMetric").selectedIndex===1;
+  const windowSize=Number($("plotAverage").value);
+  const history=windowSize===1?rawHistory:averageTraining(rawHistory,windowSize,validation?["val"]:["loss","data","physics","smooth","cross"]);
   const specs=validation?[["val","验证 MSE","#8664b1"]]:[
     ["loss","总损失","#2979b7"],["data","数据项","#24816a"],["physics","物理项","#ba711f"],
     ["smooth","平滑项","#8664b1"],["cross","交叉项","#c45370"]
@@ -731,6 +759,7 @@ function drawTraining(){
   }
   const mode=$("plotScale").selectedIndex,log=mode!==1&&min>0;
   $("scaleLabel").textContent=(validation?"验证集 MSE":"训练损失")+"　"+(log?"对数轴":mode!==1&&min<=0?"线性轴（含零或负值）":"线性轴");
+  if(windowSize>1)$("scaleLabel").textContent+="　后向均值 "+windowSize+" 步（缺口重置）";
   const scale=v=>log?Math.log10(v):v;
   let lo=scale(min),hi=scale(max);
   if(lo===hi){const pad=log ? 0.1 : Math.abs(lo)*.05||.01;lo-=pad;hi+=pad;}
@@ -778,7 +807,7 @@ function drawTraining(){
   function show(i){
     const r=history[i];
     cursor.setAttribute("x1",x(r));cursor.setAttribute("x2",x(r));
-    $("stepValues").textContent=(lockedStep===null?"":"已锁定　")+"第 "+r.epoch+" 步　"+series.map(([k,name])=>name+" "+fmt(r[k])).join("　");
+    $("stepValues").textContent=(lockedStep===null?"":"已锁定　")+"第 "+r.epoch+" 步　"+series.map(([k,name])=>name+" "+fmt(r[k])+(windowSize>1?"（原值 "+fmt(rawHistory[i][k])+"）":"")).join("　");
     $("stepDetail").textContent=(r.validationCount===0?"未验证":"验证样本 "+(r.validationCount??"—"))+"　学习率 "+fmt(r.stepLr)+"　下一步 "+fmt(r.lr);
   }
   function nearest(e){
@@ -801,7 +830,7 @@ function drawTraining(){
   };
   follow();
 }
-for(const id of ["plotMetric","plotRange","plotScale"])$(id).onchange=drawTraining;
+for(const id of ["plotMetric","plotRange","plotScale","plotAverage"])$(id).onchange=drawTraining;
 function monitor(){
   drawTraining();
   $("compare").replaceChildren();
@@ -845,7 +874,7 @@ function monitor(){
     el(area,"b",kindLbl+config.name+"　"+(t.grid.lineName||"")+"　"+meta.seconds.toFixed(1)+" s"+tag);
     if(meta.modelMeta?.weightsSha256||meta.modelMeta?.onnxSha256){
       const hs=meta.modelMeta.onnxSha256?"ONNX "+meta.modelMeta.onnxSha256.slice(0,8):"PT "+meta.modelMeta.weightsSha256.slice(0,8);
-      el(area,"small",hs+" · ep "+meta.epoch+(meta.stoppedEarly?" (早停@"+meta.bestEpoch+")":""));
+      el(area,"small",hs+" · 末步 "+(meta.lastEpoch??meta.epoch??"—")+" · 最佳验证 "+(meta.bestEpoch??"未记录")+" · 采用权重 "+(meta.loadedEpoch??"未知")+(meta.stoppedEarly?" · 早停":""));
     }
     if(baseline?.fingerprint&&baseline.fingerprint===t.grid.fingerprint&&baseline.errors?.length&&meta.errors?.length&&t.grid.channels.length===baseline.errors.length){
       const delta=meta.errors.map((e,i)=>(e-baseline.errors[i]).toPrecision(2)).join("/");

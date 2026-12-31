@@ -42,13 +42,91 @@ const GWDelivery=(()=>{
    });
    $("dialogBody").append(en()?"Changes panels, favorites and viewport only.":"仅调整面板、命令搜索收藏和视口。保存工区布局后请保存工区文件。");
  }
+ async function digest(text){
+   const raw=await crypto.subtle.digest("SHA-256",typeof text==="string"?new TextEncoder().encode(text):text);
+   return Array.from(new Uint8Array(raw),n=>n.toString(16).padStart(2,"0")).join("");
+ }
+ function lineSnapshot(){
+   // Allow only data needed to reproduce processing. Do not serialize paths, history or plugins.
+   const obs={},files={},fields=[],channels=Object.keys(processed);
+   check(channels.length,"当前测线没有已加载的观测");
+   const pipeline=p.pipeline.map(s=>{
+     const allowed=["key","op","value","enabled","inputId","curveId","revision","configuredAt","surface","alpha","selection",
+       "sameUnit","formula","corrections","changes","order","width","method"];
+     return Object.fromEntries(allowed.filter(k=>Object.hasOwn(s,k)).map(k=>[k,s[k]]));
+   });
+   for(const key of channels){
+     const original=p.obs[key],data=processed[key];
+     obs[key]={name:key+".dat",rows:original.rows,elevations:original.elevations};
+     const {main,others}=profileCurves(key,data);
+     const results=[];
+     for(const c of [data.original,...data.curves]){
+       const id=c.index??-1,file=key+(id<0?"":"-step-"+(id+1))+".dat";
+       files[file]=formatProcessed(key,c,[],"dat","L01",c.knownSurface?"up":"none");
+       results.push({id,file,parent:c.parent?.index??-1,unit:c.unit,columns:c.knownSurface?"x_m z_up_m value":"x_m value",
+         alpha:c.info?.alpha??c.step?.alpha??null,solver:c.info?.solver??null,converged:c.info?.converged??null,
+         rmse:c.info?.rmse??null,iterations:c.info?.iteration??null});
+     }
+     fields.push({key,originalSHA256:original.source?.sha256??null,main:main.index??-1,overlays:others.map(c=>c.index??-1),results});
+     files[key+".svg"]=vector("profile",{channel:key,model:false,processed:true,trim:true,width:1240,rowHeight:420});
+   }
+   const line={version:1,name:"Profile",lineName:"L01",id:"L01",height:p.height??0,terrain:p.terrain,terrainPlaceholder:!!p.terrainPlaceholder,
+     field:p.field,kind:p.kind,bodies:[],obs,pipeline,guide:false,snapshots:[]};
+   validate(line);
+   const again=processData(line);
+   for(const {key,results} of fields){
+     const curves=[again[key].original,...again[key].curves];
+     check(curves.length===results.length&&curves.every((c,i)=>formatProcessed(key,c,[],"dat","L01",c.knownSurface?"up":"none")===files[results[i].file]),
+       "精简参数无法复现此处理链，已停止导出。请另存完整工区。");
+   }
+   line.profileView={version:1,source:"data",mode:channels.length===2?"both":channels[0]==="grav"?"g":"m",linesOnly,curves:{}};
+   for(const f of fields)line.profileView.curves[f.key]=GWWorkspaceView.snapshotSelection(again[f.key],f.main,f.overlays);
+   files["profile.gmp2"]=JSON.stringify({version:2,surveys:{activeLineId:line.id,lines:[line]},scenarios:[]});
+   files["README.txt"]="GravWeave "+OPS_VERSION+"\r\n解压后先查看 SVG 与 manifest.json。DAT 无表头，列顺序见清单，距离与高程均为米。原场为导入映射后的数值。步骤号从 1 开始，清单索引从 0 开始，-1 代表原场。打开 profile.gmp2 复算本测线处理结果。无模型、外部插件和原文件路径。此包不复现反演或训练。\r\n";
+   return {files,fields};
+ }
+ async function reproduce(){
+   const {files,fields}=lineSnapshot();
+   const manifest={schema:"gravweave-profile/1",version:OPS_VERSION,created:new Date().toISOString(),fields,sha256:{}};
+   for(const [name,content] of Object.entries(files))manifest.sha256[name]=await digest(content);
+   files["manifest.json"]=JSON.stringify(manifest,null,2);
+   files["SHA256SUMS.txt"]=Object.entries({...manifest.sha256,"manifest.json":await digest(files["manifest.json"])}).map(([name,sum])=>sum+"  "+name).join("\n")+"\n";
+   await exportText("profile-reproduction",files,"zip");
+ }
+ function verifyPackage(){
+   const picker=document.createElement("input");picker.multiple=true;picker.type="file";
+   picker.onchange=async()=>{
+     try{
+       const files=new Map(Array.from(picker.files,f=>[f.name,f])),manifest=files.get("manifest.json");
+       check(manifest&&manifest.size<4000000,"请选择解压后的 manifest.json 和全部成果文件");
+       const m=JSON.parse(await manifest.text());
+       check(m.schema==="gravweave-profile/1"&&Array.isArray(m.fields)&&m.sha256&&Object.keys(m.sha256).length>0,"不支持的清单格式");
+       check(Object.hasOwn(m.sha256,"profile.gmp2")&&m.fields.length>=1&&m.fields.length<=2,"清单缺少工区或有效通道");
+       const rows=[m.version===OPS_VERSION?"版本一致":"版本不同 · "+String(m.version)];
+       for(const [name,sum] of Object.entries(m.sha256)){
+         const f=files.get(name);
+         const state=!f?"缺文件":f.size>268435456?"超出校验上限":await digest(await f.arrayBuffer())===sum?"一致":"内容不符";
+         rows.push(name+"　"+state);
+       }
+       for(const field of m.fields){
+         if(!["grav","mag"].includes(field?.key))continue;
+         const current=processed[field.key]?.original;
+         const same=current&&await digest(formatProcessed(field.key,current,[],"dat","L01",current.knownSurface?"up":"none"))===m.sha256[field.key+".dat"];
+         rows.push(seriesNames[field.key]+"　"+(!current?"当前无输入":same?"当前输入一致":"当前输入不同"));
+       }
+       dialog("复现包只读核对","",null,null,true);
+       reportElement($("dialogBody"),"pre",rows.join("\n"),"sourcePreview");
+     }catch(error){reportFailure(error)}
+   };
+   picker.click();
+ }
  function review(){
    check(p,"请打开工区");
    const lines=[p,...p.lines],plan=planBatchAtlas(lines.map(l=>({...l,hasGrid:!!l.plane})),p.layout?.frames?.length?p.layout:{frames:[{kind:'plane'},{kind:'image'}]});
    const list=lines.map(l=>({
      line:l.lineName||l.id,crs:l.crs||"未声明",datum:l.verticalDatum||"未声明",
      fields:["grav","mag"].filter(k=>l.obs[k]).map(k=>({channel:k,unit:l.obs[k].unit||(k==="grav"?"mGal":"nT"),raw:l.obs[k].rows?.length||0,
-       enabled:(l.pipeline||[]).filter(s=>s.enabled&&s.key===k).map(s=>s.op)})),
+       sourceSHA256:l.obs[k].source?.sha256??null,mappingVersion:l.obs[k].source?.version??null,enabled:(l.pipeline||[]).filter(s=>s.enabled&&s.key===k).map(s=>s.op)})),
      missing:plan.pageMap.find(r=>r.lineId===l.id)?.missing||[],stale:!!l.imaging?.stale,
      run:l.imaging?.dl?.slot||l.jointRuns?.[0]?.fingerprint||null,
      external:(l.externalAssets||[]).map(a=>({type:a.type,hash:a.hash}))
@@ -60,6 +138,12 @@ const GWDelivery=(()=>{
      exportText("delivery-review",JSON.stringify({version:OPS_VERSION,created:new Date().toISOString(),rights,unitsReviewed:true,overwriteReviewed:true,
        unloaded:pendingDbLines().length,layoutConfigured:!!p.layout,lines:list},null,2),"json");
    },true);
+   const docs=$("dialogBody");
+   reportElement(docs,"p","测线复现包仅包含当前测线的归一化观测、处理参数、每步 DAT、曲线 SVG 与校验清单。请检查图中名称及数据分享权限。解压后可多选文件只读核对。");
+   docs.append(mkButton("核对解压文件",verifyPackage),mkButton("导出测线复现包",()=>{
+     check($("reviewRights").value.trim()&&$("reviewUnits").checked&&$("reviewOverwrite").checked,"请先完成交付检查");
+     reproduce().catch(reportFailure);
+   }));
  }
  function updates(){
    dialog("手动检查更新","<p>仅在点击检查后访问 GitHub 公开发布清单。不会上传工区或自动安装。可选择已下载的 ZIP 核对 SHA-256。</p><button id='releaseQuery'>检查 GitHub 预发布</button> <button id='releaseHash' disabled>核对本地 ZIP</button><p id='releaseState'></p>",null,null,true);
@@ -83,5 +167,5 @@ const GWDelivery=(()=>{
      finally{verify.disabled=button.disabled=false}
    };
  }
- return {layouts,review,updates};
+ return {layouts,review,updates,lineSnapshot};
 })();

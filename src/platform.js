@@ -321,16 +321,28 @@ function branchActions(key,c,children,i=c?.index){
   const items=[[tr("通道","Channel"),tr(seriesNames[key],key==="grav"?"Gravity":"Magnetics")]];
   if(c){
     items.push([tr("测点数","Stations"),String(c.rows.length)],[tr("单位","Unit"),c.unit]);
+    if(!c.step){
+      const source=p.obs[key].source,m=source?.mapping;
+      if(m){
+        items.push(["SHA-256",source.sha256||"未知"],["导入映射","v"+source.version+" · x #"+(m.x+1)+" · "+(m.z==null?"工程地形":(m.sign<0?"d":"z")+" #"+(m.z+1))+" · "+(m.units?.[key]||"未知")+" #"+(m.columns?.[key]+1)],
+          ["输入坐标单位",m.length],["水平坐标系",m.crs||"未声明"],["垂向基准",m.datum||"未声明"],["已做改正",m.corrections||"未知"],["目标列缺失",String(source.missingCount)]);
+      }
+    }
     if(c.parent)items.push([tr("输入","Input"),curveLabel(c.parent)]);
     if(c.knownSurface){
       const [a,b]=limits(c.heights);
       items.push([tr("高程范围","Elevation"),fmt(a,3)+" – "+fmt(b,3)+" m"]);
     }
+    if(step?.revision)items.push([tr("参数版本","Revision"),String(step.revision)]);
+    if(step?.configuredAt)items.push([tr("设置时间","Configured"),String(step.configuredAt)]);
+    if(c.parent)items.push([tr("输入标识","Input ID"),c.parent.step?.curveId||(c.parent.step?"#"+(c.parent.index+1):"raw")]);
     const info=c.info||{},alpha=info.alpha??step?.alpha;
     if(Number.isFinite(alpha))items.push(["α",alpha.toPrecision(5)]);
     if(Number.isFinite(info.alpha)&&step?.op==="down"&&step.surface!=="drape")
       items.push([tr("理论增益上限","Gain limit"),fmt((1+info.alpha)/(2*Math.sqrt(info.alpha)),2)+" ×"]);
     if(Number.isFinite(info.rmse))items.push([tr("拟合 RMSE","Fit RMSE"),info.rmse.toPrecision(4)+" "+c.unit]);
+    if(Number.isFinite(info.localClearance))items.push([tr("局部净距","Local clearance"),fmt(info.localClearance,3)+" m"]);
+    if(info.adjustedSources)items.push([tr("下移源数","Lowered sources"),String(info.adjustedSources)],[tr("最大下移","Maximum drop"),fmt(info.maxSourceDrop,3)+" m"]);
     if(info.sources)items.push([tr("等效源数","Sources"),String(info.sources)],[tr("求解器","Solver"),info.solver==="Cholesky"?"Cholesky":"CGLS · "+info.iteration]);
   }
   const indirect=downstream(key,c).filter(item=>item.parent!==c);
@@ -343,7 +355,20 @@ function branchActions(key,c,children,i=c?.index){
     const btn=mkButton(text,()=>{$("dialog").close();fn()});
     $("actions").prepend(btn);
   };
+  if(step){
+    const label=document.createElement("label"),input=document.createElement("input");
+    input.maxLength=32;input.value=typeof step.displayName==="string"?step.displayName:"";
+    label.append(tr("图例名称（留空使用自动名称）","Legend label (blank for automatic)"),input);
+    $("dialogBody").append(label,mkButton(tr("保存名称","Save label"),()=>{
+      change(q=>{
+        if(input.value.trim())q.pipeline[i].displayName=input.value.trim();
+        else delete q.pipeline[i].displayName;
+      },tr("更新图例名称","Updated legend label"));
+      $("dialog").close();
+    }));
+  }
   if(step)action(tr("删除步骤","Delete step"),()=>mutateBranch(i,true));
+  if(step?.op==="down"&&c)action(tr("阻尼对照","Damping comparison"),()=>compareDamping(key,c));
   if(c&&["up","down"].includes(step?.op)){
     action(tr("复用参数","Reuse settings"),()=>continuationDialog(step.op,[key],undefined,c.parent,step));
   }
@@ -351,6 +376,52 @@ function branchActions(key,c,children,i=c?.index){
     for(const op of ["down","up"])action(op==="up"?tr("从此上延","Continue up"):tr("从此下延","Continue down"),
       ()=>continuationDialog(op,[key],undefined,c));
   }
+}
+function compareDamping(key,curve){
+  const alpha=curve.info.alpha??curve.step.alpha??.0025;
+  const values=Array.from(new Set([Math.max(1e-8,alpha/10),alpha,Math.min(1,alpha*10)]));
+  const results=[];
+  const compute=()=>{
+    results.length=0;
+    for(const a of values){
+      const info={},step={...curve.step,alpha:a,selection:"manual"};
+      const rows=applyStep(curve.parent.rows,step,p,info,curve.parent.heights);
+      results.push({a,rows,info});
+    }
+  };
+  prepareLine(compute,()=>{
+    dialog("下延阻尼对照 · "+seriesNames[key],'<div id="dampingPlot"></div>',null,null,true);
+    const root=$("dampingPlot");
+    const table=reportElement(root,"table","");
+    const emit=values=>{const row=table.insertRow();for(const v of values)row.insertCell().textContent=v};
+    emit(["α","最小值","最大值","端部最大绝对值","与当前曲线 RMS 差","状态"]);
+    const colors=["#2671ae","#b43b2a","#198065"],all=results.map(r=>limits(r.rows.map(v=>v[1])));
+    const lo=Math.min(...all.map(a=>a[0])),hi=Math.max(...all.map(a=>a[1]));
+    const first=curve.rows[0][0],length=curve.rows.at(-1)[0]-first;
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 720 228");svg.style.background="white";svg.style.width="100%";
+    const put=(tag,attrs,text)=>{
+      const n=document.createElementNS(svg.namespaceURI,tag);
+      for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);
+      if(text)n.textContent=text;
+      svg.append(n);
+    };
+    put("rect",{x:84,y:15,width:610,height:175,fill:"none",stroke:"#adb4b7"});
+    put("text",{x:4,y:23,"font-size":12},fmt(hi,4));put("text",{x:4,y:190,"font-size":12},fmt(lo,4));
+    put("text",{x:84,y:213,"font-size":12},fmt(first,2)+" m");
+    put("text",{x:694,y:213,"font-size":12,"text-anchor":"end"},fmt(first+length,2)+" m");
+    results.forEach(({a,rows,info},i)=>{
+      const edge=Math.max(1,Math.ceil(rows.length*.1));
+      const peak=Math.max(...rows.slice(0,edge).concat(rows.slice(-edge)).map(r=>Math.abs(r[1])));
+      const rms=Math.sqrt(rows.reduce((sum,r,j)=>sum+(r[1]-curve.rows[j][1])**2,0)/rows.length);
+      emit([a.toPrecision(4)+(a===alpha?"（当前）":""),...all[i].map(v=>fmt(v,5)),fmt(peak,5),fmt(rms,5),info.converged===false?"未收敛":info.converged?"收敛":"FFT"]);
+      table.rows[i+1].cells[0].style.borderLeft="4px solid "+colors[i];
+      put("polyline",{points:rows.map(([x,y])=>(84+610*(x-first)/length)+","+(190-175*(y-lo)/(hi-lo||1))).join(" "),fill:"none",stroke:colors[i],"stroke-width":1.7,"stroke-dasharray":["6 3","none","2 2"][i]});
+    });
+    root.prepend(svg);
+    reportElement(root,"p","单位 "+curve.unit+"。端部取首尾各 10% 样点。RMS 差用于衡量参数敏感性，不能当作实测误差。对照不会改变原参数。");
+    root.append(mkButton("导出对照 CSV",()=>exportText("damping",["x_m,"+values.map(v=>"alpha_"+v).join(","),...curve.rows.map(([x],j)=>[x,...results.map(r=>r.rows[j][1])].join(","))].join("\r\n")).catch(reportFailure)));
+  });
 }
 function mutateBranch(index,remove){
   const origin=p,step=p.pipeline[index],en=document.documentElement.lang==="en";
@@ -542,6 +613,7 @@ function prepareLine(probe,apply,onError){
 function curveLabel(c){
   const en=document.documentElement.lang==="en",s=c.step;
   if(!s)return en?"Original":"原始曲线";
+  if(typeof s.displayName==="string"&&s.displayName)return "#"+(c.index+1)+" "+s.displayName.slice(0,32);
   const op=s.op==="up"?(en?"Up":"上延"):s.op==="down"?(en?"Down":"下延"):s.name||operations[s.op][0];
   return "#"+(c.index+1)+" "+op+(['up','down','levelLine'].includes(s.op)?" "+s.value+" m":"");
 }
@@ -561,6 +633,28 @@ function analysisNote(host,items,description,warnings=[]){
     const ul=reportElement(box,"ul","");
     for(const warning of warnings)reportElement(ul,"li",warning);
   }
+}
+// Preview source changes without running the numerical operators or touching the workspace.
+function previewOrder(index,at,selectedParent){
+  const order=p.pipeline.map((step,i)=>({step,i}));
+  check(Number.isInteger(at)&&at>=0&&at<order.length,"执行次序超出范围");
+  const [target]=order.splice(index,1);order.splice(at,0,target);
+  const seen=new Set([-1]);
+  const key=target.step.key,available=new Map([["raw",-1]]),changes=[];
+  const old=new Map(processed[key].curves.map(c=>[c.index,c.parent.index??-1]));
+  const name=id=>id===-1?"原场":"#"+(id+1);
+  let previous=-1;
+  for(const {step,i} of order){
+    if(step.key!==key||!step.enabled)continue;
+    const from=i===index&&selectedParent!==undefined?selectedParent:
+      step.inputId==null?previous:available.get(step.inputId);
+    check(seen.has(from),"步骤 "+name(i)+" 的输入尚未生成，请调整执行次序");
+    if(from!==old.get(i))changes.push(name(i)+" 输入 "+name(old.get(i))+" → "+name(from));
+    seen.add(i);
+    if(step.curveId)available.set(step.curveId,i);
+    previous=i;
+  }
+  return changes;
 }
 function continuationDialog(op,support,index,branch,template){
   const editing=index!==undefined,old=editing?p.pipeline[index]:(template??{}),down=op==="down";
@@ -585,8 +679,12 @@ function continuationDialog(op,support,index,branch,template){
     const step={op,key,value,surface:surface==="level"?"fft":surface,enabled:old.enabled??true,...(down?{selection,alpha}:{})};
     const input=args[inputIndex],parent=input==="raw"?null:processed[key].curves.find(c=>String(c.index)===input);
     check(input==="raw"||parent,"请选择输入曲线");
+    if(editing)previewOrder(index,at,parent?.index??-1);
     const ref=parent?(parent.step.curveId||crypto.randomUUID()):"raw";
-    if(editing&&old.curveId)step.curveId=old.curveId;
+    step.curveId=editing&&old.curveId?old.curveId:crypto.randomUUID();
+    step.revision=editing?(Number.isSafeInteger(old.revision)?old.revision:0)+1:1;
+    step.configuredAt=new Date().toISOString();
+    if(editing&&old.displayName)step.displayName=old.displayName;
     const first=surface==="level"?{op:"levelLine",key,value:args[surfaceIndex+1],alpha:.0001,enabled:true}:step;
     first.inputId=ref;
     const update=q=>{
@@ -642,7 +740,7 @@ function continuationDialog(op,support,index,branch,template){
         if(!editing)base.value=Math.ceil(hi);
       }
       priorKey=key;priorInput=picker.value;
-      for(const opt of surface.options)opt.disabled=opt.value==="level"?layer.continued:
+      for(const opt of surface.options)opt.disabled=opt.value==="level"?layer.continued||!layer.knownSurface:
         opt.value==="drape"?!layer.knownSurface:layer.draped&&relief>1e-6;
       const draped=surface.value==="drape",level=surface.value==="level";
       if(!editing)base.parentElement.hidden=!level;
@@ -658,11 +756,17 @@ function continuationDialog(op,support,index,branch,template){
       if(layer.continued)warnings.push("串联延拓会累积平滑和阻尼影响，反向延拓无法保证恢复原场");
       if(level&&Number(base.value)<hi)warnings.push("基准面低于最高测点");
       if(!level&&!draped&&relief>1e-6)warnings.push("直接 FFT 忽略起伏，建议改用沿地形或先归算");
+      if(editing){
+        const affected=downstream(key,data.curves.find(c=>c.index===index));
+        if(affected.length)warnings.push("应用后重新计算当前下游 "+affected.map(c=>"#"+(c.index+1)).join("、")+"。失败时保留原结果");
+        const at=Number($("arg"+(inputIndex+1)).value)-1;
+        warnings.push(...previewOrder(index,at,layer.index??-1));
+      }
       if(down)warnings.push("下延面不得穿过异常源");
       const target=level?fmt(Number(base.value)+delta,3)+" m":draped?fmt(lo+delta,3)+" 至 "+fmt(hi+delta,3)+" m":
         layer.knownSurface&&relief<1e-6?fmt(lo+delta,3)+" m":"未定义";
       analysisNote(note,[
-        ["高程来源",layer.continued?"所选结果面":p.obs[key].elevations?"文件观测高程":"工程地形与仪器高度"],
+        ["高程来源",!layer.knownSurface?"高程未知":layer.continued?"所选结果面":p.obs[key].elevations?"文件观测高程":"工程地形与仪器高度"],
         ["计算方法",draped?"二维等效源法":level?"曲面归算后做 FFT":"水平面 FFT"],
         ["平均点距",fmt(dx,2)+" m"],["测线高差",fmt(relief,2)+" m"],
         ["延拓距离 / 点距",fmt(dist/dx,2)+" 倍"],["目标高程",target]
@@ -1040,6 +1144,53 @@ function toggleSheet(which,force=false){
   if(!$("drawer").hidden)renderSheet();
 }
 let filter="",sortOrder=1;
+function compareStations(key){
+  const field=processed[key];
+  check(field,"请先导入观测");
+  const main=profileCurves(key,field).main;
+  const layers=[["原始场","profile",{processed:true,original:true}],["当前主曲线","profile",{processed:true}],
+    ["模型预测","profile",{processed:false}],["最终目标残差","res",{}]];
+  dialog("测线对照 · "+seriesNames[key],'<div class="profileMatrix"></div><p id="stationValues"></p><div class="sourceMapping"><label>里程 / m<select id="stationPick"></select></label><label>标记<select id="markType"><option value="bookmark">书签</option><option value="interpret">解释</option><option value="exclude">建议排除</option></select></label><label>说明或排除理由<input id="stationText" maxlength="240"></label></div><p>标记仅供审阅，不删除或自动剔除测点。缺少同面、同单位目标时不计算残差。</p><div id="stationMarks"></div>',"保存标记",()=>{
+    const x=Number($("stationPick").value),type=$("markType").value,text=$("stationText").value.trim();
+    check(type==="bookmark"||text,"请填写解释或排除理由");
+    change(q=>{
+      const notes=(q.stationNotes||[]).filter(m=>m.x!==x||m.key!==key||m.type!==type);
+      q.stationNotes=[...notes,{x,key,type,text}];
+    },"已保存测点标记");
+  },true);
+  const matrix=$("dialogBody").querySelector(".profileMatrix"),pick=$("stationPick");
+  const locations=Array.from(new Set([...field.original.rows,...main.rows].map(r=>r[0]))).sort((a,b)=>a-b);
+  for(const x of locations)pick.append(new Option(String(x),String(x)));
+  const maps=[new Map(field.original.rows),new Map(main.rows),new Map(profile.x.map((x,i)=>[x,profile[key][i]])),new Map(profile.delta[key]?.rows||[])];
+  layers.forEach(([title,type,opts],i)=>{
+    const box=document.createElement("div");matrix.append(box);
+    reportElement(box,"strong",title+(i===1?" · "+curveLabel(main):""));
+    if(type==="res"&&!profile.delta[key]){reportElement(box,"p","当前目标不可直接与预测值比较");return}
+    const img=document.createElement("img");img.alt=title;
+    img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(vector(type,{...opts,isolated:true,model:false,channel:key,width:600,rowHeight:260,trim:true}));
+    box.append(img);
+  });
+  function show(){
+    const x=Number(pick.value);
+    track(x);
+    $("stationValues").textContent=layers.map(([title],i)=>title+" "+(maps[i].has(x)?fmt(maps[i].get(x),6)+" "+(i===1?main.unit:units[key]):"—")).join("　");
+    $("stationText").value=p.stationNotes?.find(m=>m.key===key&&m.x===x&&m.type===$("markType").value)?.text||"";
+  }
+  pick.onchange=$("markType").onchange=show;
+  if(cursorX!=null)pick.selectedIndex=nearest(locations,cursorX);
+  show();
+  for(const mark of p.stationNotes||[])if(mark.key===key){
+    const row=document.createElement("div");row.className="row";
+    const button=mkButton(mark.x+" m · "+({bookmark:"书签",interpret:"解释",exclude:"建议排除"})[mark.type]+" "+mark.text,()=>{
+      pick.value=String(mark.x);$("markType").value=mark.type;show();
+    });
+    button.disabled=!maps[0].has(mark.x)&&!maps[1].has(mark.x);
+    row.append(button,mkButton("移除",()=>{
+      change(q=>{q.stationNotes=q.stationNotes.filter(m=>m.key!==key||m.x!==mark.x||m.type!==mark.type)},"已移除标记");
+      $("dialog").close();
+    }));$("stationMarks").append(row);
+  }
+}
 function renderSheet(){
   const drawer=$("drawer");
   drawer.replaceChildren();
@@ -1070,6 +1221,7 @@ function renderSheet(){
       if(typeof gwTranslateDom==="function"&&typeof gwLoadSettings==="function"&&gwLoadSettings().lang==="en-US")gwTranslateDom("en-US",body);
     };
     search.oninput=()=>{filter=search.value;page=0;renderRows();};
+    for(const k of layerKeys())bar.append(mkButton((k==="grav"?"重力":"磁力")+"对照",()=>compareStations(k)));
     bar.append(search,mkButton("距离排序",()=>{sortOrder*=-1;page=0;renderRows();}),back,pageInfo,forward);
     const edit=(el,lines)=>{
       const k=el.dataset.k,x=+el.dataset.x;
@@ -1234,29 +1386,6 @@ function projection(){
   },"转换");
   $("dialogBody").append("经纬度按经、纬输入，投影坐标按东、北输入。仅对选定测网生效。垂向只应用用户给定的常量偏移，不进行大地水准面格网改正。");
 }
-function addLine(file){
-  const rows=file.text.trim().split(/\r?\n/).map(s=>s.trim().split(/[,\s]+/).map(Number));
-  if(!Number.isFinite(rows[0][0]))rows.shift();
-  check(rows.every(row=>row.length>=2&&row.length<=4&&row.every(Number.isFinite)),"请选择 x、d、可选重力和磁力四列文件");
-  const line={version:1,id:"L"+Date.now(),name:p.name,lineName:file.name,crs:p.crs,terrain:rows.map(r=>[r[0],-r[1]]),
-    obs:{},pipeline:[],snapshots:[],field:p.field.slice(),kind:p.kind,bodies:[],guide:false};
-  check(rows.length>=2&&rows.every(row=>row.length===rows[0].length),"至少需要两个点且列数须一致");
-  if(rows[0].length===3){
-    fieldsDialog("选择第三列的单位",[["第三列","grav",[["grav","重力异常（mGal）"],["mag","磁异常（nT）"]]]],([key])=>{
-      line.obs[key]={name:file.name,rows:rows.map(r=>[r[0],r[2]])};
-      validate(line);change(q=>q.lines.push(line),"已添加测线");activateLine(line.id);
-    });
-    return;
-  }
-  if(rows[0].length===4){
-    for(const [i,key] of ["grav","mag"].entries())line.obs[key]={name:file.name,rows:rows.map(r=>[r[0],r[i+2]])};
-  }
-  validate(line);
-  change(q=>q.lines.push(line),"已添加测线");
-  activateLine(line.id);
-}
-
-
 const auxViews={};
 let renderVolume=null;
 function syncViews(x){
@@ -1801,6 +1930,12 @@ function applyAppSettings(patch={},fromHost=false){
 function initializeWorkbench(){
   $("file").hidden=$("import").hidden=true;
   GWCommandUI.mount();
+  $("readout").title="双击复制最近一次测点读数 · Ctrl+Shift+C";
+  $("readout").ondblclick=copyReading;
+  document.addEventListener("keydown",e=>{
+    if(!p||$("dialog").open||e.isComposing||e.target.matches("input,textarea,select,[contenteditable=true]"))return;
+    if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==="c"){e.preventDefault();copyReading()}
+  });
   stages.forEach((n,i)=>{
     const b=mkButton(n,()=>setStage(i),["table","wave","layers","compare","map"][i]);
     b.onpointerdown=e=>{if(document.activeElement?.matches("input,textarea"))e.preventDefault()};
@@ -1849,7 +1984,22 @@ function initializeWorkbench(){
     el.tabIndex=0;el.setAttribute("role","separator");el.setAttribute("aria-orientation","vertical");
     el.setAttribute("aria-controls",side);
     el.setAttribute("aria-label",side==="left"?"左栏":"右栏");
-    restore();window.addEventListener("resize",restore);
+    const threshold=sign===1?960:1180;
+    const compact=matchMedia("(max-width: "+(threshold-1)+"px)");
+    const toggle=mkButton(sign===1?"☰":"⚙",()=>{pane.hidden=!pane.hidden;restore()});
+    toggle.setAttribute("aria-label",sign===1?"显示或隐藏工区栏":"显示或隐藏属性栏");
+    toggle.setAttribute("aria-controls",side);
+    toggle.className="paneToggle";
+    $("search").before(toggle);
+    const adapt=()=>{
+      pane.hidden=compact.matches;
+      restore();
+    };
+    const status=new MutationObserver(()=>toggle.setAttribute("aria-expanded",String(!pane.hidden)));
+    status.observe(pane,{attributes:true,attributeFilter:["hidden"]});
+    toggle.setAttribute("aria-expanded",String(!compact.matches));
+    compact.addEventListener("change",adapt);adapt();
+    window.addEventListener("resize",restore);
     el.onpointerdown=e=>{
       el.setPointerCapture(e.pointerId);
       const width=pane.offsetWidth,start=e.clientX;

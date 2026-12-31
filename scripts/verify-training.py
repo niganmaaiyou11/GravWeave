@@ -69,6 +69,12 @@ def train(folder, matrix, amp=True, stop=None, action="train", epochs=8):
         return
     if event != "done" or result["epoch"] != 8 or (folder/"interrupted.pt").exists():
         raise AssertionError(events[-1])
+    if result["lastEpoch"] != 8 or result["loadedEpoch"] != 8:
+        raise AssertionError("The non-early-stopping run must use the last update")
+    if action == "train":
+        best = min((v for e, v in events if e == "epoch"), key=lambda v: v["val"])
+        if result["bestEpoch"] != best["epoch"]:
+            raise AssertionError("Reported best step differs from validation history")
     stats = next(v for e, v in reversed(events) if e == "epoch")
     values = np.fromfile(folder/"result.bin", "<f8")
     if not np.isfinite(values).all():
