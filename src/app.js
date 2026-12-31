@@ -1037,10 +1037,12 @@ function continuationLabel(curve,en){
   }
   return parts.join(" → ");
 }
-// Scope manual choices to the computed dataset so reordered steps never inherit stale indices.
-const profileSelections=new WeakMap();
+function profileCurves(key,data,automatic=false){
+  if(!data)return {main:null,others:[]};
+  const saved=automatic?null:GWWorkspaceView.curves(key,data);
+  return saved||{main:data,others:profileOverlays(data)};
+}
 function profileOverlays(layer){
-    if(profileSelections.has(layer))return profileSelections.get(layer);
     const unit=layer.unit;
     const overlays=[];
     if(["up","down"].includes(layer.step?.op)){
@@ -1091,11 +1093,11 @@ function draw(canvas=$("chart"),requested=view,options={}){
     const rowHeight=available*rowWeights[idx]/weightSum;
     let top=start+(compact?27:35);
     const bottom=start+rowHeight-10;
-    const layer=!model&&requested==="profile"&&(options.processed??displayLayer)&&processed[key];
+    const source=!model&&requested==="profile"&&(options.processed??displayLayer)&&processed[key];
+    const {main:layer,others:overlays}=profileCurves(key,source,options.finalResult);
     const unit=layer?layer.unit:units[key];
     const continuing=layer&&["up","down"].includes(layer.step?.op);
-    const overlays=layer?profileOverlays(layer):[];
-    const showLegend=continuing||overlays.length>0;
+    const showLegend=continuing||overlays.length>0||layer?.step;
     const curveInk=op=>op==="up"?(ctx.dark?"#75b9ef":"#205b86"):op==="down"?(ctx.dark?"#ff8975":"#b43b2a"):(ctx.dark?"#ccccca":"#44443f");
     const data=model?null:layer?layer.rows.map(r=>r[1]):gridView?grid?.[key]:residual?profile.delta[key].rows.map(r=>r[1]):profile[key];
     let min=0,max=1;
@@ -1128,7 +1130,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
       if(!lockRatio||(!model&&!gridView))[zlo,zhi]=zScale[key];
       else{const shift=(zScale[key][0]+zScale[key][1]-zlo-zhi)/2;zlo+=shift;zhi+=shift;}
     }
-    const titleRaw=model?"构造剖面":layer?seriesNames[key]+"处理结果":(key==="grav"?"垂向重力":"总场磁力")+(residual?"残差":"异常");
+    const titleRaw=model?"构造剖面":layer?seriesNames[key]+(layer.step?"处理结果":"原始场"):(key==="grav"?"垂向重力":"总场磁力")+(residual?"残差":"异常");
     const detailRaw=model||gridView?"高程 / m":symbols[key]+" / "+unit;
     const trDraw=s=>!exporting&&typeof gwTr==="function"?gwTr(s):s;
     const title=trDraw(titleRaw),detail=trDraw(detailRaw);
@@ -1252,7 +1254,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
 }
 // Use the same primary curve as the plot. Never extrapolate beyond its stations.
 function profileReading(key,at){
-  const layer=view==="profile"&&displayLayer?processed[key]:null;
+  const layer=view==="profile"&&displayLayer?profileCurves(key,processed[key]).main:null;
   const rows=layer?.rows??(view==="res"?profile.delta[key]?.rows:null);
   const unit=layer?.unit??units[key];
   const label=symbols[key]+(layer?.step?" #"+(layer.index+1):"");

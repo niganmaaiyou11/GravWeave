@@ -4,11 +4,42 @@ const GWWorkspaceView=(()=>{
   const states=new Map(), tr=(a,b)=>document.documentElement.lang==="en"?b:a;
   let activePanel=()=>"profile",pendingCamera=null,showLayers=false;
   function attach(select,getActive){switchView=select;activePanel=getActive}
-  function reset(){states.clear();pendingCamera=null;showLayers=false;renderVolume?.resetLine?.()}
+  const choices=new Map(), signatures=new WeakMap();
+  function reset(){choices.clear();states.clear();pendingCamera=null;showLayers=false;renderVolume?.resetLine?.()}
+  // Reject stale step numbers after edits, including changes to upstream branches.
+  function signature(data){
+    if(!signatures.has(data))signatures.set(data,JSON.stringify(data.curves.map(c=>
+      [c.index,c.parent.index,c.unit,Object.entries(c.step).sort(([a],[b])=>a.localeCompare(b,"en"))])));
+    return signatures.get(data);
+  }
+  function preferences(line){
+    if(!choices.has(line.id)){
+      const saved=line.profileView?.version===1?line.profileView.curves:null;
+      choices.set(line.id,{grav:saved?.grav,mag:saved?.mag});
+    }
+    return choices.get(line.id);
+  }
+  function selectCurves(key,data,main,others){
+    preferences(p)[key]=main?{signature:signature(data),main:main.index??-1,others:others.map(c=>c.index??-1)}:undefined;
+  }
+  function curves(key,data){
+    const pref=preferences(p)[key];
+    if(!pref)return null;
+    const available=new Map(data.curves.map(c=>[c.index,c]));
+    available.set(-1,data.original);
+    const main=available.get(pref.main),ids=pref.others;
+    if(main&&Array.isArray(ids)&&ids.length<=4&&new Set(ids).size===ids.length&&
+       ids.every(id=>id!==pref.main&&available.get(id)?.unit===main.unit)&&pref.signature===signature(data)){
+      return {main,others:ids.map(id=>available.get(id))};
+    }
+    selectCurves(key,data,null);
+    return null;
+  }
   function profileFor(line){
     const state=line===p?{mode,linesOnly,displayLayer}:states.get(line.id);
     if(!state)return line.profileView;
-    return {version:1,mode:state.mode,linesOnly:state.linesOnly,source:state.displayLayer?"data":"model"};
+    const selection=preferences(line);
+    return {version:1,...(selection.grav||selection.mag?{curves:{...selection}}:{}),mode:state.mode,linesOnly:state.linesOnly,source:state.displayLayer?"data":"model"};
   }
   function restoreProfile(line){
     const v=line.profileView;
@@ -109,5 +140,5 @@ const GWWorkspaceView=(()=>{
     }
     drawBody();
   }
-  return {attach,reset,save,restore,restoreCamera,profileFor,restoreProfile,render,active:()=>activePanel()};
+  return {attach,reset,curves,selectCurves,save,restore,restoreCamera,profileFor,restoreProfile,render,active:()=>activePanel()};
 })();

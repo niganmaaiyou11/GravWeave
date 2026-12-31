@@ -208,7 +208,7 @@ function renderBranches(panel){
     const title=document.createElement("strong");
     title.textContent=tr(seriesNames[key],key==="grav"?"Gravity":"Magnetics")+"  ·  "+units[key];
     group.append(title);
-    if(data.step&&view==="profile"&&displayLayer&&keys().includes(key))group.append(overlayPicker(data,tr));
+    if(data.step&&view==="profile"&&displayLayer&&keys().includes(key))group.append(overlayPicker(key,data,tr));
     const raw=mkButton(curveLabel(root)+"  ·  "+root.rows.length,()=>branchActions(key,root,children.get(root)||[]));
     raw.className="branchRoot";group.append(raw);
     const stack=(children.get(root)||[]).map(c=>[c,0]).reverse();
@@ -227,39 +227,52 @@ function renderBranches(panel){
     panel.append(group);
   }
 }
-function overlayPicker(data,tr){
+function overlayPicker(key,data,tr){
   const box=document.createElement("details"),heading=document.createElement("summary");
   box.className="overlayPicker";
-  const choices=[data.original,...data.curves].filter(c=>c.index!==data.index);
-  const checks=new Map();
-  const status=document.createElement("small");
-  status.textContent=tr("主曲线固定显示，重算后恢复自动。","Main curve stays visible. Recalculation resets selection.");
-  box.append(heading,status);
+  const all=[data.original,...data.curves];
+  const label=document.createElement("label"),picker=document.createElement("select");
+  label.append(tr("主曲线","Primary"),picker);
+  for(const c of all)picker.add(new Option(curveLabel(c),String(c.index??-1)));
+  const status=document.createElement("small"),list=document.createElement("div");
+  status.textContent=tr("仅调整图件和读数。计算与报告沿用最终结果。","Plot and readout only. Calculations and reports use the final result.");
+  box.append(heading,label,status,list);
   function sync(){
-    const visible=profileOverlays(data);
-    heading.textContent=tr("曲线显示","Curves")+" · "+(visible.length+1);
-    for(const [c,input] of checks)input.checked=visible.includes(c);
+    const {main,others}=profileCurves(key,data);
+    picker.value=String(main.index??-1);
+    heading.textContent=tr("曲线显示","Curves")+" · "+(others.length+1);
+    list.replaceChildren();
+    for(const c of all){
+      if(c.index===main.index)continue;
+      const row=document.createElement("label"),input=document.createElement("input");
+      input.type="checkbox";
+      input.disabled=c.unit!==main.unit;
+      input.checked=others.includes(c);
+      input.onchange=()=>{
+        const selected=all.filter(item=>item===c?input.checked:others.includes(item));
+        if(selected.length>4){
+          input.checked=false;
+          toast(tr("最多叠加四条对照曲线，请先取消一条。","Select up to four comparison curves."));
+          return;
+        }
+        GWWorkspaceView.selectCurves(key,data,main,selected);
+        sync();draw();
+        list.querySelectorAll("input")[rowIndex].focus({preventScroll:true});
+      };
+      const rowIndex=list.childElementCount;
+      row.append(input,curveLabel(c)+(input.disabled?" · "+c.unit+tr("（单位不同）"," (different unit)"):""));
+      list.append(row);
+    }
   }
-  for(const c of choices){
-    const label=document.createElement("label"),input=document.createElement("input");
-    input.type="checkbox";
-    input.disabled=c.unit!==data.unit;
-    checks.set(c,input);
-    input.onchange=()=>{
-      const selected=choices.filter(item=>checks.get(item).checked);
-      if(selected.length>4){
-        sync();
-        toast(tr("最多叠加四条对照曲线，请先取消一条。","Select up to four comparison curves."));
-        return;
-      }
-      profileSelections.set(data,selected);
-      sync();draw();
-    };
-    label.append(input,curveLabel(c)+(input.disabled?" · "+c.unit+tr("（单位不同）"," (different unit)"):""));
-    box.append(label);
-  }
+  picker.onchange=()=>{
+    const next=all[picker.selectedIndex];
+    const {main,others}=profileCurves(key,data);
+    const selected=[main,...others].filter(c=>c.index!==next.index&&c.unit===next.unit).slice(0,4);
+    GWWorkspaceView.selectCurves(key,data,next,selected);
+    sync();draw();
+  };
   box.append(mkButton(tr("恢复自动","Reset to automatic"),()=>{
-    profileSelections.delete(data);sync();draw();
+    GWWorkspaceView.selectCurves(key,data,null);sync();draw();
   }));
   sync();
   return box;
@@ -864,7 +877,7 @@ function resultReport(paper){
     metrics(results,[["测线范围",extent.map(x=>fmt(x)).join(" – ")+" m"],["处理通道",channels.map(k=>seriesNames[k]).join(" / ")],["启用步骤",p.pipeline.filter(s=>s.enabled&&channels.includes(s.key)).length]]);
     for(const k of channels){
       const data=processed[k],peak=limits(data.rows.map(r=>r[1]));
-      figure(results,vector("profile",{channel:k,model:false,trim:true,processed:true,width:850,rowHeight:channels.length===1?400:240}),seriesNames[k]+"　"+continuationLabel(data,false)+"　/　"+data.rows.length+" 个测点");
+      figure(results,vector("profile",{channel:k,model:false,trim:true,processed:true,finalResult:true,width:850,rowHeight:channels.length===1?400:240}),seriesNames[k]+"　"+continuationLabel(data,false)+"　/　"+data.rows.length+" 个测点");
       const where=v=>fmt(data.rows.find(r=>r[1]===v)[0],2);
       reportElement(results,"p","极小值 "+fmt(peak[0],5)+" "+data.unit+"（测距 "+where(peak[0])+" m），极大值 "+fmt(peak[1],5)+" "+data.unit+"（测距 "+where(peak[1])+" m）。峰峰值 "+fmt(peak[1]-peak[0],5)+" "+data.unit+"。");
     }
