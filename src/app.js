@@ -1037,6 +1037,25 @@ function continuationLabel(curve,en){
   }
   return parts.join(" → ");
 }
+// Scope manual choices to the computed dataset so reordered steps never inherit stale indices.
+const profileSelections=new WeakMap();
+function profileOverlays(layer){
+    if(profileSelections.has(layer))return profileSelections.get(layer);
+    const unit=layer.unit;
+    const overlays=[];
+    if(["up","down"].includes(layer.step?.op)){
+      overlays.push(layer.original);
+      // Keep the latest independent up/down pair visible beside a chained result.
+      for(const op of ["up","down"]){
+        const direct=layer.curves.findLast(c=>c.step.op===op&&!c.parent.step&&c.unit===unit);
+        if(direct&&direct.index!==layer.index)overlays.push(direct);
+      }
+      if(layer.parent.step&&!overlays.includes(layer.parent))overlays.push(layer.parent);
+      const other=layer.curves.findLast(c=>c.step.op===(layer.step.op==="up"?"down":"up")&&c.unit===unit);
+      if(other&&!overlays.some(c=>c.step?.op===other.step.op))overlays.push(other);
+    }else if(layer.previous)overlays.push(layer.parent);
+    return overlays.filter(c=>c.unit===unit);
+}
 function plotChannels(requested,options){
   if(requested==="res")return keys().filter(k=>profile.delta[k]);
   return options?.channel?[options.channel]:keys();
@@ -1075,18 +1094,8 @@ function draw(canvas=$("chart"),requested=view,options={}){
     const layer=!model&&requested==="profile"&&(options.processed??displayLayer)&&processed[key];
     const unit=layer?layer.unit:units[key];
     const continuing=layer&&["up","down"].includes(layer.step?.op);
-    const overlays=[];
-    if(continuing){
-      overlays.push(layer.original);
-      // Keep the latest independent up/down pair visible beside a chained result.
-      for(const op of ["up","down"]){
-        const direct=layer.curves.findLast(c=>c.step.op===op&&!c.parent.step&&c.unit===unit);
-        if(direct&&direct.index!==layer.index)overlays.push(direct);
-      }
-      if(layer.parent.step&&!overlays.includes(layer.parent))overlays.push(layer.parent);
-      const other=layer.curves.findLast(c=>c.step.op===(layer.step.op==="up"?"down":"up")&&c.unit===unit);
-      if(other&&!overlays.some(c=>c.step?.op===other.step.op))overlays.push(other);
-    }else if(layer?.previous)overlays.push(layer.parent);
+    const overlays=layer?profileOverlays(layer):[];
+    const showLegend=continuing||overlays.length>0;
     const curveInk=op=>op==="up"?(ctx.dark?"#75b9ef":"#205b86"):op==="down"?(ctx.dark?"#ff8975":"#b43b2a"):(ctx.dark?"#ccccca":"#44443f");
     const data=model?null:layer?layer.rows.map(r=>r[1]):gridView?grid?.[key]:residual?profile.delta[key].rows.map(r=>r[1]):profile[key];
     let min=0,max=1;
@@ -1137,10 +1146,12 @@ function draw(canvas=$("chart"),requested=view,options={}){
     const enPlot=!exporting&&document.documentElement.lang==="en";
     const activeStyle=pen(layer,{color:continuing?curveInk(layer.step.op):key==="grav"?(ctx.dark?"#df6b58":"#b43b2a"):(ctx.dark?"#6ba7d6":"#205b86"),width:1.75,dash:[]});
     const overlayStyles=overlays.map((c,i)=>pen(c,{color:curveInk(c.step?.op),width:1.5,dash:[[4,3],[9,3],[3,3],[9,3,2,3]][i]||[6,2]}));
-    if(continuing&&options.legend!==false){
+    if(showLegend&&options.legend!==false){
       const en=!exporting&&document.documentElement.lang==="en";
-      const entries=[...overlays,layer].map((c,i)=>({
-        ...(overlayStyles[i]||activeStyle),label:continuationLabel(c,en)
+      const curves=[...overlays,layer];
+      const labels=curves.map(c=>continuationLabel(c,en));
+      const entries=curves.map((c,i)=>({
+        ...(overlayStyles[i]||activeStyle),label:labels.indexOf(labels[i])===labels.lastIndexOf(labels[i])?labels[i]:labels[i]+" #"+(c.index+1)
       }));
       top=Math.max(top,profileLegend(ctx,entries,start,w,27+titleW+ctx.measureText(detail).width));
     }
@@ -1153,10 +1164,10 @@ function draw(canvas=$("chart"),requested=view,options={}){
     if(!model&&profile.delta[key]&&!gridView)stats="RMSE  "+profile.delta[key].rmse.toPrecision(4)+" "+unit+"    "+stats;
     if(!model&&!gridView&&!residual&&ref)stats="┄ 基准    "+stats;
     if(!model&&!gridView&&!residual&&p.obs[key]&&visible.observed)stats=(document.documentElement.lang==="en"&&!exporting?"○ Observed    ":"○ 参考    ")+stats;
-    if(layer)stats=layer.previous?"虚线　前一步   实线　处理结果":"原始观测层";
+    if(layer)stats=layer.previous?"处理结果":"原始观测层";
     if(!model&&!gridView&&!residual&&contribution&&!layer)stats="选中体 "+(selected+1)+"　"+stats;
     if(!model&&narrow&&!layer)stats=profile.delta[key]&&!gridView?"RMSE "+profile.delta[key].rmse.toPrecision(4):fmt(min,3)+" ~ "+fmt(max,3)+" "+unit;
-    if(!continuing&&w>435)caption(ctx,stats,w-16,start+14,"#50677c",narrow?11:12,"right");
+    if(!showLegend&&w>435)caption(ctx,stats,w-16,start+14,"#50677c",narrow?11:12,"right");
     const yTicks=ticks(zlo,zhi,compact?4:5);
     ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
     if(model)geology(ctx,panel,exporting);

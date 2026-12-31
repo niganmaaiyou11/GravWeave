@@ -208,6 +208,7 @@ function renderBranches(panel){
     const title=document.createElement("strong");
     title.textContent=tr(seriesNames[key],key==="grav"?"Gravity":"Magnetics")+"  ·  "+units[key];
     group.append(title);
+    if(data.step&&view==="profile"&&displayLayer&&keys().includes(key))group.append(overlayPicker(data,tr));
     const raw=mkButton(curveLabel(root)+"  ·  "+root.rows.length,()=>branchActions(key,root,children.get(root)||[]));
     raw.className="branchRoot";group.append(raw);
     const stack=(children.get(root)||[]).map(c=>[c,0]).reverse();
@@ -225,6 +226,43 @@ function renderBranches(panel){
     }
     panel.append(group);
   }
+}
+function overlayPicker(data,tr){
+  const box=document.createElement("details"),heading=document.createElement("summary");
+  box.className="overlayPicker";
+  const choices=[data.original,...data.curves].filter(c=>c.index!==data.index);
+  const checks=new Map();
+  const status=document.createElement("small");
+  status.textContent=tr("主曲线固定显示，重算后恢复自动。","Main curve stays visible. Recalculation resets selection.");
+  box.append(heading,status);
+  function sync(){
+    const visible=profileOverlays(data);
+    heading.textContent=tr("曲线显示","Curves")+" · "+(visible.length+1);
+    for(const [c,input] of checks)input.checked=visible.includes(c);
+  }
+  for(const c of choices){
+    const label=document.createElement("label"),input=document.createElement("input");
+    input.type="checkbox";
+    input.disabled=c.unit!==data.unit;
+    checks.set(c,input);
+    input.onchange=()=>{
+      const selected=choices.filter(item=>checks.get(item).checked);
+      if(selected.length>4){
+        sync();
+        toast(tr("最多叠加四条对照曲线，请先取消一条。","Select up to four comparison curves."));
+        return;
+      }
+      profileSelections.set(data,selected);
+      sync();draw();
+    };
+    label.append(input,curveLabel(c)+(input.disabled?" · "+c.unit+tr("（单位不同）"," (different unit)"):""));
+    box.append(label);
+  }
+  box.append(mkButton(tr("恢复自动","Reset to automatic"),()=>{
+    profileSelections.delete(data);sync();draw();
+  }));
+  sync();
+  return box;
 }
 function branchRow(key,i,c,depth,children){
   const s=p.pipeline[i],en=document.documentElement.lang==="en";
