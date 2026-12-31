@@ -304,6 +304,16 @@ function branchRow(key,i,c,depth,children){
   row.append(toggle,params,more);
   return row;
 }
+// Curves are in execution order. Follow actual parents, including implicit sequential inputs.
+function downstream(key,root){
+  if(!root)return [];
+  const seen=new Set([root]);
+  return processed[key].curves.filter(c=>{
+    if(!seen.has(c.parent))return false;
+    seen.add(c);
+    return true;
+  });
+}
 function branchActions(key,c,children,i=c?.index){
   const en=document.documentElement.lang==="en",tr=(zh,english)=>en?english:zh;
   const step=p.pipeline[i],name=curveLabel(c||{step,index:i});
@@ -323,6 +333,8 @@ function branchActions(key,c,children,i=c?.index){
     if(Number.isFinite(info.rmse))items.push([tr("拟合 RMSE","Fit RMSE"),info.rmse.toPrecision(4)+" "+c.unit]);
     if(info.sources)items.push([tr("等效源数","Sources"),String(info.sources)],[tr("求解器","Solver"),info.solver==="Cholesky"?"Cholesky":"CGLS · "+info.iteration]);
   }
+  const indirect=downstream(key,c).filter(item=>item.parent!==c);
+  if(indirect.length)items.push([tr("间接下游","Indirect children"),indirect.map(item=>"#"+(item.index+1)).join(", ")]);
   const desc=children.length?tr("直接下游　","Direct children  ")+children.map(curveLabel).join(" / "):"";
   const note=document.createElement("div");
   analysisNote(note,items,desc,c?.info?.converged===false?[tr("未收敛，请检查参数","Not converged. Review settings.")]:[]);
@@ -332,6 +344,9 @@ function branchActions(key,c,children,i=c?.index){
     $("actions").prepend(btn);
   };
   if(step)action(tr("删除步骤","Delete step"),()=>mutateBranch(i,true));
+  if(c&&["up","down"].includes(step?.op)){
+    action(tr("复用参数","Reuse settings"),()=>continuationDialog(step.op,[key],undefined,c.parent,step));
+  }
   if(c&&c.unit===units[key]){
     for(const op of ["down","up"])action(op==="up"?tr("从此上延","Continue up"):tr("从此下延","Continue down"),
       ()=>continuationDialog(op,[key],undefined,c));
@@ -352,16 +367,18 @@ function mutateBranch(index,remove){
   };
   const linked=step.curveId?p.pipeline.flatMap((s,i)=>s.key===step.key&&s.inputId===step.curveId?["#"+(i+1)]:[]):[];
   const name=curveLabel({index,step});
+  const affected=downstream(step.key,processed[step.key].curves.find(c=>c.index===index));
+  const impact=affected.length?tr("　当前下游步骤 ","　Current descendants ")+affected.map(c=>"#"+(c.index+1)).join(", "):"";
   if(linked.length&&(remove||step.enabled)){
     dialog(name,"",null);
-    $("dialogBody").textContent=tr("下列步骤明确引用了此曲线。请先更改它们的输入或删除下游步骤，再进行此操作。","Change the input of these dependent steps or delete them first.")+"　"+linked.join(", ");
+    $("dialogBody").textContent=tr("下列步骤明确引用了此曲线。请先更改它们的输入或删除下游步骤，再进行此操作。","Change the input of these dependent steps or delete them first.")+"　"+linked.join(", ")+ (affected.length>linked.length?impact:"");
     return;
   }
   const following=p.pipeline.find((s,j)=>j>index&&s.key===step.key&&s.enabled);
   const reroute=following&&following.inputId==null&&(!remove||step.enabled);
   if(!remove&&!reroute)return apply();
   dialog(name,"",remove?tr("删除步骤","Delete step"):tr("确认切换","Apply"),apply);
-  $("dialogBody").textContent=reroute?tr("后续顺序处理的输入将改变，相关结果会重新计算。","The next sequential input will change. Dependent results will be recalculated."):tr("删除此步骤并保留原始观测。","Delete this step and keep the observations.");
+  $("dialogBody").textContent=reroute?tr("后续顺序处理的输入将改变，相关结果会重新计算。","The next sequential input will change. Dependent results will be recalculated.")+impact:tr("删除此步骤并保留原始观测。","Delete this step and keep the observations.");
   $("cancel").focus();
 }
 function setStage(index){
@@ -545,8 +562,8 @@ function analysisNote(host,items,description,warnings=[]){
     for(const warning of warnings)reportElement(ul,"li",warning);
   }
 }
-function continuationDialog(op,support,index,branch){
-  const editing=index!==undefined,old=editing?p.pipeline[index]:{},down=op==="down";
+function continuationDialog(op,support,index,branch,template){
+  const editing=index!==undefined,old=editing?p.pipeline[index]:(template??{}),down=op==="down";
   const [name,param,value]=operations[op];
   const defs=[["处理对象",old.key||keys().find(k=>support.includes(k))||support[0],support.map(k=>[k,seriesNames[k]])],[param,old.value??value]];
   const gs=typeof gwLoadSettings==="function"?gwLoadSettings():null;
@@ -569,7 +586,7 @@ function continuationDialog(op,support,index,branch){
     const input=args[inputIndex],parent=input==="raw"?null:processed[key].curves.find(c=>String(c.index)===input);
     check(input==="raw"||parent,"请选择输入曲线");
     const ref=parent?(parent.step.curveId||crypto.randomUUID()):"raw";
-    if(old.curveId)step.curveId=old.curveId;
+    if(editing&&old.curveId)step.curveId=old.curveId;
     const first=surface==="level"?{op:"levelLine",key,value:args[surfaceIndex+1],alpha:.0001,enabled:true}:step;
     first.inputId=ref;
     const update=q=>{
@@ -592,6 +609,11 @@ function continuationDialog(op,support,index,branch){
     }
     });
   });
+  if(template){
+    const hint=document.createElement("p");
+    hint.textContent=document.documentElement.lang==="en"?"Apply creates a separate result. The original step is unchanged.":"应用后将新增一条结果曲线，保留原步骤。";
+    $("dialogBody").prepend(hint);
+  }
   const note=document.createElement("div");$("dialogBody").append(note);
   const surface=$("arg"+surfaceIndex),base=$("arg"+(surfaceIndex+1));
   const picker=$("arg"+inputIndex);
@@ -616,7 +638,7 @@ function continuationDialog(op,support,index,branch){
       const lo=Math.min(...layer.heights),hi=Math.max(...layer.heights),relief=hi-lo;
       const peak=Math.max(...rows.map(r=>Math.abs(r[1])));
       if((priorKey!==key||priorInput!==picker.value)&&(!editing||priorKey)){
-        surface.value=layer.knownSurface&&relief>1e-6&&rows.length<=Continuation.maxStations?"drape":"fft";
+        if(!template||priorKey)surface.value=layer.knownSurface&&relief>1e-6&&rows.length<=Continuation.maxStations?"drape":"fft";
         if(!editing)base.value=Math.ceil(hi);
       }
       priorKey=key;priorInput=picker.value;
