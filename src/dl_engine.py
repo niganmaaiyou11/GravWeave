@@ -2054,7 +2054,7 @@ def run(job,root,dll):
         except Exception:prev_stale=False
     is_weight_update=job["action"] in ("train","trial","resume","tune")
     model_meta=dict(
-        schemaVersion=2, engineVersion="0.2.9-beta-dl",
+        schemaVersion=2, engineVersion="0.3.0-beta-dl",
         createdAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         action=job["action"], outputMode=output_mode, outputChannels=active_channels,
         ftgInput=ftg_in, heteroscedastic=hetero, normalization=plan["norm"],

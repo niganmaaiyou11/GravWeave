@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "GravWeave",
-      "version": "0.2.9-beta"
+      "version": "0.3.0-beta"
     },
     "properties": [
       {
