@@ -51,7 +51,7 @@ const GWDelivery=(()=>{
    const obs={},files={},fields=[],channels=Object.keys(processed);
    check(channels.length,"当前测线没有已加载的观测");
    const pipeline=p.pipeline.map(s=>{
-     const allowed=["key","op","value","enabled","inputId","curveId","revision","configuredAt","surface","alpha","selection",
+     const allowed=["key","op","value","enabled","inputId","curveId","revision","configuredAt","surface","alpha","selection","sourceFactor","sourceDamping",
        "sameUnit","formula","corrections","changes","order","width","method"];
      return Object.fromEntries(allowed.filter(k=>Object.hasOwn(s,k)).map(k=>[k,s[k]]));
    });

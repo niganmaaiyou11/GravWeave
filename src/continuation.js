@@ -102,7 +102,7 @@ const Continuation=(()=>{
     return rhs;
   }
   // Fit a layer of 2D Poisson kernels below the survey using damped CGLS.
-  function solve(rows,heights,target,alpha,info,shift=0,beta=0,progress){
+  function solve(rows,heights,target,alpha,info,shift=0,beta=0,progress,factor=2,hold=null){
     const draped=shift!==0;
     if(!Number.isFinite(shift)||!Number.isFinite(beta)||beta<0||beta>1)throw Error("延拓距离或阻尼无效");
     if(heights.length!==rows.length||!heights.every(Number.isFinite))throw Error("缺少测点高程");
@@ -115,7 +115,10 @@ const Continuation=(()=>{
     if(!Number.isFinite(alpha)||alpha<1e-8||alpha>1)throw Error("归算阻尼须在 1e-8 至 1 之间");
     const dx=(rows.at(-1)[0]-rows[0][0])/(n-1);
     const m=Math.min(n,384),span=(rows.at(-1)[0]-rows[0][0])/(m-1);
-    const depth=2*Math.max(dx,span)+Math.max(0,-shift),base=(rows[0][1]+rows.at(-1)[1])/2;
+    if(!Number.isFinite(factor)||factor<.5||factor>16)throw Error("源深系数须在 0.5 至 16 之间");
+    const depth=factor*Math.max(dx,span)+Math.max(0,-shift);
+    const base=(rows[hold?.[0]===0?hold[1]:0][1]+rows[hold?.[1]===n?hold[0]-1:n-1][1])/2;
+    if(draped)info.sourceDepth=depth;
     const src=Array.from({length:m},(_,j)=>{
       if(n>m){
         const x=j===m-1?rows[n-1][0]:rows[0][0]+j*span;
@@ -151,6 +154,11 @@ const Continuation=(()=>{
     const r=Float64Array.from(rows,row=>row[1]-base),q=new Float64Array(n);
     const model=new Float64Array(m),grad=new Float64Array(m),dir=new Float64Array(m);
     const dot=v=>v.reduce((s,x)=>s+x*x,0);
+    // Preserve known survey geometry but remove the held observations, including endpoint baselines.
+    const omitted=[];
+    if(hold)for(let i=hold[0];i<hold[1];i++){
+      omitted.push(A[i]);A[i]=new Float64Array(m);r[i]=0;
+    }
     const lambda=alpha*Math.max(...A.map(dot));
     // For downward continuation penalize the predicted field relative to the edge baseline.
     const B=draped?rows.map(([x],i)=>Float64Array.from(src,s=>kernel(x,heights[i]+shift,s))):null;
@@ -172,7 +180,7 @@ const Continuation=(()=>{
     let prev=initial;
     dir.set(grad);
     let iteration=0;
-    const useDirect=n>256;
+    const useDirect=n>256||!!hold;
     if(useDirect&&initial>0){
       model.set(direct(A,B,r,lambda,beta,progress));
       for(let i=0;i<n;i++)r[i]-=product(A[i],model);
@@ -208,6 +216,10 @@ const Continuation=(()=>{
     }
     if(!Number.isFinite(prev)||!Number.isFinite(dot(r)))throw Error("延拓数值溢出，请核对测值与高程");
     Object.assign(info,{sources:m,solver:useDirect?"Cholesky":retry?"CGLS → Cholesky":"CGLS",relativeGradient:initial?Math.sqrt(prev/initial):0,rmse:Math.sqrt(dot(r)/n),iteration,converged:prev<=tolerance});
+    if(hold){
+      info.predictions=omitted.map(row=>base+product(row,model));
+      return;
+    }
     if(draped){
       Object.assign(info,{shift,sourceDamping:alpha,alpha:beta});
       return rows.map(([x],i)=>[x,base+product(B[i],model)]);
@@ -218,15 +230,15 @@ const Continuation=(()=>{
   const cache=new Map(),cacheBudget=32*1024*1024;
   let cacheBytes=0;
   let capture=false;
-  function level(rows,heights,target,alpha,info,shift=0,beta=0){
+  function level(rows,heights,target,alpha,info,shift=0,beta=0,factor=2){
     if(rows.length<=256&&!shift)return solve(rows,heights,target,alpha,info,shift,beta);
     if(!Number.isFinite(shift)||!Number.isFinite(beta)||!Number.isFinite(alpha)||!shift&&!Number.isFinite(target))
       throw Error("延拓参数无效");
-    const params=[rows,heights,target,alpha,shift,beta],key=JSON.stringify(params);
+    const params=[rows,heights,target,alpha,shift,beta,factor],key=JSON.stringify(params);
     if(!cache.has(key)){
       if(capture&&rows.length>256)throw Object.assign(Error("等待后台计算"),{params,key});
       const stats={};
-      remember(key,{stats,result:solve(rows,heights,target,alpha,stats,shift,beta)});
+      remember(key,{stats,result:solve(rows,heights,target,alpha,stats,shift,beta,null,factor)});
     }
     const entry=cache.get(key),{stats,result}=entry;
     cache.delete(key);cache.set(key,entry);
@@ -242,10 +254,44 @@ const Continuation=(()=>{
     }
     cache.set(key,{...entry,bytes});cacheBytes+=bytes;
   }
-  function drape(rows,heights,shift,alpha,info){
+  function drape(rows,heights,shift,alpha,info,options={}){
     if(!Number.isFinite(shift)||!shift)throw Error("延拓距离无效");
     if(shift<0&&(!Number.isFinite(alpha)||alpha<1e-8||alpha>1))throw Error("下延阻尼须在 1e-8 至 1 之间");
-    return level(rows,heights,null,shift<0?.00001:.0001,info,shift,shift<0?alpha:0);
+    return level(rows,heights,null,shift<0?.00001:options.sourceDamping??.0001,info,shift,shift<0?alpha:0,options.sourceFactor??2);
+  }
+  function scanDrape(rows,h,shift,alpha,factor=2,progress=()=>{}){
+    const n=rows.length;
+    if(n<10||n>maxStations)throw Error("分段验证需要 10 至 "+maxStations+" 个测点");
+    if(!Number.isFinite(shift)||!shift||!Number.isFinite(alpha)||alpha<1e-8||alpha>1)
+      throw Error("请检查延拓距离和阻尼");
+    if(!Number.isFinite(factor)||factor<.5||factor>16)throw Error("源深系数无效");
+    const factors=[...new Set([Math.max(.5,factor/2),factor,Math.min(16,factor*2)])];
+    const weights=[...new Set([Math.max(1e-8,alpha/10),alpha,Math.min(1,alpha*10)])];
+    const values=rows.map(r=>r[1]),amplitude=(Math.max(...values)-Math.min(...values))*.005;
+    const noisy=rows.map(([x,v],i)=>[x,v+amplitude*Math.sin(1.7*i)]);
+    const cases=[];
+    for(const f of factors)for(const a of weights){
+      const sa=shift<0?.00001:a,beta=shift<0?a:0,stats={},trial={};
+      const fit=(data,info,hold)=>solve(data,h,null,sa,info,shift,beta,null,f,hold);
+      const result=fit(rows,stats),perturbed=fit(noisy,trial);
+      let inside=0,edges=0,ni=0,ne=0,ok=stats.converged&&trial.converged;
+      for(let k=0;k<5;k++){
+        const lo=Math.floor(k*n/5),hi=Math.floor((k+1)*n/5),test={};
+        fit(rows,test,[lo,hi]);
+        ok=ok&&test.converged;
+        test.predictions.forEach((v,j)=>{
+          const sq=(v-rows[lo+j][1])**2;
+          if(k===0||k===4){edges+=sq;ne++}else{inside+=sq;ni++}
+        });
+      }
+      const sensitivity=Math.sqrt(result.reduce((s,r,i)=>s+(r[1]-perturbed[i][1])**2,0)/n);
+      const interior=Math.sqrt(inside/ni),edge=Math.sqrt(edges/ne);
+      if(![interior,edge,sensitivity].every(Number.isFinite))throw Error("扫描结果溢出，请检查测值");
+      cases.push({factor:f,depth:stats.sourceDepth,alpha:a,interior,edge,fit:stats.rmse,sensitivity,
+        clearance:stats.localClearance,lowered:stats.adjustedSources,warning:!!stats.clearanceWarning,ok});
+      progress(cases.length,factors.length*weights.length);
+    }
+    return {cases,amplitude};
   }
   // Probe a pure pipeline before mutating its workspace. Only the numerical
   // kernel runs in the worker, so input preprocessing stays identical.
@@ -277,15 +323,23 @@ const Continuation=(()=>{
     });
     return schedule?schedule(work):work();
   }
+  if(typeof self!=="undefined"&&typeof document==="undefined"&&self.name==="drape-scan"){
+    self.onmessage=({data})=>{
+      try{
+        const result=scanDrape(...data,(done,total)=>self.postMessage({done,total}));
+        self.postMessage({result});
+      }catch(e){self.postMessage({error:e.message});}
+    };
+  }
   if(typeof self!=="undefined"&&typeof document==="undefined"&&self.name==="profile-continuation"){
-    self.onmessage=({data:[rows,h,target,alpha,shift,beta]})=>{
+    self.onmessage=({data:[rows,h,target,alpha,shift,beta,factor]})=>{
       try{
         const stats={};
-        const result=solve(rows,h,target,alpha,stats,shift,beta,progress=>self.postMessage({progress}));
+        const result=solve(rows,h,target,alpha,stats,shift,beta,progress=>self.postMessage({progress}),factor);
         self.postMessage({stats,result});
       }catch(e){self.postMessage({error:e.message});}
     };
   }
-  return {spline,extend,choose,level,drape,maxStations,prepare,cacheStats:()=>({entries:cache.size,bytes:cacheBytes,budget:cacheBudget}),clear:()=>{cache.clear();cacheBytes=0;}};
+  return {spline,extend,choose,level,drape,scanDrape,maxStations,prepare,cacheStats:()=>({entries:cache.size,bytes:cacheBytes,budget:cacheBudget}),clear:()=>{cache.clear();cacheBytes=0;}};
 })();
 if(typeof module!=="undefined")module.exports=Continuation;

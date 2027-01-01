@@ -107,7 +107,7 @@ function applyStep(rows,step,model,diagnostic={},inputZ){
     check(!["up","down","rtp","match"].includes(op)||v>0,"高度、波长或阻尼必须大于零");
     if(step.surface==="drape"&&["up","down"].includes(op)){
       check(!step.selection||step.selection==="manual","沿地形延拓仅支持手动阻尼");
-      return Continuation.drape(rows,inputZ||rows.map(([x])=>observationZ(model,step.key,x)),op==="up"?v:-v,step.alpha??.0025,diagnostic);
+      return Continuation.drape(rows,inputZ||rows.map(([x])=>observationZ(model,step.key,x)),op==="up"?v:-v,step.alpha??.0025,diagnostic,step);
     }
     return transformSignal(rows,op,v,model.field,step,diagnostic);
   }

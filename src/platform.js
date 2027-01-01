@@ -342,10 +342,11 @@ function branchActions(key,c,children,i=c?.index){
     if(step?.configuredAt)items.push([tr("设置时间","Configured"),String(step.configuredAt)]);
     if(c.parent)items.push([tr("输入标识","Input ID"),c.parent.step?.curveId||(c.parent.step?"#"+(c.parent.index+1):"raw")]);
     const info=c.info||{},alpha=info.alpha??step?.alpha;
-    if(Number.isFinite(alpha))items.push(["α",alpha.toPrecision(5)]);
+    if(Number.isFinite(alpha)&&!(step?.op==="up"&&step.surface==="drape"))items.push(["α",alpha.toPrecision(5)]);
     if(Number.isFinite(info.alpha)&&step?.op==="down"&&step.surface!=="drape")
       items.push([tr("理论增益上限","Gain limit"),fmt((1+info.alpha)/(2*Math.sqrt(info.alpha)),2)+" ×"]);
     if(Number.isFinite(info.rmse))items.push([tr("拟合 RMSE","Fit RMSE"),info.rmse.toPrecision(4)+" "+c.unit]);
+    if(Number.isFinite(info.sourceDepth))items.push([tr("名义源深","Nominal source depth"),fmt(info.sourceDepth,3)+" m"],[tr("源阻尼","Source damping"),String(info.sourceDamping)]);
     if(Number.isFinite(info.localClearance))items.push([tr("局部净距","Local clearance"),fmt(info.localClearance,3)+" m"]);
     if(info.adjustedSources)items.push([tr("下移源数","Lowered sources"),String(info.adjustedSources)],[tr("最大下移","Maximum drop"),fmt(info.maxSourceDrop,3)+" m"]);
     if(info.sources)items.push([tr("等效源数","Sources"),String(info.sources)],[tr("求解器","Solver"),info.solver==="Cholesky"?"Cholesky":"CGLS · "+info.iteration]);
@@ -375,12 +376,63 @@ function branchActions(key,c,children,i=c?.index){
   if(step)action(tr("删除步骤","Delete step"),()=>mutateBranch(i,true));
   if(step?.op==="down"&&c)action(tr("阻尼对照","Damping comparison"),()=>compareDamping(key,c));
   if(c&&["up","down"].includes(step?.op)){
+    if(step.surface==="drape")action(tr("源深与阻尼","Depth and damping"),()=>scanDrapedCurve(key,c));
     action(tr("复用参数","Reuse settings"),()=>continuationDialog(step.op,[key],undefined,c.parent,step));
   }
   if(c&&c.unit===units[key]){
     for(const op of ["down","up"])action(op==="up"?tr("从此上延","Continue up"):tr("从此下延","Continue down"),
       ()=>continuationDialog(op,[key],undefined,c));
   }
+}
+function scanDrapedCurve(key,curve){
+  const origin=p,{step,parent}=curve,down=step.op==="down",factor=step.sourceFactor??2;
+  const shift=down?-step.value:step.value,alpha=down?step.alpha??.0025:step.sourceDamping??.0001;
+  dialog("沿地形延拓 · 源深与阻尼",'<section id="sourceScan"><p role="status"></p></section>',null,null,true);
+  const root=$("sourceScan"),dlg=$("dialog"),status=root.firstChild;
+  dlg.style.width="min(980px, 94vw)";
+  status.textContent="正在计算连续区段留出误差，关闭窗口可取消。";
+  const worker=new Worker("continuation.js",{name:"drape-scan"});
+  function stop(){
+    worker.terminate();dlg.removeEventListener("close",closed);
+  }
+  function closed(){if(!dlg.open||!root.isConnected)stop();}
+  dlg.addEventListener("close",closed);
+  worker.onerror=e=>{stop();status.textContent=e.message||"扫描线程启动失败";};
+  worker.onmessage=({data})=>{
+    if(!root.isConnected||!dlg.open){stop();return;}
+    if(data.done){status.textContent="正在计算参数组　"+data.done+" / "+data.total;return;}
+    stop();
+    if(data.error){status.textContent=data.error;return;}
+    const {cases,amplitude}=data.result;
+    status.textContent=seriesNames[key]+"　"+(down?"下延":"上延")+" "+step.value+" m　"+parent.rows.length+" 个测点　误差单位 "+curve.unit;
+    reportElement(root,"p","将输入曲线按测点顺序分为五段，逐段留出测值，保留测点位置与高程。内部三段与首尾两段分别计算预测 RMSE。拟合列使用全部输入点。扰动列为叠加振幅 "+amplitude.toPrecision(3)+" "+curve.unit+" 的正弦噪声后，目标场的 RMS 变化。");
+    const table=reportElement(root,"table","");
+    const header=table.createTHead().insertRow(),body=table.createTBody();
+    for(const label of ["系数","源深 / m",down?"目标阻尼":"源阻尼","内部","两端","拟合","扰动","状态","操作"]){
+      const cell=reportElement(header,"th",label);cell.scope="col";
+    }
+    for(const r of cases){
+      const row=body.insertRow(),current=r.factor===factor&&r.alpha===alpha;
+      if(current)row.className="scanCurrent";
+      for(const v of [fmt(r.factor,3),fmt(r.depth,2),r.alpha.toPrecision(3),...[r.interior,r.edge,r.fit,r.sensitivity].map(x=>x.toPrecision(4)),
+          !r.ok?"未收敛":r.warning?"复核净空":"收敛"])row.insertCell().textContent=v;
+      const button=mkButton(current?"当前":"复用",()=>{
+        check(p===origin,"工区已变更，请重新扫描");
+        dlg.close();
+        continuationDialog(step.op,[key],undefined,parent,{...step,sourceFactor:r.factor,
+          ...(down?{alpha:r.alpha,selection:"manual"}:{sourceDamping:r.alpha})});
+      });
+      button.disabled=current||!r.ok;row.insertCell().append(button);
+    }
+    reportElement(root,"p","名义源深为系数乘等效源平均间距，下延另加下延距离。陡坡处会按净距下移等效源。复核净空表示源层与目标面或观测面的高程范围存在交叠。");
+    reportElement(root,"p","留出误差只检验输入面预测能力。已插值或滤波的数据可能低估误差。请结合两端、扰动和收敛情况选参，边界极值不宜直接采用。"+(down?"下延前请确认目标面未穿过实际场源。":""),"analysisWarnings");
+    const columns=["factor","depth","alpha","interior","edge","fit","sensitivity","clearance","lowered","warning","ok"];
+    root.append(mkButton("导出扫描 CSV",()=>exportText("drape_scan",[
+      "channel,unit,shift_m,perturbation_amplitude,source_factor,nominal_depth_m,"+(down?"target_damping":"source_damping")+",interior_rmse,edge_rmse,fit_rmse,target_change_rms,clearance_min_m,lowered_sources,clearance_warning,converged",
+      ...cases.map(r=>[key,curve.unit,shift,amplitude,...columns.map(k=>r[k])].join(","))
+    ].join("\r\n")).catch(reportFailure)));
+  };
+  worker.postMessage([parent.rows,parent.heights,shift,alpha,factor]);
 }
 function compareDamping(key,curve){
   const alpha=curve.info.alpha??curve.step.alpha??.0025;
@@ -675,13 +727,24 @@ function continuationDialog(op,support,index,branch,template){
   const inputIndex=defs.length;
   defs.push(["输入曲线","raw",[]]);
   if(editing)defs.push(["执行次序（从 1 开始）",index+1]);
+  const sourceIndex=defs.length;
+  defs.push(["源深系数（0.5–16）",old.sourceFactor??2]);
+  if(!down)defs.push(["源阻尼（1e-8 至 1）",old.sourceDamping??.0001]);
   fieldsDialog(name,defs,args=>{
-    const at=editing?args.pop()-1:p.pipeline.length;
+    const at=editing?args[sourceIndex-1]-1:p.pipeline.length;
     check(Number.isInteger(at)&&at>=0&&at<=p.pipeline.length-Number(editing),"执行次序超出范围");
     const [key,value]=args,surface=args[surfaceIndex],alpha=args[3];
     const selection=surface==="drape"?"manual":args[2];
     check(value>0,"延拓距离应为正");
     const step={op,key,value,surface:surface==="level"?"fft":surface,enabled:old.enabled??true,...(down?{selection,alpha}:{})};
+    if(surface==="drape"){
+      check(args[sourceIndex]>=.5&&args[sourceIndex]<=16,"源深系数须在 0.5 至 16 之间");
+      step.sourceFactor=args[sourceIndex];
+      if(!down){
+        check(args[sourceIndex+1]>=1e-8&&args[sourceIndex+1]<=1,"源阻尼须在 1e-8 至 1 之间");
+        step.sourceDamping=args[sourceIndex+1];
+      }
+    }
     const input=args[inputIndex],parent=input==="raw"?null:processed[key].curves.find(c=>String(c.index)===input);
     check(input==="raw"||parent,"请选择输入曲线");
     if(editing)previewOrder(index,at,parent?.index??-1);
@@ -748,6 +811,8 @@ function continuationDialog(op,support,index,branch,template){
       for(const opt of surface.options)opt.disabled=opt.value==="level"?layer.continued||!layer.knownSurface:
         opt.value==="drape"?!layer.knownSurface:layer.draped&&relief>1e-6;
       const draped=surface.value==="drape",level=surface.value==="level";
+      $("arg"+sourceIndex).parentElement.hidden=!draped;
+      if(!down)$("arg"+(sourceIndex+1)).parentElement.hidden=!draped;
       if(!editing)base.parentElement.hidden=!level;
       if(down){
         $("arg2").parentElement.hidden=draped;
@@ -1030,7 +1095,7 @@ function resultReport(paper){
     if(history===results)reportElement(results,"h3","处理步骤与输入来源");
     for(const k of channels)for(const c of processed[k].curves){
       const step=c.step,method=step.surface==="drape"?"沿地形等效源":step.surface==="fft"?"水平 FFT":"";
-      reportElement(history,"p",[seriesNames[k],curveLabel(c),"输入 "+curveLabel(c.parent),method,step.op==="down"?"α = "+(c.info.alpha??step.alpha??.0025):"",c.info.converged===false?"拟合未收敛":""].filter(Boolean).join("　 / 　"),"techStep");
+      reportElement(history,"p",[seriesNames[k],curveLabel(c),"输入 "+curveLabel(c.parent),method,c.info.sourceDepth?"名义源深 "+fmt(c.info.sourceDepth,3)+" m　源阻尼 "+c.info.sourceDamping:"",step.op==="down"?"α = "+(c.info.alpha??step.alpha??.0025):"",c.info.converged===false?"拟合未收敛":""].filter(Boolean).join("　 / 　"),"techStep");
     }
     if(channels.some(k=>processed[k].curves.some(c=>c.step.op==="down")))reportElement(history,"p","下延可能放大短波噪声。请结合点距、阻尼和端点效应复核局部峰值，目标面不得穿过异常源。","summary");
   }
