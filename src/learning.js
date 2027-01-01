@@ -23,7 +23,7 @@ async function learningRequest({type,plan,slot,task,ticket,expected}){
   try{
     if(type==="cancelSnapshot"){cancelTensorSnapshot?.();return;}
     if(type==="runContext"){
-      return learningFeedback({event:"runContext",context:p?{lineId:p.id,lineName:p.lineName,workspace:p.name,crs:p.crs||"本地直角坐标",
+      return learningFeedback({event:"runContext",context:p?{lines:[p,...p.lines.filter(l=>l.obs&&!l.imaging?.dl)].map(l=>({id:l.id,name:l.lineName})),lineId:p.id,lineName:p.lineName,workspace:p.name,crs:p.crs||"本地直角坐标",
         grav:!!processed.grav?.compatible,mag:!!processed.mag?.compatible,stations:p.survey3d?.length||0,holes:p.holes?.length||0}:null});
     }
     if(type==="ready"){
@@ -117,9 +117,20 @@ async function learningRequest({type,plan,slot,task,ticket,expected}){
     for(const k of ["grav","mag"])for(let i=0;i<m;i++)data.push(plan.prior?base.values[k]?.[i]??0:0);
     check(data.length===52+5*n+3*m&&data.every(Number.isFinite),"输入快照格式无效");
     const batch=[{line:p,rows}];
-    if(task==="batch"){
+    const split=plan.lineSplit;
+    if(split){
+      check(Array.isArray(split)&&split.length>=3&&split.length<=32&&split[0].id===p.id,
+        "主测线已变更或划分无效，请重新选择跨线训练资料");
+      check(!volume&&plan.pinn&&!plan.prior&&!plan.useBoreholes&&!plan.seismicInput&&!plan.ftgInput&&
+        !plan.heteroscedastic&&(plan.outputMode||"scalar")==="scalar","跨线训练需要二维无标签标量模式，暂不支持附加特征、先验和硬约束");
+      for(const k of channels)check(processed[k].rows.length===n&&processed[k].rows.every(([x],i)=>x===rows[i].x),
+        "跨线训练要求主线各通道测点完全一致");
+    }
+    if(task==="batch"||split){
       check(!volume&&!plan.prior,"批量模式仅支持无先验剖面");
-      const candidates=p.lines.filter(l=>l.obs&&!l.imaging?.dl);
+      const pool=p.lines.filter(l=>l.obs&&!l.imaging?.dl);
+      const candidates=split?split.slice(1).map(r=>pool.find(l=>l.id===r.id)):pool;
+      check(candidates.every(Boolean),"所选测线已移除，请重新划分");
       check(candidates.length&&candidates.length<=31,"请先载入 1–31 条其他原始测线");
       for(const line of candidates){
         const values=processData(line),fail=line.lineName+" 与主测线几何、通道或单位不匹配";
@@ -130,6 +141,11 @@ async function learningRequest({type,plan,slot,task,ticket,expected}){
           if(channels.includes(k)){
             const s=values[k];
             check(s?.compatible&&s.rows[0][0]<=rows[0].x&&s.rows.at(-1)[0]>=rows.at(-1).x,fail);
+            if(split){
+              check(s.knownSurface&&line.verticalDatum===p.verticalDatum&&s.rows.length===n&&
+                s.rows.every(([x],i)=>x===rows[i].x),line.lineName+" 的观测面、垂向基准或测点与主线不同");
+              for(const prop of ["crs","datum"])check((line.obs[k].source?.mapping?.[prop]||"")===(p.obs[k].source?.mapping?.[prop]||""),fail);
+            }
             for(const r of sub)r[k]=interpolate(s.rows,r.x);
           }
           for(const r of sub)data.push(r[k]??0);
@@ -155,6 +171,7 @@ async function learningRequest({type,plan,slot,task,ticket,expected}){
       }
     }
     const job={slot,action:task==="batch"?"infer":task,batchCount:batch.length,plan,cfg,n,field,fixedCells,units:channels.map(k=>k==="grav"?"mGal → kg/m³":p.kind==="M"?"nT → A/m":"nT → SI"),crs:p.crs||"本地直角坐标"};
+    if(split)job.plan={...plan,lineSplit:split.map((r,i)=>({...r,name:batch[i].line.lineName}))};
     if(plan.seismicInput){
       check(!volume&&plan.pinn&&!["batch","samples","generalize","hetero_batch"].includes(task),"地震输入仅用于单剖面无标签反演，禁止复用于盲测数据");
       job.seismic=await GWJoint.features(cfg);
@@ -165,7 +182,7 @@ async function learningRequest({type,plan,slot,task,ticket,expected}){
     learningPending={source,job,batch};
     try{
       const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
-      const fingerprint=await digest(new TextEncoder().encode(JSON.stringify([await digest(new Float64Array(data)),tail?await digest(tail):"",cfg,channels,fixedCells,field,job.units,job.crs])));
+      const fingerprint=await digest(new TextEncoder().encode(JSON.stringify([await digest(new Float64Array(data)),tail?await digest(tail):"",cfg,channels,fixedCells,field,job.units,job.crs,...(split?[job.plan.lineSplit]:[])])));
       check(source===p,"测线已变更，请重新运行");
       if(expected&&expected!==fingerprint)throw Error("当前观测指纹与原记录不同，已中止。请在方案菜单选择「绑定当前资料」后再运行。");
       await learningFeedback({event:"grid",workspace:p.name,lineId:p.id,lineName:p.lineName,fingerprint,origin:[x0,y0,top],n,m,channels,limits:cfg.limits,units:job.units,crs:job.crs,field,grid:[dx,dy,dz]});
@@ -208,6 +225,7 @@ function learningResult(meta,data){
     trainingSeed:meta.trainingSeed??null,bestEpoch:meta.bestEpoch??null,lastEpoch:meta.lastEpoch??null,loadedEpoch:meta.loadedEpoch??null,
     device:meta.device??null,weightsSha256:meta.modelMeta?.weightsSha256??null,
     stoppedEarly:meta.stoppedEarly??null,optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none"}};
+    if(meta.modelMeta?.lineMetrics?.[i])result.dl.lineMetric=meta.modelMeta.lineMetrics[i];
     if(components)result.components=components;
     if(!i&&surface)result.interfaceElevation=slice(meta.interfaceOffset,cfg.nx*cfg.ny);
     if(!i&&meta.ftgOffset!=null)result.ftgPredictions=slice(meta.ftgOffset,6*n);

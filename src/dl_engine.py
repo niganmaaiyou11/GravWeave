@@ -214,7 +214,7 @@ def memory_budget(plan, dims, m, n, c, samples, host_free_mib=None, device_free_
     params = estimate_params(plan, dims, in_ch, head_out)
     params_b = params * 4
     opt_b = params_b * 3  # grad + AdamW m,v
-    batch = min(max(1, int(samples * 0.75)), 8)
+    batch = 1 if plan.get("lineSplit") else min(max(1, int(samples * 0.75)), 8)
     widths = sum(int(node.get("width", 8)) for node in plan["nodes"][1:-2])
     act_b = m * max(widths, in_ch) * batch * 4 * 2  # fwd + bwd retention
     mat_ch = 3 if mode == "mvi" else c
@@ -1157,6 +1157,11 @@ def run_multi_survey(job, root, dll):
         except Exception as exc:
             pre_errors[sid] = str(exc)[:240]
     if action == "generalize":
+        for ref in ref_meta.get("lineSplit", []):
+            for entry in leakage_entries:
+                if entry["split"] != "train" and (ref["obsHash"] == entry["fingerprint"] or
+                        ref["groupId"] == entry.get("groupId") or ref["id"] == entry["id"]):
+                    raise ValueError("外部盲测与跨线实验已有资料重复，请另选独立测区")
         ref_fp = ref_meta.get("obsHash")
         leakage_entries.append(dict(id="__train_ref__", split="train", crs=ref_crs, cfg=ref_cfg,
                                     bbox=survey_bbox(ref_cfg), fingerprint=ref_fp))
@@ -1408,6 +1413,35 @@ def run_multi_survey(job, root, dll):
          **({ "generalization": report } if action == "generalize" else { "heteroReport": report }))
 
 
+def line_partition(lines, observations, mask):
+    if not isinstance(lines, list) or len(lines) != len(observations):
+        raise ValueError("测线划分与输入数量不一致")
+    groups, seen, hashes, audit = {}, set(), set(), []
+    for row, values in zip(lines, observations):
+        if not isinstance(row, dict):
+            raise ValueError("测线记录无效")
+        role = row.get("split")
+        group = row.get("groupId")
+        key = row.get("id")
+        if not isinstance(key, str) or not key.strip() or key in seen:
+            raise ValueError("测线编号缺失或重复")
+        seen.add(key)
+        if role not in ("train", "val", "test") or not isinstance(group, str) or not group.strip():
+            raise ValueError("需为每条测线指定用途和来源组")
+        group = group.strip().casefold()
+        if groups.setdefault(group, role) != role:
+            raise ValueError("同一来源组不能跨训练、验证或测试集")
+        digest = hashlib.sha256((values + 0.).tobytes() + mask.tobytes()).hexdigest()
+        if digest in hashes:
+            raise ValueError("测线观测重复，请排除重复或复制的测线")
+        hashes.add(digest)
+        audit.append(dict(id=key, name=row.get("name", key), split=role, groupId=group, obsHash=digest))
+    roles = [r["split"] for r in audit]
+    if roles[0] != "train" or roles.count("train") < 2 or "val" not in roles:
+        raise ValueError("主线须参与训练，至少两条训练线和一条独立验证线")
+    return audit
+
+
 def run(job,root,dll):
     if job.get("plan",{}).get("seismicInput"):
         if (job.get("action") in ("fault","hetero_batch","generalize","samples") or job.get("batchCount",1)!=1
@@ -1459,17 +1493,23 @@ def run(job,root,dll):
         raise ValueError("每轴至少 4 格，最多 65536（无矩阵）/ 32768（稠密）个体元")
     if not use_mf and m*sum(node.get("width",8) for node in plan["nodes"])>8000000:
         raise ValueError("网络激活量超限，请减少通道或体元")
-    if m*plan["samples"]*(len(shape)*2+5)>64000000:
+    sample_count = job.get("batchCount", 1) if plan.get("lineSplit") is not None else int(plan["samples"])
+    if m*sample_count*(len(shape)*2+5)>64000000:
         raise ValueError("样本缓存超限，请减少样本数或网格")
     ram_info=system_ram_mib()
-    budget=memory_budget(plan,len(shape),m,n,len(channels),int(plan["samples"]),
+    budget=memory_budget(plan,len(shape),m,n,len(channels),sample_count,
                          ram_info["freeMiB"] if ram_info else None,None,False,matrix_free=use_mf)
     emit("budget",**budget)
     ids=[["grav","mag"].index(k) for k in channels]
     ch_mode=2 if len(ids)==2 else ids[0]
     raw_all=np.fromfile(root/"input.bin",dtype="<f8")
     count=job.get("batchCount",1)
-    if not 1<=count<=32 or (count>1 and job["action"]!="infer"):
+    multi = plan.get("lineSplit") is not None
+    if multi and (job["action"] not in ("train","trial","resume","infer","export")
+                  or not plan.get("pinn") or len(shape)!=2 or output_mode!="scalar" or hetero
+                  or plan.get("prior") or job.get("fixedCells") or plan.get("fixedCells") or ftg_in or plan.get("seismicInput")):
+        raise ValueError("跨线训练仅支持同几何二维无标签标量反演，不支持先验或钻孔约束")
+    if not 1<=count<=32 or (count>1 and not multi and job["action"]!="infer"):
         raise ValueError("批量推理数量无效")
     if ftg_in and count>1:
         raise ValueError("FTG 六分量输入暂不支持批量剖面推理")
@@ -1622,6 +1662,12 @@ def run(job,root,dll):
               obsHash=hashlib.sha256(obs.tobytes()+mask.tobytes()).hexdigest(),
               priorHash=hashlib.sha256(prior.tobytes()).hexdigest() if plan.get("prior") else None,normalization=plan["norm"],scale=scale_y.tolist(),coordinates="N,E,z-up",field=job["field"],
               units=job["units"],crs=job["crs"],maskHash=hashlib.sha256(mask.tobytes()).hexdigest())
+    if multi:
+        observations = [obs, *extra]
+        audit = line_partition(plan["lineSplit"], observations, mask)
+        meta["lineSplit"] = audit
+        training = [i for i,r in enumerate(audit) if r["split"]=="train"]
+        validation = [i for i,r in enumerate(audit) if r["split"]=="val"]
     if seismic is not None:
         meta["seismicHash"]=hashlib.sha256(seismic.tobytes()).hexdigest()
     if has_plugin:
@@ -1672,7 +1718,7 @@ def run(job,root,dll):
         if device.type=="cuda":
             try:dev_free_mib=round(torch.cuda.mem_get_info()[0]/1048576,1)
             except Exception:dev_free_mib=None
-        budget=memory_budget(plan,len(shape),m,n,len(channels),int(plan["samples"]),
+        budget=memory_budget(plan,len(shape),m,n,len(channels),sample_count,
                              ram_info["freeMiB"] if ram_info else None,dev_free_mib,device.type=="cuda",matrix_free=use_mf)
         emit("budget",**budget)
         NativeForward=make_native_forward_fn(torch) if (use_mf and output_mode!="mvi") else None
@@ -1718,6 +1764,8 @@ def run(job,root,dll):
         epoch=0
         if job["action"] in ("resume","infer","tune","export"):
             state=torch.load(recovery if recovering else checkpoint,weights_only=True,map_location="cpu")
+            if job["action"]=="tune" and state["meta"].get("lineSplit"):
+                raise ValueError("跨线模型不支持单线微调，请保留训练划分并续训")
             if job["action"]!="tune" and state["meta"]!=meta:
                 raise ValueError("检查点与当前数据不一致")
             if state["meta"]["architecture"]!=meta["architecture"]:
@@ -1748,7 +1796,7 @@ def run(job,root,dll):
             if job["action"]=="resume" and "rng" in state:
                 torch.set_rng_state(state["rng"].cpu())
                 if device.type=="cuda" and "cuda_rng" in state:torch.cuda.set_rng_state(state["cuda_rng"].cpu())
-        size=0 if job["action"] in ("infer","export") else int(plan["samples"])
+        size=0 if multi or job["action"] in ("infer","export") else int(plan["samples"])
         train=int(size*.75)
         if output_mode=="interface":
             col_coords=np.indices(col_shape).reshape(len(col_shape),-1)/np.maximum(1,np.array(col_shape)[:,None]-1)*2-1
@@ -1795,6 +1843,12 @@ def run(job,root,dll):
             emit("samples",size=size);return
         if size:x=tensor(feature(synthetic,syn_ftg));y_t=tensor(y)
         real_t=tensor(real)
+        if multi:
+            # Test lines enter the network only after checkpoint selection.
+            line_features = {i: feature(observations[i][None]) for i in training + validation}
+            line_steps = len(training) * accumulation
+        else:
+            line_steps = accumulation
         matrices=None if (use_mf or output_mode=="mvi") else tensor(G)
         matrices_mvi=None if (use_mf or output_mode!="mvi") else tensor(G_mvi)
         ftg_G_t=tensor(ftg_G) if ftg_in else None
@@ -1863,10 +1917,16 @@ def run(job,root,dll):
             if use_amp:
                 batch_rng=torch.cuda.get_rng_state()
             totals=torch.zeros(5,dtype=torch.float64,device=device)
-            for micro in range(accumulation):
-                batch=torch.randint(train,(min(train,8),),device=device)
+            for micro in range(line_steps):
+                if multi:
+                    line_idx = training[micro % len(training)]
+                    input_t = tensor(line_features[line_idx])
+                    target_t = tensor(observations[line_idx])
+                else:
+                    batch=torch.randint(train,(min(train,8),),device=device)
+                    input_t, target_t = real_t, obs_t
                 with torch.amp.autocast(device_type=device.type,enabled=use_amp):
-                    raw_model=net(real_t)
+                    raw_model=net(input_t)
                     raw_data=net(x[batch]) if not physics_only else None
                 with torch.amp.autocast(device_type=device.type,enabled=False):
                     mu_r,_=split_head_t(raw_model.float())
@@ -1886,7 +1946,7 @@ def run(job,root,dll):
                         forward=NativeForward.apply(result,kernel,mask,dll,ch_mode,n,m)
                     else:
                         forward=torch.einsum("cm,cnm->cn",result,matrices)
-                    physics=(((forward-obs_t)/scale_y_t)**2).mean()
+                    physics=(((forward-target_t)/scale_y_t)**2).mean()
                     if ftg_in:
                         ftg_pred_t=torch.einsum("m,knm->kn",result[0],ftg_G_t)
                         physics=physics+(((ftg_pred_t-ftg_obs_t)/ftg_sigma_t)**2).mean()
@@ -1915,12 +1975,12 @@ def run(job,root,dll):
                     loss=data+physics*plan["physics"]+smooth*plan["smooth"]+cross*plan["cross"]
                 if not torch.isfinite(loss):raise ValueError("损失发散，请降低学习率")
                 totals+=torch.stack([v.detach().double().reshape(()) for v in (loss,data,physics,smooth,cross)])
-                objective=loss/accumulation
+                objective=loss/line_steps
                 if scaler is not None and use_amp:
                     scaler.scale(objective).backward()
                 else:
                     objective.backward()
-            loss,data,physics,smooth,cross=totals/accumulation
+            loss,data,physics,smooth,cross=totals/line_steps
             if scaler is not None and use_amp:
                 scaler.unscale_(opt)
                 torch.nn.utils.clip_grad_norm_(net.parameters(),1.)
@@ -1944,7 +2004,17 @@ def run(job,root,dll):
             net.eval()
             with torch.no_grad():
                 val_n=max(0,size-train)
-                if val_n:
+                if multi:
+                    val_n = len(validation)
+                    losses = []
+                    for i in validation:
+                        model = decode_np(net(tensor(line_features[i])).cpu().numpy())[0]
+                        residual = fwd_np(model[None])[0] - observations[i]
+                        losses.append(float(np.mean((residual / scale_y)**2)))
+                    val_f = sum(losses) / val_n
+                    if not math.isfinite(val_f):
+                        raise ValueError("跨线验证损失非有限数")
+                elif val_n:
                     val_sum=0.0;denom_sum=0.0
                     for s in range(train,size,16):
                         mv,_=split_head_t(net(x[s:s+16]).float())
@@ -1960,7 +2030,7 @@ def run(job,root,dll):
             step_lr=float(opt.param_groups[0]["lr"])
             history.append(loss.item())
             if sched is not None:
-                if sched_name=="plateau":sched.step(val_f if size>train else loss.item())
+                if sched_name=="plateau":sched.step(val_f if val_n else loss.item())
                 else:sched.step()
             cur_lr=float(opt.param_groups[0]["lr"])
             if val_n and not patience and val_f<best_val:
@@ -2111,6 +2181,15 @@ def run(job,root,dll):
         onnxSha256=file_sha256(root_model) if job["action"] in ("export","onnx") else None,
         onnxStale=False if job["action"]=="export" else (bool(root_model.is_file()) if is_weight_update else prev_stale),
     )
+    if multi:
+        model_meta["lineMetrics"] = [dict(row, rmse=rmse) for row, rmse in zip(audit, [error.tolist(), *with_batch])]
+        group_metrics = []
+        for group in dict.fromkeys(row["groupId"] for row in audit):
+            members = [r for r in model_meta["lineMetrics"] if r["groupId"] == group]
+            pooled = np.sqrt(np.mean(np.square([r["rmse"] for r in members]), axis=0))
+            group_metrics.append(dict(groupId=group, split=members[0]["split"], count=len(members), rmse=pooled.tolist()))
+        model_meta["groupMetrics"] = group_metrics
+        model_meta["validationMetric"] = "observation MSE normalized by primary training line RMS"
     if job["action"] in ("train","trial","resume","tune") and not hetero and cal_file.is_file():
         try:cal_file.unlink()
         except OSError:pass

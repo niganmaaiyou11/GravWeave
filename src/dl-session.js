@@ -97,6 +97,7 @@ function finishLearningRun(state,reason=""){
   sessionRuns.unshift({...record,state,reason,version:"0.3.0-beta",finished:new Date().toISOString(),
     plan:structuredClone(plan),grid:pending.input,epoch:meta?.epoch,bestEpoch:meta?.bestEpoch,lastEpoch:meta?.lastEpoch,loadedEpoch:meta?.loadedEpoch,errors:meta?.errors,
     defaults:{dataLoss:plan.dataLoss||"mse",optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none",lossScale:plan.lossScale??1},
+    lineMetrics:meta?.modelMeta?.lineMetrics,groupMetrics:meta?.modelMeta?.groupMetrics,
     solver:envInfo?.packages?.torch?.version,device:meta?.device,weights:meta?.modelMeta?.weightsSha256,
     resultSha256:meta?.resultSha256,iou:meta?.iou,output:ok?"Learning/"+record.slot+(fault?"/fault.npz":"/result.bin"):null});
   post("recordRun",{record:sessionRuns[0]});
@@ -148,6 +149,7 @@ function missingInputs(r){
     if(p.target!=="mag"&&!c.grav)reasons.push("缺重力观测");
     if(p.target!=="grav"&&!c.mag)reasons.push("缺磁力观测");
   }
+  if(p.lineSplit?.some(row=>!c.lines?.some(line=>line.id===row.id)))reasons.push("跨线划分中的测线缺失");
   if(p.useBoreholes&&!c.holes)reasons.push("缺钻孔约束");
   const visit=list=>list.forEach(n=>{if(n.kind==="group")visit(n.sub.nodes);if(n.kind==="custom"&&!verifiedPlugins.has(n.plugin))reasons.push("需授权自定义层")});
   visit(p.nodes);

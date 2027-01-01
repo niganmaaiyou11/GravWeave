@@ -166,3 +166,12 @@ footer{flex-wrap:wrap}
 #stepDetail{color:var(--muted)}
 #plot:focus-visible{outline:2px solid var(--accent)}
 #plot text{font-size:12px}
+
+#lineDialog{width:min(720px,94vw);max-height:92vh;overflow:auto}
+#lineDialog p{line-height:1.6}
+#lineDialog .lineScroll{max-height:42vh;overflow:auto;border:1px solid var(--line)}
+#lineDialog .cmpTable{width:100%;text-align:left}
+#lineDialog th{position:sticky;top:0;background:var(--paper)}
+#lineDialog td{overflow-wrap:anywhere;white-space:normal}
+#lineDialog input{width:100%;min-width:8em}
+#lineDialog small{display:block;line-height:1.6}

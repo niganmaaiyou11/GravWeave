@@ -129,7 +129,7 @@ function estimateBudget(){
       params+=p;sizes.set(node.id,out);
     }
   }catch{}
-  const samples=Math.max(0,+plan.samples||0),batch=Math.min(Math.max(1,Math.floor(samples*.75)),8);
+  const samples=plan.lineSplit?.length||Math.max(0,+plan.samples||0),batch=plan.lineSplit?1:Math.min(Math.max(1,Math.floor(samples*.75)),8);
   const widths=(flatMid||plan.nodes.slice(1,-2)).reduce((s,node)=>s+(+node.width||8),0);
   const paramsB=params*4,optB=paramsB*3,actB=m*Math.max(widths,inCh)*batch*8;
   const matCh=mode==="mvi"?3:c;
@@ -565,6 +565,7 @@ function render(){
   const b=estimateBudget();
   const valid=plan.volume?(plan.ftgInput||info.stations):plan.target==="both"?info.gravity&&info.magnetic:plan.target==="grav"?info.gravity:info.magnetic;
   $("checks").textContent=(issue?"○ "+issue+(lastErr?.nodeId?"（点击定位）":""):"● 连线完整")+"　"+(plan.ftgInput?"运行时选择 11 列 FTG CSV":valid?"● 有观测":"○ 请先导入观测")+"　峰值约 "+(b?b.hostPeakMiB:0)+" MiB"+(b?.devicePeakMiB?" / GPU "+b.devicePeakMiB+" MiB":"")+(b?.overBudget?" (超预算)":"");
+  if(plan.lineSplit)$("checks").textContent+="　跨线物理训练 "+plan.lineSplit.length+" 条";
   $("checks").className=issue||!valid||b?.overBudget?"warn":"";
   $("checks").title=b?.advice?.length?b.advice.join("\n"):$("checks").textContent;
   $("alignFix").hidden=!(lastErr?.align&&findGlobal(lastErr.nodeId));
@@ -759,7 +760,7 @@ function drawTraining(){
     label(240,70,!history.length?"等待训练数据":!series.length?"请打开图例中的指标":validation?"未验证":"暂无有效指标");return;
   }
   const mode=$("plotScale").selectedIndex,log=mode!==1&&min>0;
-  $("scaleLabel").textContent=(validation?"验证集 MSE":"训练损失")+"　"+(log?"对数轴":mode!==1&&min<=0?"线性轴（含零或负值）":"线性轴");
+  $("scaleLabel").textContent=(validation?(plan.lineSplit?"验证线归一化 MSE":"验证集 MSE"):"训练损失")+"　"+(log?"对数轴":mode!==1&&min<=0?"线性轴（含零或负值）":"线性轴");
   if(windowSize>1)$("scaleLabel").textContent+="　后向均值 "+windowSize+" 步（缺口重置）";
   const scale=v=>log?Math.log10(v):v;
   let lo=scale(min),hi=scale(max);
@@ -873,6 +874,20 @@ function monitor(){
     const kindLbl=t.result.kind==="onnx"?"[ONNX] ":"[PyTorch] ";
     const tag=(meta.outputMode==="mvi"?" · MVI TMI RMSE "+meta.errors[0].toPrecision(3):"")+(meta.constraints?.count?(" · 固定"+meta.constraints.count+"格(误差"+meta.constraints.maxError.toExponential(0)+")"):"");
     el(area,"b",kindLbl+config.name+"　"+(t.grid.lineName||"")+"　"+meta.seconds.toFixed(1)+" s"+tag);
+    if(meta.modelMeta?.lineMetrics){
+      const table=el(area,"table");table.className="cmpTable";
+      const header=el(table,"tr");
+      for(const title of ["测线","用途","来源组",...t.grid.channels.map(k=>k==="grav"?"重力 RMSE / mGal":"磁力 RMSE / nT")])el(header,"th",title);
+      for(const r of meta.modelMeta.lineMetrics){
+        const row=el(table,"tr");
+        for(const v of [r.name,splitNames[r.split],r.groupId,...r.rmse.map(y=>y.toPrecision(5))])el(row,"td",v);
+      }
+      for(const r of meta.modelMeta.groupMetrics||[]){
+        const row=el(table,"tr");row.className="seedSummary";
+        for(const v of ["合计 "+r.count+" 条",splitNames[r.split],r.groupId,...r.rmse.map(y=>y.toPrecision(5))])el(row,"td",v);
+      }
+      el(area,"small","分线误差为观测回代 RMSE，仅评价数据拟合，不能据此判断地下物性精度。");
+    }
     if(meta.modelMeta?.weightsSha256||meta.modelMeta?.onnxSha256){
       const hs=meta.modelMeta.onnxSha256?"ONNX "+meta.modelMeta.onnxSha256.slice(0,8):"PT "+meta.modelMeta.weightsSha256.slice(0,8);
       el(area,"small",hs+" · 种子 "+(meta.trainingSeed??"未知")+" · 末步 "+(meta.lastEpoch??meta.epoch??"—")+" · 最佳验证 "+(meta.bestEpoch??"未记录")+" · 采用权重 "+(meta.loadedEpoch??"未知")+(meta.stoppedEarly?" · 早停":""));
@@ -1005,6 +1020,62 @@ function openSearchDialog(){
     startScan(candidates);
   };
 }
+let splitOwner=null;
+const splitNames={train:"训练",val:"验证",test:"测试"};
+function lineDialog(lines){
+  const owner=splitOwner;splitOwner=null;
+  if(!owner||owner!==current||busy)return;
+  if(!lines?.length)return workNotice("没有测线","请在主窗口打开工区");
+  const body=$("lineRows");body.replaceChildren();
+  const fields=lines.map(({id,name},i)=>{
+    const old=plan.lineSplit?.find(r=>r.id===id);
+    const tr=el(body,"tr");el(tr,"td",name+(i?"":"（主线）"));
+    const role=el(el(tr,"td"),"select");
+    for(const [k,v] of Object.entries({skip:"不使用",...splitNames}))role.add(new Option(v,k));
+    role.value=i?old?.split||"skip":"train";role.disabled=!i;
+    role.setAttribute("aria-label",name+" 用途");
+    const group=el(el(tr,"td"),"input");
+    group.value=old?.groupId||"";group.maxLength=80;group.placeholder="填写来源组";
+    group.setAttribute("aria-label",name+" 来源组");
+    return {id,role,group};
+  });
+  function checkRows(){
+    const groups=new Map(),rows=[];
+    let reason="";
+    for(const {id,role,group} of fields){
+      const split=role.value,groupId=group.value.trim();
+      group.disabled=split==="skip";
+      if(group.disabled)continue;
+      const key=groupId.toLowerCase();
+      if(!key)reason="请填写所选测线的来源组";
+      else if(groups.has(key)&&groups.get(key)!==split)reason="同一来源组不能跨集合";
+      groups.set(key,split);rows.push({id,split,groupId});
+    }
+    const count=k=>rows.filter(r=>r.split===k).length;
+    if(count("train")<2||!count("val"))reason="至少需要两条训练线和一条独立验证线";
+    if(rows.length>32)reason="最多选择 32 条测线";
+    $("lineSummary").textContent="训练 "+count("train")+"　验证 "+count("val")+"　测试 "+count("test")+"　"+reason;
+    $("lineApply").disabled=!!reason;
+    return rows;
+  }
+  body.oninput=body.onchange=checkRows;checkRows();
+  $("lineCancel").onclick=()=>$("lineDialog").close();
+  $("lineClear").onclick=()=>{
+    edit(()=>{delete plan.lineSplit;});$("lineDialog").close();status("已恢复单线，保留当前损失设置");
+  };
+  $("lineApply").onclick=()=>{
+    const rows=checkRows();
+    if($("lineApply").disabled||owner!==current)return;
+    if(plan.volume||plan.ftgInput||plan.seismicInput||plan.prior||plan.useBoreholes||plan.heteroscedastic||
+      (plan.outputMode||"scalar")!=="scalar"||plan.customLoss||(plan.dataLoss||"mse")!=="mse"||!(plan.physics>0)){
+      $("lineSummary").textContent="请选择二维标量输出、默认 MSE 和正物理权重，关闭先验、硬约束、附加特征及异方差。";
+      return;
+    }
+    edit(()=>{plan.lineSplit=rows;plan.pinn=true;});
+    $("lineDialog").close();status("跨线物理训练已启用，选择试跑或训练。当前共 "+rows.length+" 条测线");
+  };
+  $("lineDialog").showModal();
+}
 function run(task){
   if(busy)return;
   if(current.trial)return status("请先采用或放弃试跑权重");
@@ -1021,6 +1092,8 @@ function run(task){
       busy=true;render();status("请选择多工区 JSON 清单");
       return post("multiSurvey",{task,slot:current.slot,plan:structuredClone(plan)});
     }
+    if(plan.lineSplit&&!["train","resume","trial","infer","export"].includes(task))
+      throw Error("请在「跨测线训练划分」恢复单线后再执行此操作");
     if(task==="search")return openSearchDialog();
     if(task==="scan"){
       const candidates=[.5,1,2].map(f=>({...structuredClone(plan),lr:Math.min(.1,plan.lr*f),name:"学习率 "+Math.min(.1,plan.lr*f)}));
@@ -1051,7 +1124,7 @@ host.addEventListener("message",({data:d})=>{
   }
   if(d.event==="historyRecord"){receiveHistory(d);return;}
   if(d.event==="historyWarning"){$("runWarnings").textContent=d.text;status(d.text);return;}
-  if(d.event==="runContext"){runContext=d.context;if($("runsDialog").open)openRunList(false);return;}
+  if(d.event==="runContext"){runContext=d.context;if(splitOwner)lineDialog(runContext?.lines);if($("runsDialog").open)openRunList(false);return;}
   if(d.event==="ready"){
     info=d;$("line").textContent=d.line;$("hint").textContent=d.crs+"　"+(d.gravity?"重力已就绪  ":"")+(d.magnetic?"磁力已就绪  ":"")+"平面测点 "+d.stations+"　请先在主窗口导入相应观测";
     if(typeof gwTranslateDom==="function")gwTranslateDom(dlLang(),$("start"));
@@ -1208,7 +1281,7 @@ $("settings").onclick=()=>{if(current){inspect();render();}};
 bindLearningTools();bindSessions();bindCanvas();
 $("stop").onclick=()=>post("cancel");$("push").onclick=async()=>{
   if(busy||current.trial||!current.result)return;
-  const names=[current.grid.lineName,...(current.result.meta.batch||[]).map(v=>v.name||v.lineName||"批量测线")];
+  const names=current.result.meta.modelMeta?.lineMetrics?.map(r=>r.name)||[current.grid.lineName,...(current.result.meta.batch||[]).map(v=>v.name||v.lineName||"批量测线")];
   const result=current.result;
   if(await workNotice("写回反演结果","向来源工区新增 "+names.length+" 条独立测线？\n"+names.map(n=>"DL　"+current.result.config.name+"　"+n).join("\n"),"新增测线")&&!busy&&current?.result===result)
     post("push",{slot:current.slot,ticket:current.result.meta.ticket});
@@ -1216,6 +1289,7 @@ $("stop").onclick=()=>post("cancel");$("push").onclick=async()=>{
 for(const b of document.querySelectorAll("[data-run]"))b.onclick=()=>run(b.dataset.run);
 $("more").onchange=e=>{
   const v=e.target.value;e.target.value="";
+  if(v==="lineSplit"){splitOwner=current;return post("runContext");}
   if(v==="fault")return showFaultDialog();
   if(v==="import")post("import",{slot:current.slot});
   else if(v.includes("."))save(v);else if(v)run(v);
@@ -1223,7 +1297,7 @@ $("more").onchange=e=>{
 document.addEventListener("click",e=>{if(!e.target.closest("#menu")||e.target.matches("button"))$("menu").hidden=true;});
 document.onkeydown=e=>{
   if(e.key==="Escape")$("menu").hidden=true;
-  if(busy||!current||e.target.matches("input,select"))return;
+  if(busy||!current||$("lineDialog").open||e.target.matches("input,select"))return;
   const key=e.key.toLowerCase();
   if(e.ctrlKey&&["z","y"].includes(key)){e.preventDefault();historyStep(key==="z"?"undo":"redo");}
   if(e.key==="Delete"&&find(selected))edit(()=>remove(find(selected)));
