@@ -23,7 +23,7 @@ declare function routeAt(route:number[][],s:number):number[];
 type Line = {id?:string,polyOwner?:string,palette?:string,cbMode?:string,polyModel?:{vertices:number[][],faces:number[][],rho:number,mag:number[]}[],crs?:string,holes?:number[][],east?:number,north?:number,route?:number[][],dem3d?:{crs?:string,nx:number,ny:number,dx:number,dy:number,x0:number,y0:number,values:number[]},terrain:number[][],bodies:Body[],imaging?:ImageResult};
 declare function isoVertices(cfg:ImageResult["cfg"],values:number[],level:number,table:Int32Array):Float32Array;
 
-function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:number,n:number)=>void,saveHoles:(rows:number[][])=>void,moveVertex:(line:Line,body:number,index:number,delta:number[])=>void,measure:(points:number[][])=>string){
+function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:number,n:number)=>void,saveHoles:(rows:number[][])=>void,moveVertex:(line:Line,body:number,index:number,delta:number[])=>void,measure:(points:number[][])=>string,stationPick?:(x:number)=>void){
   const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
   renderer.setPixelRatio(window.devicePixelRatio);
   renderer.setClearColor(0xf4f7fb);
@@ -134,7 +134,21 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
   finish.id="finishArea";finish.textContent="闭合面积";clearPicks.textContent="清除";
   finish.hidden=clearPicks.hidden=true;
   legend.append(mode,level,info,projection,home,tool,finish,clearPicks,layers,readout);
+  if(stationPick){
+    // Embedded profile views expose navigation only and must not duplicate editor control IDs.
+    legend.replaceChildren(projection,home);
+    renderer.domElement.setAttribute("aria-label","测线三维建模体，点击模型定位测点");
+  }
   element.replaceChildren(renderer.domElement,compass,legend);
+  const station=new THREE.Group();
+  station.visible=false;
+  const guide=new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0,-1,0),new THREE.Vector3(0,1,0)
+  ]),new THREE.LineBasicMaterial({color:0x11768b,depthTest:false,depthWrite:false}));
+  const dot=new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]),
+    new THREE.PointsMaterial({size:8,sizeAttenuation:false,color:0xef8b19,depthTest:false,depthWrite:false}));
+  guide.renderOrder=200;dot.renderOrder=201;
+  station.add(guide,dot);scene.add(station);
   const ray=new THREE.Raycaster();
   let mouse=[0,0],previous="",activeLine="",activeData:Line;
   const isEdit=()=>["E","N","Z"].includes(tool.value);
@@ -262,6 +276,17 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
       pickLayer(z,nz);return;
     }
     const hit=ray.intersectObjects(geometry.children,false).find(o=>o.object instanceof THREE.Mesh);
+    if(stationPick){
+      if(e.button!==0)return;
+      if(hit){stationPick(hit.point.x);return;}
+      const line=geometry.children[0];
+      if(line instanceof THREE.Line){
+        ray.params.Line.threshold=camera.position.distanceTo(controls.target)*.009;
+        const ground=ray.intersectObject(line,false)[0];
+        if(ground)stationPick(ground.point.x);
+      }
+      return;
+    }
     if(hit&&Number.isInteger(hit.object.userData.body))select(hit.object.userData.body);
   });
   let hadPoly=false,lastMode="",lastLine:Line|undefined;
@@ -269,6 +294,7 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
     const w=element.clientWidth,h=element.clientHeight;
     if(!w||!h)return;
     if(activeData!==data)endDrag(false);
+    if(activeData!==data||mode.value!=="model")station.visible=false;
     activeData=data;
     repaint=()=>render(data,property,selection);
     const image=data.imaging&&data.imaging.cfg.ny>1?data.imaging:undefined;
@@ -484,6 +510,8 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
         geometry.add(mesh,outline);
       });
       const bounds=new THREE.Box3().setFromObject(geometry);
+      guide.position.y=(bounds.max.y+bounds.min.y)/2;
+      guide.scale.y=Math.max((bounds.max.y-bounds.min.y)*.55,span*.04);
       const grid=new THREE.GridHelper(span*1.15,16,0x92a7be,night?0x37404a:0xd6dfe9);
       grid.position.set((x1+x0)/2,bounds.min.y-span*.045,0);
       geometry.add(grid);
@@ -501,6 +529,13 @@ function volumeView(element:HTMLElement, select:(i:number)=>void,pickLayer:(i:nu
     camera.updateProjectionMatrix();draw();
   };
   return Object.assign(render,{
+    station(x:number|null,z:number){
+      const show=mode.value==="model"&&x!==null&&Number.isFinite(x)&&Number.isFinite(z);
+      if(show===station.visible&&(!show||(station.position.x===x&&dot.position.y===z)))return;
+      station.visible=show;
+      if(show&&x!==null){station.position.x=x;dot.position.y=z;}
+      draw();
+    },
     capture(id:string){
       if(activeData?.id!==id)return null;
       return {position:camera.position.toArray(),target:controls.target.toArray(),near:camera.near,far:camera.far,mode:mode.value};

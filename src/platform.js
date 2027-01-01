@@ -1375,6 +1375,49 @@ function seismicStationPanel({index,state,reg},canvas,note){
   }
   return {draw,read,cancel};
 }
+function stationPropertyPanel(frame,result,range,right){
+  const {nx,nz,x0,dx,dz,top,kind}=result.cfg,{channel}=frame.opts,values=result.values[channel];
+  const [xmin,xmax]=range,left=56,bottom=225,y0=40;
+  const unit=channel==="grav"?"kg/m³":kind==="M"?"A/m":"SI";
+  const X=x=>left+(x-xmin)*(right-left)/(xmax-xmin);
+  frame.panel={left,right,top:y0,bottom,X,xmin,xmax,yAt:f=>top-f*nz*dz};
+  const canvas=frame.img,scale=Math.max(2,Math.min(4,devicePixelRatio*canvas.clientWidth/600));
+  canvas.width=Math.round(scale*600);canvas.height=Math.round(scale*270);
+  const ctx=canvas.getContext("2d");ctx.scale(canvas.width/600,canvas.height/270);
+  ctx.fillStyle="white";ctx.fillRect(0,0,600,270);
+  ctx.fillStyle="#202932";ctx.font='12px "Microsoft YaHei UI",sans-serif';
+  ctx.fillText("高程 / m",8,21);ctx.fillText("物性 / "+unit,420,21);
+  ctx.textAlign="right";
+  for(let j=0;j<=4;j++)ctx.fillText(fmt(top-j*nz*dz/4,2),left-5,y0+j*(bottom-y0)/4+4,49);
+  ctx.textAlign="center";
+  for(let j=0;j<=5;j++)ctx.fillText(fmt(xmin+j*(xmax-xmin)/5,2),left+j*(right-left)/5,242,78);
+  ctx.fillText("测线距离 / m",(left+right)/2,261);
+  const limit=Math.max(...limits(values).map(Math.abs))||1;
+  ctx.fillStyle=scaleGradient(ctx,y0,bottom);ctx.fillRect(right+8,y0,7,bottom-y0);
+  ctx.fillStyle="#202932";ctx.textAlign="left";
+  for(const v of [-1,0,1])ctx.fillText(String(+(v*limit).toPrecision(3)),right+18,y0+4+(1-v)*(bottom-y0)/2,580-right);
+  const raster=document.createElement("canvas");raster.width=nx;raster.height=nz;
+  const rc=raster.getContext("2d"),image=rc.createImageData(nx,nz);
+  const ramp=document.createElement("canvas");ramp.width=1;ramp.height=257;
+  const c=ramp.getContext("2d");c.fillStyle=scaleGradient(c,0,257);c.fillRect(0,0,1,257);
+  const colors=c.getImageData(0,0,1,257).data;
+  values.forEach((v,i)=>{
+    if(excluded(result.cfg,i))return;
+    const pos=4*Math.round(128*(1-v/limit));
+    image.data.set(colors.subarray(pos,pos+4),4*i);
+  });
+  rc.putImageData(image,0,0);
+  ctx.save();ctx.beginPath();ctx.rect(left,y0,right-left,bottom-y0);ctx.clip();
+  ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(raster,X(x0),y0,X(x0+nx*dx)-X(x0),bottom-y0);
+  ctx.restore();ctx.strokeStyle="#c9c4b8";ctx.strokeRect(left,y0,right-left,bottom-y0);
+  frame.read=(x,z)=>{
+    const col=Math.floor((x-x0)/dx),row=Math.floor((top-z)/dz);
+    if(col<0||row<0||col>=nx||row>=nz)return "网格外";
+    const i=row*nx+col;
+    return "高程 "+fmt(z,2)+" m　"+(excluded(result.cfg,i)?"空气单元":values[i].toPrecision(5)+" "+unit);
+  };
+}
 function compareStations(key,withSeismic=false){
   const field=processed[key];
   check(field,"请先导入观测");
@@ -1404,14 +1447,30 @@ function compareStations(key,withSeismic=false){
     registration=GWJoint.connect(p.jointLink);
     check(registration.channels[key],"所选通道的单位或观测面不兼容，请先旁路相关处理");
   }catch(err){registration=null;reason=err.message}
-  const seismicIndex=layers.length;
+  const modelIndex=layers.length;
+  layers.push(["构造剖面","profile",{modelOnly:true,modelProperty:key==="grav"?"rho":p.kind}]);
+  const volumeIndex=layers.length;
+  layers.push(["三维建模体","volume",{}]);
+  const seismicIndex=registration?layers.length:-1;
   if(registration)layers.push(["地震剖面","seismic",{}]);
+  for(const channel of [key,other]){
+    for(const curve of processed[channel]?.curves||[]){
+      layers.push([seriesNames[channel]+" "+curveLabel(curve),"profile",{channel,curveSet:{main:curve,others:[]}}]);
+    }
+  }
+  const image=p.imaging;
+  if(image&&!image.stale&&image.cfg.ny===1&&!image.cfg.mvi){
+    for(const channel of image.cfg.channels)if(image.values?.[channel]){
+      layers.push([channel==="grav"?"反演密度差":image.cfg.kind==="M"?"反演磁化强度差":"反演磁化率差","property",{channel}]);
+    }
+  }
   const readout=document.createElement("output");readout.className="stationReadout";
   matrix.after(readout);
   $("dialog").style.width="1160px";
   const toolbar=document.createElement("div");toolbar.className="stationLayout";
-  toolbar.innerHTML='<select aria-label="分屏方式"><option value="four">四图</option><option value="side">左右对照</option><option value="stack">上下对照</option></select><select aria-label="第一图"></select><select aria-label="第二图"></select><label><input type="checkbox" checked>联动里程</label><label><input type="checkbox" checked>同步范围</label><label><input type="checkbox">统一色限</label>';
-  const [layout,first,second]=toolbar.querySelectorAll("select");
+  toolbar.innerHTML='<select aria-label="分屏方式"><option value="four">四图</option><option value="custom">自选四图</option><option value="side">左右对照</option><option value="stack">上下对照</option></select><select aria-label="第一图"></select><select aria-label="第二图"></select><select aria-label="第三图"></select><select aria-label="第四图"></select><label><input type="checkbox" checked>联动里程</label><label><input type="checkbox" checked>同步范围</label><label><input type="checkbox">统一色限</label>';
+  const [layout,...selectors]=toolbar.querySelectorAll("select");
+  const [first,second]=selectors;
   const [linked,syncRange,syncLimit]=toolbar.querySelectorAll("input");
   matrix.before(toolbar);
   const hint=document.createElement("p");hint.className="stationHint";toolbar.after(hint);
@@ -1422,12 +1481,46 @@ function compareStations(key,withSeismic=false){
       (r.model?"按已保存速度模型显示高程":"时间域，仅联动里程");
     toolbar.append(mkButton("地震对照",()=>{
       layout.value="stack";first.value="1";second.value=String(seismicIndex);focused=-1;active=1;
+      selectors[2].value="2";selectors[3].value="3";
       for(let j=0;j<ranges.length;j++)ranges[j]=[r.lo,r.hi];
       paint();
     }));
   }else if(p.jointLink||p.externalAssets?.length)hint.textContent="地震联动不可用　"+reason;
   else hint.hidden=true;
   const frames=[],ranges=layers.map(()=>extent.slice());
+  let scene=null,resizeScene=null;
+  const modelData={...p,polyModel:undefined,imaging:undefined};
+  const lineNote=document.createElement("output");lineNote.className="stationLinkInfo";matrix.before(lineNote);
+  const coordinate=x=>!p.terrainPlaceholder&&x>=p.terrain[0][0]&&x<=p.terrain.at(-1)[0]?terrainAt(x):null;
+  function scenePanel(frame){
+    if(!scene){
+      const noop=()=>{};
+      try{
+        scene=libs.volumeView(frame.viewport,noop,noop,noop,noop,()=>"",x=>{
+          active=volumeIndex;
+          pick.selectedIndex=nearest(locations,x);
+          show();
+        });
+      }catch(e){frame.viewport.textContent="三维建模体需要 WebGL 2。"+e.message;return}
+      resizeScene=new ResizeObserver(()=>{
+        if(scene&&frame.viewport.isConnected&&!frame.box.hidden)scene(modelData,key==="grav"?"rho":p.kind,selected);
+      });
+      resizeScene.observe(frame.viewport);
+    }
+    scene(modelData,key==="grav"?"rho":p.kind,selected);
+  }
+  toolbar.append(mkButton("模型对照",()=>{
+    layout.value="custom";
+    [0,1,modelIndex,volumeIndex].forEach((v,i)=>selectors[i].value=String(v));
+    active=1;focused=-1;paint();
+  }));
+  const filled={};
+  for(const channel of [key,other]){
+    const obs=p.obs[channel];
+    filled[channel]=new Set(obs?.interpolatedX||[]);
+    if(obs?.missing==="interpolate")for(const r of obs.raw||[])if(r[1]==null)filled[channel].add(r[0]);
+  }
+  lineNote.title="● 曲线上已有的样点　○ 线性插值或已记录的导入补点　偏距为最近测点里程减光标里程";
   const compatibleLimit=main.unit===units[key];
   syncLimit.disabled=!compatibleLimit;
   if(!compatibleLimit)syncLimit.parentElement.title="单位不同，不能共用色限";
@@ -1436,6 +1529,25 @@ function compareStations(key,withSeismic=false){
   }));
   let active=0,focused=-1;
   function mark(x,y){
+    const z=coordinate(x),near=locations[nearest(locations,x)];
+    const summary=["里程 "+fmt(x,2)+" m","地表高程 "+(z==null?"—":fmt(z,2)+" m"),"最近测点 "+fmt(near,2)+" m","偏距 "+fmt(near-x,2)+" m"];
+    if(Number.isFinite(y)&&frames[active]?.read)summary.push(frames[active].read(x,y));
+    for(const [i,frame] of frames.entries()){
+      if(frame.box.hidden||(!linked.checked&&active!==i)||!frame.series)continue;
+      const {rows,unit,label}=frame.series;
+      if(!rows?.length||x<rows[0][0]||x>rows.at(-1)[0]){summary.push(label+" —");continue;}
+      frame.axis??=rows.map(r=>r[0]);
+      const j=nearest(frame.axis,x),exact=rows[j][0]===x;
+      const value=exact?rows[j][1]:interpolate(rows,x);
+      const sample=exact&&(i===2||!filled[frame.opts.channel||key].has(x));
+      summary.push(label+" "+(sample?"● ":"○ ")+fmt(value,5)+" "+unit);
+    }
+    lineNote.textContent=summary.join("　");
+    if(scene&&!frames[volumeIndex].box.hidden){
+      const visible=z!=null&&(linked.checked||active===volumeIndex);
+      scene.station(visible?x:null,z??0);
+      frames[volumeIndex].note.textContent=(visible?"里程 "+fmt(x,2)+" m　":"")+"沿走向示意，点击实体定位，拖动旋转，滚轮缩放";
+    }
     if(section){
       section.read(x,y,linked.checked||active===seismicIndex);
     }
@@ -1456,16 +1568,27 @@ function compareStations(key,withSeismic=false){
     paint();
   }
   layers.forEach(([title,type,opts],i)=>{
-    first.add(new Option(title,String(i)));second.add(new Option(title,String(i)));
+    for(const select of selectors)select.add(new Option(title,String(i)));
     const box=document.createElement("div");box.className="stationPanel";matrix.append(box);
     const head=mkButton(title+(i===1?" · "+curveLabel(main):""),()=>{
       focused=focused===i?-1:i;active=i;paint();
     });
     head.title="聚焦此图或返回分屏";box.append(head);
     const frame={box,type,opts};frames.push(frame);
+    if(type==="volume"){
+      frame.viewport=reportElement(box,"div","","stationVolume");
+      frame.note=reportElement(box,"small","");
+      return;
+    }
+    const curve=opts.curveSet?.main;
+    if(curve||i<maps.length){
+      const rows=curve?.rows??Array.from(maps[i]);
+      frame.series={rows,unit:curve?.unit??(i===1?main.unit:units[i===4?other:key]),label:title};
+
+    }
     if(type==="res"&&!profile.delta[key]){reportElement(box,"p","当前目标不可直接与预测值比较");return}
     const wrap=document.createElement("div");wrap.className="stationPlot";
-    const img=document.createElement(type==="seismic"?"canvas":"img");img.alt=title;img.draggable=false;
+    const img=document.createElement(type==="seismic"||type==="property"?"canvas":"img");img.alt=title;img.draggable=false;
     img.setAttribute("aria-label",title);
     const cursor=document.createElement("i");cursor.hidden=true;
     wrap.append(img,cursor);box.append(wrap);Object.assign(frame,{img,cursor});
@@ -1485,52 +1608,76 @@ function compareStations(key,withSeismic=false){
       mark(x,y>=a.top&&y<=a.bottom?a.yAt?.((y-a.top)/(a.bottom-a.top)):undefined);
     };
     wrap.onpointerleave=()=>mark(Number(pick.value));
-    wrap.onclick=e=>{active=i;pick.selectedIndex=nearest(locations,locate(e));show()};
+    wrap.onclick=e=>{
+      const b=wrap.getBoundingClientRect(),px=(e.clientX-b.left)*600/b.width;
+      if(!frame.panel||px<frame.panel.left||px>frame.panel.right)return;
+      active=i;pick.selectedIndex=nearest(locations,locate(e));show();
+    };
     wrap.onwheel=e=>{
       if(!e.ctrlKey)return;
       e.preventDefault();zoom(i,e.deltaY<0?.8:1.25,locate(e));
     };
   });
-  second.value="1";
+  selectors.forEach((el,i)=>{el.value=String(i)});
   if(withSeismic&&registration){
     layout.value="stack";first.value="1";second.value=String(seismicIndex);
     for(let i=0;i<ranges.length;i++)ranges[i]=[registration.reg.lo,registration.reg.hi];
   }
   function paint(){
-    const four=layout.value==="four",pair=[+first.value,+second.value];
+    const four=layout.value==="four",custom=layout.value==="custom";
+    const pair=four?[0,1,2,3]:selectors.slice(0,custom?4:2).map(el=>+el.value);
     if(focused!==-1)active=focused;
     else if(four?active>=4:!pair.includes(active))active=four?0:pair[0];
-    first.hidden=second.hidden=four;
-    const mixed=!four&&pair.some(i=>i>=4);
-    syncLimit.disabled=!compatibleLimit||mixed;
-    syncLimit.parentElement.title=syncLimit.disabled?"不同单位或地震振幅不能共用色限":"";
+    selectors.forEach((el,i)=>el.hidden=four||(!custom&&i>1));
+    const comparable=pair.every(i=>frames[i].series&&frames[i].series.unit===frames[pair[0]].series?.unit&&
+      (frames[i].opts.channel||key)===(frames[pair[0]].opts.channel||key));
+    syncLimit.disabled=four?!compatibleLimit:!comparable;
     if(syncLimit.disabled)syncLimit.checked=false;
+    const sharedLimit=syncLimit.checked?pair.reduce((peak,i)=>{
+      for(const [,v] of frames[i].series?.rows||[])peak=Math.max(peak,Math.abs(v));
+      return peak;
+    },pair.includes(1)?shared:1e-12):0;
+    syncLimit.parentElement.title=syncLimit.disabled?"仅同通道、同单位的曲线支持统一色限":"";
     readout.textContent="";
     section?.cancel();
     matrix.dataset.focus=String(focused!==-1);
-    matrix.dataset.layout=focused!==-1?"stack":layout.value;
+    matrix.dataset.layout=focused!==-1?"stack":custom?"four":layout.value;
     frames.forEach((frame,i)=>{
       const {box,img,type,opts}=frame;
       box.hidden=focused!==-1?focused!==i:four?i>=4:!pair.includes(i);
       box.style.order=four?i:pair.indexOf(i);
-      if(box.hidden||!img)return;
-      if(type==="seismic")return;
+      if(box.hidden)return;
+      if(type==="volume"){scenePanel(frame);return}
+      if(!img||type==="seismic"||type==="property")return;
       img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(vector(type,{channel:key,...opts,
-        isolated:true,model:false,width:600,rowHeight:260,trim:true,distanceRange:ranges[i],
-        sharedLimit:syncLimit.checked?shared:0,onPanel:panel=>frame.panel=panel}));
+        isolated:true,model:!!opts.modelOnly,width:600,rowHeight:260,trim:true,distanceRange:ranges[i],
+        sharedLimit,onPanel:panel=>frame.panel=panel}));
     });
-    if(section&&!frames[seismicIndex].box.hidden){
-      const peer=frames.find(f=>!f.box.hidden&&f.type!=="seismic"&&f.panel);
-      section.draw(frames[seismicIndex],ranges[seismicIndex],peer?.panel.right??530);
-    }
+    const right=frames.find(f=>!f.box.hidden&&f.img?.tagName==="IMG"&&f.panel)?.panel.right??530;
+    for(const i of pair)if(frames[i].type==="property"&&!frames[i].box.hidden)stationPropertyPanel(frames[i],image,ranges[i],right);
+    if(section&&!frames[seismicIndex].box.hidden)section.draw(frames[seismicIndex],ranges[seismicIndex],right);
+    for(const el of selectors)el.dataset.last=el.value;
     mark(Number(pick.value));
   }
   toolbar.onchange=e=>{
-    if(e.target===syncRange&&syncRange.checked)for(let j=0;j<ranges.length;j++)ranges[j]=ranges[active].slice();
+    if(e.target===syncRange&&syncRange.checked){
+      const reference=active===volumeIndex?frames.findIndex(f=>!f.box.hidden&&f.panel):active;
+      for(let j=0;j<ranges.length;j++)ranges[j]=ranges[Math.max(0,reference)].slice();
+    }
     if(e.target.matches("select")){
       focused=-1;
-      if(first.value===second.value)(e.target===first?second:first).value=String((Number(first.value)+1)%layers.length);
-      active=+first.value;
+      const used=new Set();
+      const changed=selectors.includes(e.target)?e.target:null;
+      for(const el of [changed,...selectors.filter(s=>s!==changed)]){
+        if(!el)continue;
+        if(used.has(el.value)){
+          const previous=changed?.dataset.last;
+          el.value=previous&&!selectors.some(s=>s.value===previous)?previous:
+            String(layers.findIndex((_,i)=>!selectors.some(s=>+s.value===i)));
+        }
+        used.add(el.value);
+      }
+      active=+(changed??first).value;
     }
     paint();
   };
@@ -1543,6 +1690,7 @@ function compareStations(key,withSeismic=false){
     $("dialog").removeEventListener("close",closeComparison);
     $("dialog").removeEventListener("cancel",exitFocus);
     section?.cancel();
+    resizeScene?.disconnect();scene?.dispose();scene=null;
   }
   $("dialog").addEventListener("close",closeComparison);
   paint();
@@ -1767,6 +1915,7 @@ let renderVolume=null;
 function syncViews(x){
   if(!p||!profile)return;
   const i=x==null?null:nearest(p.terrain.map(r=>r[0]),x);
+  if(renderVolume&&auxViews.volume?.clientWidth)renderVolume.station(p.terrainPlaceholder?null:x,x==null?0:terrainAt(x));
   if(!$("drawer").hidden&&sheet==="data"){
     const highlighted=$("drawer").querySelector("tr.highlight");
     const row=i==null?null:$("drawer").querySelector('tr[data-index="'+profile.indices.get(p.terrain[i][0])+'"]');
@@ -1804,6 +1953,7 @@ function renderAux(id,node){
       },recordVolumeMeasurement);
       renderVolume(p,propertyKeys()[0],selected);
       GWWorkspaceView.restoreCamera();
+      renderVolume.station(p.terrainPlaceholder?null:cursorX,cursorX==null?0:terrainAt(cursorX));
     }catch(e){node.textContent="三维视图需要 WebGL 2。"+e.message;}
     return;
   }

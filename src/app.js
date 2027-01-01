@@ -985,7 +985,7 @@ function geology(ctx,panel,exporting){
       ctx.strokeStyle=ctx.dark?"#796f61":"#b5a68f";ctx.lineWidth=.8;ctx.stroke();
     }
   }
-  const prop=propertyKeys()[0];
+  const prop=panel.property??propertyKeys()[0];
   p.bodies.forEach((body,i)=>{
     const pts=drag?.points&&i===selected?drag.points:body.points;
     path(ctx,pts,X,Y);ctx.closePath();
@@ -1145,6 +1145,7 @@ function profileOverlays(layer){
     return overlays.filter(c=>c.unit===unit);
 }
 function plotChannels(requested,options){
+  if(options?.modelOnly)return [];
   if(requested==="res")return (options?.channel?[options.channel]:keys()).filter(k=>profile.delta[k]);
   return options?.channel?[options.channel]:keys();
 }
@@ -1245,10 +1246,10 @@ function draw(canvas=$("chart"),requested=view,options={}){
       top=Math.max(top,profileLegend(ctx,entries,start,w,27+titleW+ctx.measureText(detail).width));
     }
     const Y=z=>bottom-(z-zlo)/(zhi-zlo)*(bottom-top);
-    const panel={key,left,right,top,bottom,X,Y,zlo,zhi,xmin,xmax};
+    const panel={key,left,right,top,bottom,X,Y,zlo,zhi,xmin,xmax,property:options.modelProperty};
     list.push(panel);
     options.onPanel?.(panel);
-    let stats=model?(p.guide&&visible.guide?"F1 倾角 45°　":"")+trDraw("按"+props[propertyKeys()[0]]+"着色"):
+    let stats=model?(p.guide&&visible.guide?"F1 倾角 45°　":"")+trDraw("按"+props[panel.property??propertyKeys()[0]]+"着色"):
       (data?fmt(min,4)+"  ~  "+fmt(max,4)+" "+unit:"");
     if(!model&&gridView&&grid)stats=stretchLabels[gridStretch()]+"   "+stats;
     if(!model&&profile.delta[key]&&!gridView)stats="RMSE  "+profile.delta[key].rmse.toPrecision(4)+" "+unit+"    "+stats;
