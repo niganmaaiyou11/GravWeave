@@ -82,6 +82,10 @@ function boundCode(cfg,key,value){
   const [low,high]=cfg.bounds[key],eps=(high-low)*1e-8;
   return value<=low+eps?-1:value>=high-eps?1:0;
 }
+function stationRows(cfg,rows,key){
+  if(!cfg.splitAt)return rows;
+  return key==="grav"?rows.slice(0,cfg.splitAt):rows.slice(cfg.splitAt);
+}
 function readPcg(cfg,rows,blocks){
   const size=cfg.nx*cfg.ny*cfg.nz,n=rows.length;
   const values={},predictions={},coverage={},errors={},diagnostics={},doi={};
@@ -101,8 +105,9 @@ function readPcg(cfg,rows,blocks){
     }
     values[k]=Array.from(b.subarray(4,4+size));
     coverage[k]=Array.from(b.subarray(4+size,4+2*size));
-    predictions[k]=Array.from(b.subarray(4+2*size,first));
-    errors[k]=Math.sqrt(rows.reduce((sum,r,i)=>sum+(r[k]-predictions[k][i])**2,0)/n);
+    const stations=stationRows(cfg,rows,k);
+    predictions[k]=Array.from(b.subarray(4+2*size,4+2*size+stations.length));
+    errors[k]=Math.sqrt(stations.reduce((sum,r,i)=>sum+(r[k]-predictions[k][i])**2,0)/stations.length);
     length=Math.max(length,trace.length);
   }
   const history=Array.from({length},(_,i)=>cfg.channels.reduce((sum,k)=>{
@@ -117,11 +122,12 @@ function readPcg(cfg,rows,blocks){
 function jointScore(result,alpha){
   const scores=result.cfg.channels.map(k=>{
     let sum=0;
-    result.rows.forEach((r,i)=>{
+    const stations=stationRows(result.cfg,result.rows,k);
+    stations.forEach((r,i)=>{
       const v=(r[k]-result.predictions[k][i])/observationSigma(result.cfg,k,r[k]);
       sum+=v*v;
     });
-    return sum/result.rows.length;
+    return sum/stations.length;
   });
   const ok=result.cfg.channels.every(k=>result.diagnostics[k].converged);
   const chi=(scores[0]+scores[1])/2;
@@ -158,8 +164,9 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
       cfg.tolerance,cfg.choose==="morozov"?3:cfg.choose==="gcv"?2:Number(cfg.choose==="auto"),cfg.kind==="M" ? .1 : .005,cfg.refG,cfg.refM,Number(previous)+(cfg.doi&&cfg.solver==="bounded"?1024:0)+(cfg.jointVector?512:cfg.componentBounds?256:0)+(cfg.probes===64?128:cfg.probes===32?64:0)+(cfg.pgi?32:0)+(cfg.air?2:0)+(cfg.noise?4:0)+(cfg.backend==="cuda"?16:cfg.backend==="cpu"?8:0),...kernel];
     const corrected=rows.map(r=>({...r}));
     for(const [i,k] of ["grav","mag"].entries())for(const r of corrected){
-      if(channels.includes(k))r[k]-=source.offset?.[i]||0;
-      data.push(channels.includes(k)?r[k]:0);
+      const present=channels.includes(k)&&(!cfg.splitAt||Object.hasOwn(r,k));
+      if(present)r[k]-=source.offset?.[i]||0;
+      data.push(present?r[k]:0);
     }
     if(previous)for(const k of ["grav","mag"])for(let i=0;i<size;i++)
       data.push(channels.includes(k)?prior[k][i]:0);
@@ -167,7 +174,7 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
     if(cfg.noise){
       data.push(cfg.noise.target);
       for(const key of ["grav","mag"])for(const r of corrected)
-        data.push(channels.includes(key)?observationSigma(cfg,key,r[key]):1);
+        data.push(channels.includes(key)&&Object.hasOwn(r,key)?observationSigma(cfg,key,r[key]):1);
     }
     if(cfg.solver==="bounded")data.push(...cfg.bounds.grav,...cfg.bounds.mag);
     if(cfg.solver==="bounded"&&(cfg.focus||cfg.coupling||cfg.pins||cfg.pgi)){
@@ -185,6 +192,12 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
       if(cfg.reference==="vector")for(const c of source.imaging.components)for(const v of c)data.push(v);
       if(cfg.jointVector)data.push(...cfg.densityBounds,...cfg.componentBounds,cfg.coupling);
       else if(cfg.componentBounds)data.push(...cfg.componentBounds);
+    }
+    if(cfg.splitAt){
+      check(ny===1&&mask===3&&!cfg.mvi&&Number.isInteger(cfg.splitAt)&&cfg.splitAt>=4&&rows.length-cfg.splitAt>=4&&
+        rows.every((r,i)=>Number.isFinite(r[i<cfg.splitAt?"grav":"mag"])),"独立站位分组无效");
+      data[13]+=2048;
+      data.push(cfg.splitAt);
     }
     const count=4+2*size+rows.length+4*(iterations+1)+28+(cfg.doi?size+3:cfg.mvi?3*size:0);
     let scan=null,cachedResult=null,cachedComponents=null;
@@ -277,7 +290,13 @@ function imageCsv(type){
   const s=p.imaging;check(s,"请先完成成像");
   const rows=[],keys=s.cfg.channels;
   const metricUnit=k=>s.cfg.noise?"σ":units[k];
-  if(type==="fit"){
+  if(type==="fit"&&s.cfg.splitAt){
+    rows.push("通道,单位,里程_m,高程_m,目标,预测,目标减预测,标准差,标准化残差");
+    for(const k of keys)stationRows(s.cfg,s.rows,k).forEach((r,i)=>{
+      const pred=s.predictions[k][i],diff=r[k]-pred,sigma=s.cfg.noise?observationSigma(s.cfg,k,r[k]):null;
+      rows.push([k,units[k],r.x,r.z,r[k],pred,diff,sigma??"",sigma?diff/sigma:""].join(","));
+    });
+  }else if(type==="fit"){
     rows.push((s.cfg.ny>1?"北_m,东_m":"里程_m")+",高程_m,"+keys.flatMap(k=>["目标","预测","目标减预测"].map(v=>v+"_"+units[k])).join(","));
     if(s.cfg.noise)rows[0]+=","+keys.flatMap(k=>[k+"_sigma_"+units[k],k+"_标准化残差"]).join(",");
     s.rows.forEach((r,i)=>{
@@ -365,6 +384,7 @@ function imageDiagnostics(){
   function note(value){
     const el=document.createElement("p");el.textContent=value;body.append(el);
   }
+  if(cfg.splitAt)note("各场独立站位：重力 "+cfg.splitAt+" 点，磁力 "+(s.rows.length-cfg.splitAt)+" 点。无插值。");
   if(Array.isArray(p.inversionLog)&&p.inversionLog.length){
     const details=document.createElement("details");body.append(details);
     const summary=document.createElement("summary");summary.textContent="本测线反演记录 · 最近 "+p.inversionLog.length+" 次";details.append(summary);
@@ -420,10 +440,17 @@ function imageDiagnostics(){
         for(const i of edges){
           const center=d.samples[i][0],btn=document.createElement("button");
           btn.textContent=seriesNames[key]+"　以 α="+Number(center.toPrecision(5))+" 为中心重扫全部所选场";
-          btn.onclick=()=>{
+          btn.onclick=async ()=>{
             if(p.imaging!==s||s.stale||imageProcess)return;
-            $("dialog").close();
-            startImage({...cfg,smooth:center},imagingInput(cfg.ny>1),cfg.nx*cfg.ny*cfg.nz*s.rows.length).catch(reportFailure);
+            try{
+              const rows=cfg.splitAt?independentVoxelInput().rows:imagingInput(cfg.ny>1);
+              if(cfg.splitAt)check(rows.length===s.rows.length&&rows.every((r,i)=>{
+                const key=i<cfg.splitAt?"grav":"mag",old=s.rows[i];
+                return r.x===old.x&&r.z===old.z&&r[key]-(p.offset?.[key==="grav"?0:1]||0)===old[key];
+              }),"测点或目标已变化，请重新设置异高反演");
+              $("dialog").close();
+              await startImage({...cfg,smooth:center},rows,cfg.nx*cfg.ny*cfg.nz*rows.length);
+            }catch(error){reportFailure(error);}
           };
           body.append(btn);
         }

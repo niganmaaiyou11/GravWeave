@@ -90,7 +90,7 @@ const GWDelivery=(()=>{
    const select=(o,keys)=>Object.fromEntries(keys.filter(k=>o?.[k]!==undefined).map(k=>[k,o[k]]));
    return {
      schema:"gravweave-imaging-review/1",stale:!!image.stale,
-     grid:select(cfg,["nx","ny","nz","x0","y0","top","dx","dy","dz","channels","kind"]),
+     grid:select(cfg,["nx","ny","nz","x0","y0","top","dx","dy","dz","channels","kind","splitAt"]),
      solver:select(cfg,["solver","backend","iterations","choose","smooth","tolerance","wx","wy","wz","reference","refG","refM","noise","bounds","fallbackFrom"]),
      training:dl?select(dl,["epoch","lastEpoch","loadedEpoch","bestEpoch","device","weightsSha256","stoppedEarly","optimizer","scheduler"]):null,
      errors:image.errors,history:image.history,fields:image.values,predictions:image.predictions,

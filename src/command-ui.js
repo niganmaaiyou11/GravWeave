@@ -132,6 +132,7 @@ const GWCommandUI=(()=>{
     "inversion.parameters.independent": ()=>GWJoint.independent(),
     "inversion.parameters.interface": ()=>parker(),
     "inversion.parameters.bounds": ()=>boundsDialog(),
+    "inversion.voxel.independent": ()=>imageWizard(false,true,true),
     "inversion.voxel.profile": ()=>imageWizard(false),
     "inversion.voxel.volume": ()=>imageWizard(true),
     "inversion.voxel.mvi": ()=>mviWizard(),
@@ -231,7 +232,9 @@ const GWCommandUI=(()=>{
     if(["data.channels.profile","processing.pipeline.curves","layout.data.profile"].includes(id)&&!layerKeys().length)return sources();
     if(["view.workspace.slice","inversion.results.imaging"].includes(id)&&!p.imaging)
       return need("尚未生成物性成像结果。请选择剖面或三维反演。","Run profile or volume inversion to create an image.",["inversion.voxel.profile","inversion.voxel.volume"]);
-    if(id==="inversion.parameters.independent"&&(!p.obs.grav||!p.obs.mag))
+    if(id==="inversion.voxel.independent"&&mode!=="both")
+      return line("请先切换至重磁联合模式。","Switch to joint gravity and magnetic mode.",[]);
+    if(["inversion.parameters.independent","inversion.voxel.independent"].includes(id)&&(!p.obs.grav||!p.obs.mag))
       return line("请先在同一测线载入重力和磁力观测。","Load gravity and magnetic data for this line.",importLines.slice(0,2));
     if(id==="inversion.results.compare"&&!p.jointRuns?.length)return need("暂无界面反演记录。请先运行异高重磁界面或地震约束反演。","Run a joint interface inversion first.",["inversion.parameters.independent","inversion.parameters.seismic"]);
     if(id==="inversion.iteration.adopt"&&inversion?.source!==p)return line("当前方案没有可采纳的反演结果。请先运行物性反演。","Run inversion on the current model first.",["inversion.parameters.fit"]);

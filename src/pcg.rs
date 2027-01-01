@@ -334,9 +334,22 @@ fn run(
     let m = nx * ny * nz;
     let end = 52 + 3 * n;
     let flags = a[13] as usize;
-    if flags & !2016 > 23 || flags & 192 == 192 || a[13] != flags as f64 {
+    if flags & !(2016 | 2048) > 23 || flags & 192 == 192 || a[13] != flags as f64 {
         return Err(-1);
     }
+    // A split profile packs gravity stations first and magnetics second.
+    // The final scalar is the split index. Each operator sees only its own rows.
+    let split = flags & 2048 != 0;
+    let (g, starts, lengths) = if split {
+        let (&cut, body) = g.split_last().ok_or(-1)?;
+        if mask != 3 || ny != 1 || cut.fract() != 0. || cut < 4. || cut + 4. > n as f64 {
+            return Err(-1);
+        }
+        let cut = cut as usize;
+        (body, [0, cut], [cut, n - cut])
+    } else {
+        (g, [0, 0], [n, n])
+    };
     let probes = match flags & 192 {
         64 => 32,
         128 => 64,
@@ -752,12 +765,19 @@ fn run(
         }
         return Ok(());
     }
+    let mut grids = [Vec::new(), Vec::new()];
     let mut refs = [Vec::new(), Vec::new()];
     let mut obs = [Vec::new(), Vec::new()];
     let mut sigmas = [Vec::new(), Vec::new()];
     for k in 0..2 {
         if mask & (1 << k) == 0 {
             continue;
+        }
+        let start = starts[k];
+        let stations = lengths[k];
+        if split && streaming {
+            grids[k].extend_from_slice(&g[..52]);
+            grids[k].extend_from_slice(&g[52 + 3 * start..52 + 3 * (start + stations)]);
         }
         let reference = if prev {
             active.iter().map(|&i| g[end + 2 * n + k * m + i]).collect()
@@ -767,17 +787,17 @@ fn run(
         let matrix = if streaming {
             &mut matrices[..]
         } else {
-            &mut matrices[k * m * n..(k + 1) * m * n]
+            &mut matrices[(k * n + start) * m..(k * n + start + stations) * m]
         };
         if masked && !streaming {
-            for row in 0..n {
+            for row in 0..stations {
                 for (j, &i) in active.iter().enumerate() {
                     matrix[row * active.len() + j] = matrix[row * m + i];
                 }
             }
         }
-        let mut observed = g[end + k * n..end + (k + 1) * n].to_vec();
-        let sigma_start = noise_start + 1 + k * n;
+        let mut observed = g[end + k * n + start..end + k * n + start + stations].to_vec();
+        let sigma_start = noise_start + 1 + k * n + start;
         if weighted {
             for (row, d) in observed.iter_mut().enumerate() {
                 let sigma = g[sigma_start + row];
@@ -791,9 +811,9 @@ fn run(
             }
         }
         let weights = if weighted {
-            g[sigma_start..sigma_start + n].to_vec()
+            g[sigma_start..sigma_start + stations].to_vec()
         } else {
-            vec![1.; n]
+            vec![1.; stations]
         };
         refs[k] = reference;
         obs[k] = observed;
@@ -805,20 +825,22 @@ fn run(
             continue;
         }
         let weights = &sigmas[k];
+        let station_grid = if split { &grids[k][..] } else { &g[..end] };
+        let offset = (k * n + starts[k]) * m;
         let matrix = if streaming {
             &[][..]
         } else {
-            &matrices[k * m * n..k * m * n + active.len() * n]
+            &matrices[offset..offset + active.len() * lengths[k]]
         };
         let problem = Problem {
             stream: if streaming {
                 Some(operator::Stream {
                     device: if flags & 16 != 0 {
-                        Some(cuda::Device::new(&g[..end], &active, &weights)?)
+                        Some(cuda::Device::new(station_grid, &active, weights)?)
                     } else {
                         None
                     },
-                    grid: &g[..end],
+                    grid: station_grid,
                     cells: &active,
                     sigma: &weights,
                     channel: k,
@@ -831,7 +853,7 @@ fn run(
             matrix: if streaming {
                 &[]
             } else {
-                &matrix[..active.len() * n]
+                &matrix[..active.len() * lengths[k]]
             },
             reference: &refs[k],
             observed: &obs[k],
@@ -873,7 +895,7 @@ fn run(
         Vec::new().into_iter()
     };
     for (k, problem) in problems {
-        let sigma_start = noise_start + 1 + k * n;
+        let sigma_start = noise_start + 1 + k * n + starts[k];
         let solve = |alpha: f64| {
             if bounded {
                 problem.bounded(alpha, steps, a[8], [g[base + 2 * k], g[base + 2 * k + 1]])
@@ -1033,6 +1055,34 @@ unsafe fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joint_unequal_stations_use_channel_means() {
+        let stop = AtomicI32::new(0);
+        let make = |n: usize| Problem {
+            matrix: &[1.; 8][..n],
+            reference: &[0.],
+            observed: &[2.; 8][..n],
+            scale: 1.,
+            depth: &[1.],
+            edges: &[],
+            stream: None,
+            chi_target: Some(0.),
+            cancel: &stop,
+        };
+        // Each channel minimizes ((x - 2)^2 + x^2) / 2, even after duplicating rows.
+        for (a, b) in [(4, 8), (8, 4)] {
+            let fields = [(0, make(a)), (1, make(b))];
+            let result = bounded::joint(
+                &fields, &[-5., 5., -5., 5., 0., 0.], &[], &[0], 1., 50, 1e-9,
+            ).unwrap();
+            for (solution, count) in result.iter().zip([a, b]) {
+                assert_eq!(solution.reason, 1);
+                assert_eq!(solution.predicted.len(), count);
+                assert!((solution.model[0] - 1.).abs() < 1e-9);
+            }
+        }
+    }
 
     #[test]
     fn analytic_reference_and_smoothing() {

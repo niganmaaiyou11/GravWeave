@@ -184,6 +184,7 @@ const GWCommands=(()=>{
     ["inversion.parameters.interface","单界面反演","Single-interface inversion","","","parker oldenburg","",""],
     ["inversion.parameters.bounds","反演约束","Inversion constraints","","","","",""],
     ["inversion.parameters.seismic","地震解释约束","Seismic constraints","","","","",""],
+    ["inversion.voxel.independent","异高重磁体元反演","Independent-height joint voxel inversion","","","独立站位 independent stations pcg","",""],
     ["inversion.voxel.profile","二维物性反演","2D property inversion","","","pcg gcv doi lbfgsb 二维成像 有界","",""],
     ["inversion.voxel.volume","三维体元反演","3D voxel inversion","","","pcg gcv doi lbfgsb 三维成像 有界","",""],
     ["inversion.voxel.mvi","磁化矢量反演","Magnetization vector inversion","","","MVI","",""],

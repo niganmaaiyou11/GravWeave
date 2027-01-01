@@ -218,11 +218,39 @@ function mviWizard(){
   $("arg15").onchange();
   $("arg3").onchange=()=>{$("arg4").value=$("arg3").value==="dem"?Math.ceil(limits(terrain.values)[1]):low-1;};
 }
-function imageWizard(volume,fast=true){
-  const rows=imagingInput(volume);
+function independentVoxelInput(){
+  const channels=["grav","mag"];
+  for(const [attr,datum] of [["crs",p.crs],["datum",p.verticalDatum]]){
+    const values=[datum,...channels.map(k=>p.obs[k]?.source?.mapping?.[attr])].filter(Boolean);
+    check(new Set(values).size<=1,"重磁水平或垂向基准不一致，请先转换");
+  }
+  check(channels.every(k=>processed[k]?.knownSurface&&!processed[k].continued&&processed[k].unit===units[k]),
+    "请载入重磁两个通道的原单位观测和真实测点高程，旁路延拓、归算及导数步骤");
+  const lo=Math.max(...channels.map(k=>processed[k].rows[0][0]));
+  const hi=Math.min(...channels.map(k=>processed[k].rows.at(-1)[0]));
+  check(hi>lo,"两场没有共同里程");
+  const rows=[],fields=[];
+  for(const key of channels){
+    const layer=processed[key],start=rows.length;
+    layer.rows.forEach(([x,value],i)=>{
+      if(x<lo||x>hi)return;
+      const z=layer.heights[i];
+      check(Number.isFinite(z),"观测点缺少高程");
+      rows.push({x,y:0,z,[key]:value});
+    });
+    check(rows.length-start>=4,"重叠区间内重力和磁力各需至少 4 个测点");
+    fields.push({key,original:layer.original.rows.length,processed:layer.rows.length,used:rows.length-start,
+      heights:limits(rows.slice(start).map(r=>r.z)),interpolated:0,maxSpan:0});
+  }
+  check(rows.length<=20000,"独立站位合计限 20000 点，请缩短测线范围");
+  return {rows,audit:{fields,count:rows.length,start:lo,end:hi,splitAt:fields[0].used}};
+}
+function imageWizard(volume,fast=true,independent=false){
+  const separate=independent?independentVoxelInput():null;
+  const rows=separate?.rows??imagingInput(volume);
   check(rows.length>=4,"参与反演的共同测点至少需要 4 个");
   const minZ=Math.min(...rows.map(r=>r.z));
-  const audit=volume?null:stationAudit(rows);
+  const audit=volume?null:separate?.audit??stationAudit(rows);
   const priorBounds=p.imaging?.cfg?.bounds;
   const [gLow,gHigh]=priorBounds?.grav||[-800,800];
   const [mLow,mHigh]=priorBounds&&p.imaging.cfg.kind===p.kind?priorBounds.mag:(p.kind==="M"?[-.2,.2]:[-.01,.01]);
@@ -246,9 +274,14 @@ function imageWizard(volume,fast=true){
     ["重力底噪 (mGal)",.01],["磁力底噪 (nT)",1],["相对误差 (%)",2],
     ["目标 χ²/N（0 关闭）",0],computeEngineField(volume),
     ["TV 平滑 ε（归一化）",.01],["随机迹探针数","16",[["16","16"],["32","32"],["64","64"]]]];
-  fieldsDialog((volume?"三维体元":"二维剖面")+"成像　"+({g:"重力",m:"磁力",both:"重磁联合"})[mode],defs,
+  fieldsDialog(independent?"异高重磁体元反演":(volume?"三维体元":"二维剖面")+"成像　"+({g:"重力",m:"磁力",both:"重磁联合"})[mode],defs,
     ([nx,ny,nz,top,depth,iterations,smooth,coupling,depthWeight,penalty,solver,choose,tolerance,wx,wy,wz,reference,refG,refM,gl,gu,ml,mu,doi,shiftG,shiftM,threshold,relief,noise,grav,mag,pct,target,engine,epsilon,probes])=>{
-      if(audit?.fields.some(f=>f.interpolated))check($("sameLineReview").checked,"请核对两场的测线位置、里程方向及插值跨度");
+      if(independent){
+        check(mode==="both","请先切换至重磁联合模式");
+        check(solver==="bounded"||solver==="pcg","独立站位须使用 PCG 或有界求解器");
+        check(JSON.stringify(independentVoxelInput().rows)===JSON.stringify(rows),"测点已变化，请重新打开反演设置");
+      }
+      if(independent||audit?.fields.some(f=>f.interpolated))check($("sameLineReview").checked,independent?"请核对同线、同向及高程基准":"请核对两场的测线位置、里程方向及插值跨度");
       const mask=solver!=="gradient"&&relief==="terrain";
       check([nx,ny,nz,iterations].every(Number.isInteger)&&nx>=2&&nz>=2&&nx<=256&&nz<=256&&
         (volume?ny>=2&&ny<=256:ny===1),"二维东向格数取 1，其余格数取 2–256");
@@ -261,7 +294,7 @@ function imageWizard(volume,fast=true){
       check(nx*ny*nz<=1000000,"无矩阵 PCG 最多 100 万体元");
       const [x0,x1]=limits(rows.map(r=>r.x)),[y0,y1]=limits(rows.map(r=>r.y));
       check(x1>x0&&(!volume||y1>y0),"测点覆盖范围不足");
-      const cfg={stationAudit:audit,backend,allowCpuFallback:backend==="cuda"&&engine==="prefer",nx,ny,nz,top,x0,y0,dx:(x1-x0)/nx,dy:volume?(y1-y0)/ny:0,dz:depth/nz,
+      const cfg={stationAudit:audit,splitAt:audit?.splitAt,backend,allowCpuFallback:backend==="cuda"&&engine==="prefer",nx,ny,nz,top,x0,y0,dx:(x1-x0)/nx,dy:volume?(y1-y0)/ny:0,dz:depth/nz,
         iterations,smooth,coupling,depthWeight,focus:penalty==="compact",channels:keys(),kind:p.kind};
       if(choose==="joint")check(solver==="bounded"&&mode==="both"&&noise==="sigma"&&doi!=="yes","联合扫描要求重磁联合、有界求解、标准差误差模型并关闭 DOI");
       if(choose==="morozov")check(noise==="sigma"&&target>0,"偏差准则须设置观测误差及正目标 χ²/N");
@@ -398,13 +431,17 @@ function imageWizard(volume,fast=true){
     reportElement(details,"summary","站位核对 · "+audit.count+" 个参与点");
     reportElement(details,"p","参与区间 "+fmt(audit.start,3)+" 至 "+fmt(audit.end,3)+" m");
     for(const field of audit.fields)reportElement(details,"p",seriesNames[field.key]+" · 原始 "+field.original+"，处理 "+field.processed+
-      "，插值 "+field.interpolated+"，最大插值跨度 "+fmt(field.maxSpan,3)+" m");
+      (independent?"，参与 "+field.used+"，高程 "+field.heights.map(v=>fmt(v,3)).join(" 至 ")+" m":"，插值 "+field.interpolated+"，最大插值跨度 "+fmt(field.maxSpan,3)+" m"));
+    if(independent){
+      reportElement(details,"p","按各场 x 和 z 独立计算，不补点。仅适用于同一二维剖面。");
+      field(10).querySelector('[value="gradient"]').disabled=true;
+    }
     summary.append(details);
-    if(audit.fields.some(f=>f.interpolated)){
+    if(independent||audit.fields.some(f=>f.interpolated)){
       details.open=true;
       const label=document.createElement("label"),confirmLine=document.createElement("input");
       confirmLine.id="sameLineReview";confirmLine.type="checkbox";
-      label.append(confirmLine," 已核对同一测线、里程方向和插值跨度");summary.append(label);
+      label.append(confirmLine,independent?" 已核对同线、同向及高程基准":" 已核对同一测线、里程方向和插值跨度");summary.append(label);
     }
   }
   function estimate(){

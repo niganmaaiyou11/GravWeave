@@ -300,6 +300,14 @@ function validate(data) {
   if(data.library)check(data.library.every(r=>typeof r.name==="string"&&[r.rho,r.M,r.chi].every(Number.isFinite)),"物性库数值无效");
   if(data.imaging){
     const {cfg,values,history,coverage,diagnostics}=data.imaging;
+    if(cfg.splitAt!=null){
+      const {rows,predictions}=data.imaging;
+      check(cfg.ny===1&&cfg.channels.join(",")==="grav,mag"&&Number.isInteger(cfg.splitAt)&&cfg.splitAt>=4&&
+        Array.isArray(rows)&&rows.length<=20000&&rows.length-cfg.splitAt>=4&&
+        rows.every((r,i)=>[r.x,r.z,r[i<cfg.splitAt?"grav":"mag"]].every(Number.isFinite))&&
+        cfg.channels.every(k=>Array.isArray(predictions[k])&&predictions[k].length===(k==="grav"?cfg.splitAt:rows.length-cfg.splitAt)&&predictions[k].every(Number.isFinite)),
+        "独立站位成像记录无效");
+    }
     if(data.imaging.jointScan){
       const scan=data.imaging.jointScan;
       check(Array.isArray(scan.candidates)&&scan.candidates.length===7&&Number.isFinite(scan.manual)&&

@@ -121,7 +121,10 @@ pub(crate) fn joint(
     let mut results = Vec::new();
     for (k, f) in fields {
         let m = f.reference.len();
-        let rms = (dot(f.observed, f.observed) / n as f64).sqrt();
+        // Each field contributes its mean squared residual, independent of station count.
+        let field_n = f.observed.len() as f64;
+        let balance = n as f64 / field_n;
+        let rms = (dot(f.observed, f.observed) / field_n).sqrt();
         let norm = if f.chi_target.is_some() || rms == 0. {
             1.
         } else {
@@ -135,7 +138,7 @@ pub(crate) fn joint(
             .map(|v| if peak > 0. { (v / peak).sqrt() } else { 0. })
             .collect();
         for j in 0..m {
-            diag[j] = diag[j] * (f.scale / norm).powi(2) + mu * f.depth[j];
+            diag[j] = diag[j] * balance * (f.scale / norm).powi(2) + mu * f.depth[j];
         }
         for &(i, j, w) in f.edges {
             diag[i] += mu * w;
@@ -219,13 +222,14 @@ pub(crate) fn joint(
                 *v = (*v - y) / norms[k];
             }
             let adj = f.apply(1, &r)?;
+            let balance = n as f64 / f.observed.len() as f64;
             for i in 0..f.reference.len() {
                 let j = start + i;
                 reg[k] += f.depth[i] * u[j] * u[j];
                 grad[j] =
-                    scales[j] * (mu * (grad[j] + f.depth[i] * u[j]) + adj[i] * f.scale / norms[k]);
+                    scales[j] * (mu * (grad[j] + f.depth[i] * u[j]) + balance * adj[i] * f.scale / norms[k]);
             }
-            err[k] = dot(&r, &r) / n as f64;
+            err[k] = dot(&r, &r) / f.observed.len() as f64;
             reg[k] /= m as f64;
             cost += 0.5 * (err[k] + alpha * reg[k]);
         }
@@ -248,7 +252,10 @@ pub(crate) fn joint(
         if iter == 0 {
             initial = residual;
         }
-        let rel = if initial == 0. {
+        // A matching reference can leave only floating-point roundoff.
+        // Dividing by that initial residual makes a stationary start look unconverged.
+        let roundoff = 256. * f64::EPSILON;
+        let rel = if initial == 0. || (iter == 0 && *cost <= roundoff.powi(2) && residual <= roundoff) {
             0.
         } else {
             residual / initial
