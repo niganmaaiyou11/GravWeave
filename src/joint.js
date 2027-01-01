@@ -56,6 +56,8 @@ const GWJoint=(()=>{
      (r.max===null?"手工标定，未核验横向偏离":"最大偏离 "+r.max.toFixed(2)+" m")+"　重磁线性插值 / 地震最近道";
  }
  function modal(title){
+   // The native close event may still be queued when the next review opens.
+   document.querySelectorAll("dialog#sgReview:not([open])").forEach(old=>old.remove());
    const d=document.createElement("dialog");d.id="sgReview";d.className="joint";
    d.innerHTML='<header><strong></strong><button>关闭</button></header><section></section><p></p><canvas></canvas><output></output><article></article>';
    d.querySelector("strong").textContent=title;d.querySelector("button").onclick=()=>d.close();
@@ -248,13 +250,13 @@ const GWJoint=(()=>{
  // Different elevations and station spacing are evaluated in each physical operator.
  function independentInput(){
    const channels=["grav","mag"];
-   const layers=channels.map(k=>processed[k]);
-   check(layers.every((d,i)=>d?.knownSurface&&!d.continued&&d.unit===units[channels[i]]),
+   check(channels.map(k=>processed[k]).every((d,i)=>d?.knownSurface&&!d.continued&&d.unit===units[channels[i]]),
      "需要重磁两个通道的真实观测高程与原单位。请先旁路延拓、归算或导数步骤。");
    for(const [attr,declared] of [["crs",p.crs],["datum",p.verticalDatum]]){
      const values=[declared,...channels.map(k=>p.obs[k].source?.mapping?.[attr])].filter(Boolean);
      check(new Set(values).size<=1,"两通道的水平或垂向基准不一致，请先统一坐标基准");
    }
+   const layers=channels.map(independentStations);
    const lo=Math.max(...layers.map(d=>d.rows[0][0])),hi=Math.min(...layers.map(d=>d.rows.at(-1)[0]));
    check(hi>lo,"两个通道没有重叠区间");
    const observations={};
@@ -321,7 +323,7 @@ const GWJoint=(()=>{
    const note=document.createElement("div");
    const describe=o=>o.x.length+" 点 · 高程 "+limits(o.z).map(v=>fmt(v,3)).join(" 至 ")+" m";
    analysisNote(note,[["重力",describe(observations.grav)],["磁力",describe(observations.mag)],
-     ["共同里程",fmt(lo,3)+" 至 "+fmt(hi,3)+" m"]],"采用各场当前处理目标及独立高程，扣除模型常数偏移。二维无限走向、固定底界、各场均匀物性。仅拟合共同区间，保留各自站位，不补点。",
+     ["共同里程",fmt(lo,3)+" 至 "+fmt(hi,3)+" m"]],"采用各场当前处理目标及独立高程，扣除模型常数偏移。二维无限走向、固定底界、各场均匀物性。仅拟合共同区间，保留各自站位，排除导入时插值的异常点。",
      ["分段界面采用 16 轮坐标搜索。对照平滑系数 0、指定值及双倍值，结果不保证全局最优。"]);
    $("dialogBody").prepend(note);
    const label=document.createElement("label"),box=document.createElement("input");

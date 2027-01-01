@@ -227,7 +227,7 @@ function create(index){
   const volume=index===1,pinn=index===3;
   const p={name:scenes[index],volume,pinn,prior:false,mask:!volume,target:index===2?"both":info.gravity?"grav":"mag",
     outputMode:"scalar",ftgInput:false,seismicInput:false,contrast:400,heteroscedastic:false,useBoreholes:false,
-    nx:volume?12:32,ny:12,nz:volume?8:16,depth:300,epochs:30,accumulate:1,samples:32,lr:.002,optimizer:"adamw",scheduler:"none",amp:false,patience:0,noise:.02,physics:pinn?1:.1,smooth:.01,cross:.1,mc:1,norm:"zscore",nodes:[]};
+    nx:volume?12:32,ny:12,nz:volume?8:16,depth:300,epochs:30,seed:2718,accumulate:1,samples:32,lr:.002,optimizer:"adamw",scheduler:"none",amp:false,patience:0,noise:.02,physics:pinn?1:.1,smooth:.01,cross:.1,mc:1,norm:"zscore",nodes:[]};
   if(index!==4){
     const blocks=[["unet2"],["residual","residual"],["gru","channelnorm"],["lstm","channelnorm"],["residual","attention","gate"]][index-5]||[pinn?"mlp":"unet"];
     for(const k of ["input","features",...blocks,"dropout","head","loss","train"]){
@@ -268,6 +268,7 @@ function addTab(p,slot=crypto.randomUUID()){
   validateNodeList(p.nodes,0);
   if(p.norm!=null&&!["zscore","minmax","symlog"].includes(p.norm))throw Error("归一化参数无效");
   if(p.outputMode!=null&&!["scalar","mvi","interface"].includes(p.outputMode))throw Error("输出模式无效");
+  if(p.seed!==undefined&&(!Number.isInteger(p.seed)||p.seed<0||p.seed>2147483647))throw Error("训练随机种子须为 0 至 2147483647 的整数");
   if(p.accumulate!=null&&(!Number.isInteger(p.accumulate)||p.accumulate<1||p.accumulate>16))throw Error("梯度累积次数应为 1–16 的整数");
   if(p.optimizer!=null&&!["adamw","adam","sgd","rmsprop","adagrad","adamax","radam","nadam","adadelta","asgd","rprop"].includes(p.optimizer))throw Error("优化器参数无效");
   if(p.dataLoss!=null&&!Object.hasOwn(options.dataLoss,p.dataLoss))throw Error("不支持的监督损失");
@@ -358,7 +359,7 @@ function graph(){
   for(const [node,shp] of sizes){const oid=origin.get(node.id);if(oid)topSizes.set(oid,shp);}
   return {list,sizes:topSizes,origin,originPath};
 }
-const labels={accumulate:"梯度累积次数 1–16",groups:"分组数",target:"目标",outputMode:"输出模式",seismicInput:"地震振幅、层位、断层与覆盖（二维无标签）",ftgInput:"FTG 六分量输入",contrast:"界面物性差",heteroscedastic:"异方差输出 (μ,σ²)",useBoreholes:"直孔硬约束",volume:"三维",nx:"北向 / 剖面",ny:"东向",nz:"垂向",mask:"地形掩膜",depth:"厚度 m",prior:"成像先验",norm:"归一化",width:"通道",kernel:"卷积核",drop:"失活率",physics:"物理权重",smooth:"平滑权重",cross:"交叉梯度",pinn:"无标签",samples:"样本数",lr:"学习率",dataLoss:"监督损失",lossScale:"损失阈值 δ / β",optimizer:"优化器",scheduler:"学习率调度",amp:"CUDA 混合精度",patience:"早停容忍",epochs:"轮数",noise:"噪声比",mc:"MC 随机推理",freeze:"冻结"};
+const labels={seed:"训练随机种子",accumulate:"梯度累积次数 1–16",groups:"分组数",target:"目标",outputMode:"输出模式",seismicInput:"地震振幅、层位、断层与覆盖（二维无标签）",ftgInput:"FTG 六分量输入",contrast:"界面物性差",heteroscedastic:"异方差输出 (μ,σ²)",useBoreholes:"直孔硬约束",volume:"三维",nx:"北向 / 剖面",ny:"东向",nz:"垂向",mask:"地形掩膜",depth:"厚度 m",prior:"成像先验",norm:"归一化",width:"通道",kernel:"卷积核",drop:"失活率",physics:"物理权重",smooth:"平滑权重",cross:"交叉梯度",pinn:"无标签",samples:"样本数",lr:"学习率",dataLoss:"监督损失",lossScale:"损失阈值 δ / β",optimizer:"优化器",scheduler:"学习率调度",amp:"CUDA 混合精度",patience:"早停容忍",epochs:"轮数",noise:"噪声比",mc:"MC 随机推理",freeze:"冻结"};
 const options={target:{grav:"重力",mag:"磁力",both:"重磁"},outputMode:{scalar:"标量物性",mvi:"磁化矢量 (MVI)",interface:"界面深度"},norm:{zscore:"标准化",minmax:"极差",symlog:"对称对数"},optimizer:{adamw:"AdamW",adam:"Adam",sgd:"SGD 动量",rmsprop:"RMSprop",adagrad:"Adagrad",adamax:"Adamax",radam:"RAdam",nadam:"NAdam",adadelta:"Adadelta",asgd:"ASGD",rprop:"Rprop"},dataLoss:{mse:"MSE",mae:"MAE",huber:"Huber",smooth_l1:"Smooth L1"},scheduler:{none:"常量",cosine:"余弦退火",plateau:"平台衰减",step:"StepLR · 10 轮 × 0.5",exponential:"指数衰减 × 0.95",warmup:"线性预热 · 5 轮",restart:"余弦重启 · 10 轮"}};
 function field(parent,n,key){
   const owner=["width","kernel","drop","freeze","groups"].includes(key)?n:plan;
@@ -370,7 +371,7 @@ function field(parent,n,key){
   }else if(typeof owner[key]==="boolean"||["freeze","seismicInput","ftgInput","heteroscedastic","useBoreholes","amp"].includes(key)){
     input.type="checkbox";input.checked=!!owner[key];
   }else{
-    input.type="number";input.step="any";input.value=owner[key]??(key==="lossScale"||key==="accumulate"?1:key==="contrast"?400:0);
+    input.type="number";input.step="any";input.value=owner[key]??(key==="seed"?2718:key==="lossScale"||key==="accumulate"?1:key==="contrast"?400:0);
     input.onwheel=e=>{if(e.shiftKey){e.preventDefault();input.value=+(+input.value-Math.sign(e.deltaY)*(["lr","drop","physics","smooth","cross","noise"].includes(key)?.001:1)).toFixed(6);}};
     input.onkeydown=e=>{if(e.key==="Enter")input.blur();};
     input.onblur=()=>{if(input.isConnected&&+input.value!==owner[key])input.onchange();};
@@ -379,7 +380,7 @@ function field(parent,n,key){
   input.onchange=()=>edit(()=>{owner[key]=options[key]?input.value:input.type==="checkbox"?input.checked:+input.value;if(key==="dataLoss")delete plan.customLoss});
 }
 function params(n){
-  return ({gru:["width","freeze"],lstm:["width","freeze"],channelnorm:["freeze"],elu:[],tanh:[],sigmoid:[],softplus:[],mish:[],maxpool:[],relu:[],gelu:[],leakyrelu:[],transpose:["width","freeze"],custom:["freeze"],groupnorm:["groups","freeze"],silu:[],input:["target","volume","ftgInput","seismicInput","useBoreholes","mask","nx","ny","nz","depth","prior"],features:["width","norm","kernel","freeze"],cont:["width","freeze"],deriv:["width","freeze"],patch:["width","freeze"],gate:["width","kernel","freeze"],group:[],head:["outputMode","heteroscedastic","mc","contrast","freeze"],loss:["dataLoss","lossScale","physics","smooth","cross","pinn"],train:["epochs","accumulate","lr","optimizer","scheduler","amp","patience","samples","noise"],dropout:["drop"],pool:[],upsample:[],attention:["freeze"],mlp:["width","freeze"]})[n.kind]||["width","kernel","freeze"];
+  return ({gru:["width","freeze"],lstm:["width","freeze"],channelnorm:["freeze"],elu:[],tanh:[],sigmoid:[],softplus:[],mish:[],maxpool:[],relu:[],gelu:[],leakyrelu:[],transpose:["width","freeze"],custom:["freeze"],groupnorm:["groups","freeze"],silu:[],input:["target","volume","ftgInput","seismicInput","useBoreholes","mask","nx","ny","nz","depth","prior"],features:["width","norm","kernel","freeze"],cont:["width","freeze"],deriv:["width","freeze"],patch:["width","freeze"],gate:["width","kernel","freeze"],group:[],head:["outputMode","heteroscedastic","mc","contrast","freeze"],loss:["dataLoss","lossScale","physics","smooth","cross","pinn"],train:["epochs","seed","accumulate","lr","optimizer","scheduler","amp","patience","samples","noise"],dropout:["drop"],pool:[],upsample:[],attention:["freeze"],mlp:["width","freeze"]})[n.kind]||["width","kernel","freeze"];
 }
 function preview(n){
   selected=n.id;
@@ -874,7 +875,7 @@ function monitor(){
     el(area,"b",kindLbl+config.name+"　"+(t.grid.lineName||"")+"　"+meta.seconds.toFixed(1)+" s"+tag);
     if(meta.modelMeta?.weightsSha256||meta.modelMeta?.onnxSha256){
       const hs=meta.modelMeta.onnxSha256?"ONNX "+meta.modelMeta.onnxSha256.slice(0,8):"PT "+meta.modelMeta.weightsSha256.slice(0,8);
-      el(area,"small",hs+" · 末步 "+(meta.lastEpoch??meta.epoch??"—")+" · 最佳验证 "+(meta.bestEpoch??"未记录")+" · 采用权重 "+(meta.loadedEpoch??"未知")+(meta.stoppedEarly?" · 早停":""));
+      el(area,"small",hs+" · 种子 "+(meta.trainingSeed??"未知")+" · 末步 "+(meta.lastEpoch??meta.epoch??"—")+" · 最佳验证 "+(meta.bestEpoch??"未记录")+" · 采用权重 "+(meta.loadedEpoch??"未知")+(meta.stoppedEarly?" · 早停":""));
     }
     if(baseline?.fingerprint&&baseline.fingerprint===t.grid.fingerprint&&baseline.errors?.length&&meta.errors?.length&&t.grid.channels.length===baseline.errors.length){
       const delta=meta.errors.map((e,i)=>(e-baseline.errors[i]).toPrecision(2)).join("/");
@@ -931,24 +932,53 @@ function monitor(){
     }
     select.onchange=slider.oninput=draw;draw();
   }
-  if(searchResults.length){
-    const tbl=el($("compare"),"table");tbl.className="cmpTable";
-    tbl.classList.add("scanTable");
-    const hdr=el(tbl,"tr");["参数组合","学习率","物理","平滑","优化器","调度","RMSE","耗时","操作"].forEach(h=>el(hdr,"th",h));
-    for(const r of [...searchResults].sort((a,b)=>(a.rmse??1e9)-(b.rmse??1e9))){
+  if(searchResults.length)renderSearchResults($("compare"),searchResults);
+}
+function renderSearchResults(parent,runs){
+  const panel=el(parent,"div");panel.className="scanTable";
+  el(panel,"b","参数试跑　"+runs.length+" 组");
+  el(panel,"small","分通道显示观测拟合 RMSE。相同输入与参数下，每个种子计一次。± 为样本标准差，单次试跑不估计波动。");
+  const groups=new Map();
+  for(const r of runs){
+    const id=JSON.stringify([r.grid.fingerprint||r.scheme.slot,r.grid.lineId,r.grid.channels,r.lr,r.physics,r.smooth,r.optimizer,r.scheduler]);
+    if(!groups.has(id))groups.set(id,[]);
+    groups.get(id).push(r);
+  }
+  const tbl=el(panel,"table");tbl.className="cmpTable";
+  const hdr=el(tbl,"tr");
+  for(const h of ["组别","学习率","物理","平滑","优化器","调度","种子","重力 / mGal","磁力 / nT","耗时","方案"])el(hdr,"th",h);
+  let index=0;
+  for(const group of groups.values()){
+    index++;
+    const row=(r,summary)=>{
       const tr=el(tbl,"tr");
-      [r.name,r.lr,r.physics,r.smooth,r.optimizer,r.scheduler,r.rmse!=null?r.rmse.toPrecision(3)+(r.scheme.grid.channels[0]==="grav"?" mGal":" nT"):"—",r.seconds.toFixed(1)+"s"].forEach(v=>el(tr,"td",String(v)));
-      button(el(tr,"td"),"打开为方案",()=>openScanned(r)).disabled=busy;
-    }
+      if(summary)tr.className="seedSummary";
+      const metric=key=>{
+        const values=(summary?group:[r]).map(t=>t.errors?.[t.grid.channels.indexOf(key)]).filter(Number.isFinite);
+        if(!values.length)return "—";
+        const mean=values.reduce((a,b)=>a+b,0)/values.length;
+        if(!summary)return mean.toPrecision(5);
+        if(values.length!==group.length)return "数据不全";
+        const sd=Math.sqrt(values.reduce((a,v)=>a+(v-mean)**2,0)/(values.length-1));
+        return mean.toPrecision(5)+" ± "+sd.toPrecision(3);
+      };
+      for(const v of [index,r.lr,r.physics,r.smooth,r.optimizer,r.scheduler,summary?group.length+" 次":r.seed??"未知",metric("grav"),metric("mag"),summary?"—":r.seconds.toFixed(1)+" s"])
+        el(tr,"td",String(v));
+      if(summary)el(tr,"td","均值 ± SD");
+      else button(el(tr,"td"),"打开方案",()=>openScanned(r)).disabled=busy;
+    };
+    for(const run of group)row(run,false);
+    if(group.length>1&&group.every(r=>Number.isInteger(r.seed))&&new Set(group.map(r=>r.seed)).size===group.length)row(group[0],true);
   }
 }
 function openSearchDialog(){
   $("srchLr").value=[+(plan.lr*.5).toPrecision(3),plan.lr,+Math.min(.1,plan.lr*2).toPrecision(3)].join(", ");
+  $("srchSeeds").value=String(plan.seed??2718);
   $("srchPhys").value=String(plan.physics);
   $("srchSmooth").value=String(plan.smooth);
   $("srchOpt").value=plan.optimizer||"adamw";
   $("srchSched").value=plan.scheduler||"none";
-  $("srchInfo").textContent="将打开对应标签并按验证/拟合误差排序。";
+  $("srchInfo").textContent="每组试跑 5 步。种子用逗号分隔，固定样本生成设置，按通道比较拟合误差。";
   $("srchInfo").className="";
   const srchErr=msg=>{$("srchInfo").textContent=msg;$("srchInfo").className="warn";};
   $("searchDialog").showModal();
@@ -960,12 +990,18 @@ function openSearchDialog(){
     const sms=nums($("srchSmooth").value).filter(v=>v<=50);
     const opts=strs($("srchOpt").value,["adamw","adam","sgd","rmsprop","adagrad","adamax","radam","nadam","adadelta","asgd","rprop"]);
     const schs=strs($("srchSched").value,["none","cosine","plateau","step","exponential","warmup","restart"]);
+    const seeds=$("srchSeeds").value.split(/[,，\s]+/).filter(Boolean).map(Number);
+    if(!seeds.length||seeds.some(v=>!Number.isInteger(v)||v<0||v>2147483647)||new Set(seeds).size!==seeds.length)
+      return srchErr("种子须为不重复的 0 至 2147483647 整数");
+    const axes=[lrs,phys,sms,opts,schs,seeds];
+    if(axes.some(a=>!a.length||new Set(a).size!==a.length))return srchErr("请检查参数，搜索项不能为空或重复");
+    const count=axes.reduce((n,a)=>n*a.length,1);
+    if(count>12)return srchErr("含随机种子共 "+count+" 组，最多 12 组，请精简参数");
     const combos=[];
-    for(const lr of lrs)for(const p of phys)for(const sm of sms)for(const o of opts)for(const sc of schs)combos.push({lr,physics:p,smooth:sm,optimizer:o,scheduler:sc});
-    if(!combos.length)return srchErr("请输入有效的多参数搜索范围");
-    if(combos.length>12)return srchErr("搜索组合 "+combos.length+" 超过上限 12 组，请精简参数");
+    for(const lr of lrs)for(const p of phys)for(const sm of sms)for(const o of opts)for(const sc of schs)
+      for(const seed of seeds)combos.push({lr,physics:p,smooth:sm,optimizer:o,scheduler:sc,seed});
     $("searchDialog").close();
-    const candidates=combos.map((c,i)=>({...structuredClone(plan),...c,name:"S"+(i+1)+" lr="+c.lr+" "+c.optimizer}));
+    const candidates=combos.map((c,i)=>({...structuredClone(plan),...c,name:"S"+(i+1)+" lr="+c.lr+" "+c.optimizer+" seed="+c.seed}));
     startScan(candidates);
   };
 }
@@ -1090,7 +1126,7 @@ host.addEventListener("sharedbufferreceived",e=>{
     current.result={meta:e.additionalData.dlOutput,values:new Float64Array(buf).slice(),config:structuredClone(plan),kind:current.task==="onnx"?"onnx":"pytorch"};
     current.grid=current.pending?.input??current.grid;
     current.signature=modelSig(plan);busy=false;finishLearningRun("success");
-    if(inSearch)searchResults.push({scheme:current,name:plan.name,lr:plan.lr,physics:plan.physics,smooth:plan.smooth,optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none",rmse:current.result.meta.errors?.[0],seconds:current.result.meta.seconds});
+    if(inSearch)searchResults.push({scheme:current,name:plan.name,lr:plan.lr,physics:plan.physics,smooth:plan.smooth,optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none",seed:current.result.meta.trainingSeed,errors:current.result.meta.errors,grid:current.grid,seconds:current.result.meta.seconds});
     render();monitor();
     status("已完成　"+current.result.meta.epoch+" 步　"+(current.trial?"可采用或放弃本次试跑":"结果可推回独立测线"));
     if(current.result.meta.batch.length)status("已完成 "+(1+current.result.meta.batch.length)+" 条剖面，当前预览第一条。推回将同时新增全部结果。");

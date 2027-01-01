@@ -403,6 +403,9 @@ def validate(plan):
     check_training_options(plan)
     if plan.get("scheduler", "none") not in ("none", "cosine", "plateau", "step", "exponential", "warmup", "restart"):
         raise ValueError("不支持的学习率调度")
+    seed = plan.get("seed", 2718)
+    if type(seed) is not int or not 0 <= seed <= 2147483647:
+        raise ValueError("训练随机种子须为 0 至 2147483647 的整数")
     patience = plan.get("patience", 0)
     if type(patience) is not int or not 0 <= patience <= 500:
         raise ValueError("早停容忍轮数应为 0–500 的整数")
@@ -1660,7 +1663,9 @@ def run(job,root,dll):
         epoch=0
     else:
         import torch
-        torch.manual_seed(2718)
+        # Vary initialization and stochastic layers while keeping synthetic samples fixed.
+        seed = plan.get("seed", 2718)
+        torch.manual_seed(seed)
         torch.set_num_threads(min(6,os.cpu_count() or 1))
         device=torch.device("cuda" if torch.cuda.is_available() else "cpu")
         dev_free_mib=None
@@ -1703,6 +1708,7 @@ def run(job,root,dll):
                            samples=plan["samples"],noise=plan["noise"],amp=use_amp,
                            physics=plan["physics"],smooth=plan["smooth"],cross=plan["cross"],
                            pinn=bool(plan.get("pinn")))
+        if seed != 2718:resume_config["seed"] = seed
         if accumulation!=1:resume_config["accumulate"]=accumulation
         if custom_loss is not None:
             resume_config.update(customLoss=plan["customLoss"])
@@ -1723,6 +1729,8 @@ def run(job,root,dll):
                 best_epoch=state.get("bestEpoch") or 0
                 best_val=state.get("bestVal",math.inf)
             if job["action"]=="resume":
+                if state.get("training", {}).get("seed", 2718) != seed:
+                    raise ValueError("续训随机种子与检查点不一致，请恢复训练时的种子")
                 if state.get("training",resume_config)!=resume_config:
                     raise ValueError("续训需保持优化器、调度、精度、正则与样本设置一致")
                 if state.get("lastModel") is not None:
@@ -2080,7 +2088,12 @@ def run(job,root,dll):
         loaded_epoch=state.get("loadedEpoch",best_epoch if state.get("lastModel") is not None else epoch)
     elif is_weight_update and best_state is not None:
         loaded_epoch=best_epoch
-    model_meta=dict(
+    training_seed = None
+    if is_weight_update:
+        training_seed = seed
+    elif job["action"] in ("infer","export"):
+        training_seed = state.get("training", {}).get("seed", 2718) if "training" in state else None
+    model_meta=dict(trainingSeed=training_seed,
         schemaVersion=2, engineVersion="0.3.0-beta-dl",
         createdAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         action=job["action"], outputMode=output_mode, outputChannels=active_channels,
@@ -2127,7 +2140,7 @@ def run(job,root,dll):
         done_extra["ftgRms"]=ftg_rms
     if calibration is not None:
         done_extra["calibration"]=calibration
-    emit("done",batch=with_batch,epoch=epoch,slices=slices,history=history[-5000:],seconds=time.monotonic()-start,
+    emit("done",trainingSeed=training_seed,batch=with_batch,epoch=epoch,slices=slices,history=history[-5000:],seconds=time.monotonic()-start,
          errors=error.tolist(),uncertainty=uncertainty is not None,
          stoppedEarly=stopped_early,bestEpoch=best_epoch or None,lastEpoch=last_epoch,loadedEpoch=loaded_epoch,**done_extra)
 

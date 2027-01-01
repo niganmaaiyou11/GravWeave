@@ -58,6 +58,9 @@ const GWDelivery=(()=>{
    for(const key of channels){
      const original=p.obs[key],data=processed[key];
      obs[key]={name:key+".dat",rows:original.rows,elevations:original.elevations};
+     const filled=original.missing==="interpolate"&&Array.isArray(original.raw)
+       ?original.raw.filter(r=>r[1]==null).map(r=>r[0]):original.interpolatedX;
+     if(filled?.length)obs[key].interpolatedX=filled;
      const {main,others}=profileCurves(key,data);
      const results=[];
      for(const c of [data.original,...data.curves]){
@@ -92,7 +95,7 @@ const GWDelivery=(()=>{
      schema:"gravweave-imaging-review/1",stale:!!image.stale,
      grid:select(cfg,["nx","ny","nz","x0","y0","top","dx","dy","dz","channels","kind","splitAt"]),
      solver:select(cfg,["solver","backend","iterations","choose","smooth","tolerance","wx","wy","wz","reference","refG","refM","noise","bounds","fallbackFrom"]),
-     training:dl?select(dl,["epoch","lastEpoch","loadedEpoch","bestEpoch","device","weightsSha256","stoppedEarly","optimizer","scheduler"]):null,
+     training:dl?select(dl,["epoch","trainingSeed","lastEpoch","loadedEpoch","bestEpoch","device","weightsSha256","stoppedEarly","optimizer","scheduler"]):null,
      errors:image.errors,history:image.history,fields:image.values,predictions:image.predictions,
      stations:image.rows?.map(r=>select(r,["x","y","z","grav","mag"])),
      diagnostics:image.diagnostics,components:image.components,uncertainty:image.uncertainty,
@@ -130,7 +133,7 @@ const GWDelivery=(()=>{
      }
      if(review.training){
        const t=review.training;
-       reportElement(section,"p","最后更新步 "+(t.lastEpoch??"未知")+"　最佳验证步 "+(t.bestEpoch??"未记录")+"　采用权重步 "+(t.loadedEpoch??"未知"));
+       reportElement(section,"p","训练种子 "+(t.trainingSeed??"未知")+"　最后更新步 "+(t.lastEpoch??"未知")+"　最佳验证步 "+(t.bestEpoch??"未记录")+"　采用权重步 "+(t.loadedEpoch??"未知"));
      }
      for(const [k,v] of Object.entries(review.errors||{}))reportElement(section,"p",(seriesNames[k]||k)+"　RMSE "+v+" "+(units[k]||""));
    }

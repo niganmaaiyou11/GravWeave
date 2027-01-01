@@ -203,7 +203,7 @@ function learningResult(meta,data){
   }
   const errors=Object.fromEntries(cfg.channels.map((k,i)=>[k,Math.sqrt(rows.reduce((s,r,j)=>s+(r[k]-predictions[k][j])**2,0)/n)]));
   const result={cfg,values,predictions,uncertainty,aleatoric,calibration:!i?meta.calibration||null:null,constraints:meta.constraints||null,errors,rows,history:meta.history?.length?meta.history:[meta.errors[0]],dl:{name:plan.name,epoch:meta.epoch,slot,
-    bestEpoch:meta.bestEpoch??null,lastEpoch:meta.lastEpoch??null,loadedEpoch:meta.loadedEpoch??null,
+    trainingSeed:meta.trainingSeed??null,bestEpoch:meta.bestEpoch??null,lastEpoch:meta.lastEpoch??null,loadedEpoch:meta.loadedEpoch??null,
     device:meta.device??null,weightsSha256:meta.modelMeta?.weightsSha256??null,
     stoppedEarly:meta.stoppedEarly??null,optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none"}};
     if(components)result.components=components;

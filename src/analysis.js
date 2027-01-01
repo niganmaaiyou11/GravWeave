@@ -218,6 +218,22 @@ function mviWizard(){
   $("arg15").onchange();
   $("arg3").onchange=()=>{$("arg4").value=$("arg3").value==="dem"?Math.ceil(limits(terrain.values)[1]):low-1;};
 }
+function independentStations(key){
+  const layer=processed[key],obs=p.obs[key];
+  for(let c=layer;c?.step;c=c.parent)
+    check(c.step.op!=="sample","独立站位反演不能使用等距重采样结果，请旁路重采样步骤");
+  const filled=new Set(obs.interpolatedX||[]);
+  if(obs.missing==="interpolate"&&Array.isArray(obs.raw)){
+    for(const row of obs.raw)if(row[1]==null)filled.add(row[0]);
+  }
+  if(!filled.size)return layer;
+  const rows=[],heights=[];
+  layer.rows.forEach((row,i)=>{
+    if(!filled.has(row[0])){rows.push(row);heights.push(layer.heights[i]);}
+  });
+  check(rows.length>=2,"排除导入插值点后，独立观测不足");
+  return {...layer,rows,heights,excluded:layer.rows.length-rows.length};
+}
 function independentVoxelInput(){
   const channels=["grav","mag"];
   for(const [attr,datum] of [["crs",p.crs],["datum",p.verticalDatum]]){
@@ -226,12 +242,13 @@ function independentVoxelInput(){
   }
   check(channels.every(k=>processed[k]?.knownSurface&&!processed[k].continued&&processed[k].unit===units[k]),
     "请载入重磁两个通道的原单位观测和真实测点高程，旁路延拓、归算及导数步骤");
-  const lo=Math.max(...channels.map(k=>processed[k].rows[0][0]));
-  const hi=Math.min(...channels.map(k=>processed[k].rows.at(-1)[0]));
+  const layers=channels.map(independentStations);
+  const lo=Math.max(...layers.map(layer=>layer.rows[0][0]));
+  const hi=Math.min(...layers.map(layer=>layer.rows.at(-1)[0]));
   check(hi>lo,"两场没有共同里程");
   const rows=[],fields=[];
   for(const key of channels){
-    const layer=processed[key],start=rows.length;
+    const layer=layers[fields.length],start=rows.length;
     layer.rows.forEach(([x,value],i)=>{
       if(x<lo||x>hi)return;
       const z=layer.heights[i];
@@ -239,7 +256,7 @@ function independentVoxelInput(){
       rows.push({x,y:0,z,[key]:value});
     });
     check(rows.length-start>=4,"重叠区间内重力和磁力各需至少 4 个测点");
-    fields.push({key,original:layer.original.rows.length,processed:layer.rows.length,used:rows.length-start,
+    fields.push({key,original:layer.original.rows.length,processed:processed[key].rows.length,excluded:layer.excluded||0,used:rows.length-start,
       heights:limits(rows.slice(start).map(r=>r.z)),interpolated:0,maxSpan:0});
   }
   check(rows.length<=20000,"独立站位合计限 20000 点，请缩短测线范围");
@@ -431,7 +448,7 @@ function imageWizard(volume,fast=true,independent=false){
     reportElement(details,"summary","站位核对 · "+audit.count+" 个参与点");
     reportElement(details,"p","参与区间 "+fmt(audit.start,3)+" 至 "+fmt(audit.end,3)+" m");
     for(const field of audit.fields)reportElement(details,"p",seriesNames[field.key]+" · 原始 "+field.original+"，处理 "+field.processed+
-      (independent?"，参与 "+field.used+"，高程 "+field.heights.map(v=>fmt(v,3)).join(" 至 ")+" m":"，插值 "+field.interpolated+"，最大插值跨度 "+fmt(field.maxSpan,3)+" m"));
+      (independent?"，排除插值 "+field.excluded+"，参与 "+field.used+"，高程 "+field.heights.map(v=>fmt(v,3)).join(" 至 ")+" m":"，插值 "+field.interpolated+"，最大插值跨度 "+fmt(field.maxSpan,3)+" m"));
     if(independent){
       reportElement(details,"p","按各场 x 和 z 独立计算，不补点。仅适用于同一二维剖面。");
       field(10).querySelector('[value="gradient"]').disabled=true;

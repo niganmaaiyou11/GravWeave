@@ -383,6 +383,8 @@ function validate(data) {
     if(!obs) continue;
     check(typeof obs.name==="string"&&Array.isArray(obs.rows)&&obs.rows.length>0&&obs.rows.length<=20000&&
       obs.rows.every((row,i)=>validXY(row)&&row[0]>=t[0][0]&&row[0]<=t.at(-1)[0]&&(!i||row[0]>obs.rows[i-1][0])),"参考数据须在测线内且距离递增");
+    if(obs.interpolatedX!==undefined)check(Array.isArray(obs.interpolatedX)&&obs.interpolatedX.length<=obs.rows.length&&
+      obs.interpolatedX.every(Number.isFinite),"插值里程记录无效");
     if(obs.elevations!==undefined)check(Array.isArray(obs.elevations)&&obs.elevations.length===obs.rows.length&&
       obs.elevations.every((r,i)=>validXY(r)&&r[0]===obs.rows[i][0]),"通道观测高程必须与参考测点逐行对应");
   }

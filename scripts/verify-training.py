@@ -28,10 +28,10 @@ def training_input(folder):
     return matrix
 
 
-def train(folder, matrix, amp=True, stop=None, action="train", epochs=8):
+def train(folder, matrix, amp=True, stop=None, action="train", epochs=8, seed=2718):
     nodes = [dict(kind=k, id=str(i), inputs=[str(i-1)] if i else [])
              for i, k in enumerate(["input", "features", "unet", "dropout", "head", "loss", "train"])]
-    plan = dict(nodes=nodes, target="both", epochs=epochs, samples=12, lr=.001, noise=.02, physics=.1,
+    plan = dict(seed=seed, nodes=nodes, target="both", epochs=epochs, samples=12, lr=.001, noise=.02, physics=.1,
                 smooth=.01, cross=.1, mc=1, norm="zscore", scheduler="cosine", amp=amp)
     cfg = dict(nx=16, ny=8, nz=8, channels=["grav", "mag"], limits=dict(grav=[-800, 800], mag=[-.2, .2]))
     job = dict(plan=plan, cfg=cfg, n=128, field=[50, -2, 52000, 0], units=["mGal", "nT"], crs="local", action=action)
@@ -69,6 +69,8 @@ def train(folder, matrix, amp=True, stop=None, action="train", epochs=8):
         return
     if event != "done" or result["epoch"] != 8 or (folder/"interrupted.pt").exists():
         raise AssertionError(events[-1])
+    if result["trainingSeed"] != seed or json.loads((folder/"model_meta.json").read_text(encoding="utf8"))["trainingSeed"] != seed:
+        raise AssertionError("Training seed not recorded")
     if result["lastEpoch"] != 8 or result["loadedEpoch"] != 8:
         raise AssertionError("The non-early-stopping run must use the last update")
     if action == "train":
@@ -97,10 +99,22 @@ def main():
         matrix = training_input(folder)
         fp32 = train(folder, matrix, amp=False)
         mixed = train(folder, matrix)
+        other = train(folder, matrix, seed=42)
+        if np.allclose(mixed, other):
+            raise AssertionError("Changing initialization seed had no effect")
+        np.testing.assert_allclose(train(folder, matrix, seed=42), other, rtol=1e-5, atol=1e-6)
+        print("PASS distinct initializations and repeated seed", flush=True)
         before = (folder/"weights.pt").read_bytes()
         train(folder, matrix, stop=3)
         if before != (folder/"weights.pt").read_bytes():
             raise AssertionError("Cancellation corrupted the finished model")
+        try:
+            train(folder, matrix, action="resume", epochs=5, seed=42)
+        except ValueError as exc:
+            if "种子" not in str(exc):
+                raise
+        else:
+            raise AssertionError("Changed seed accepted on resume")
         resumed = train(folder, matrix, action="resume", epochs=5)
         np.testing.assert_allclose(mixed, resumed, rtol=1e-5, atol=1e-6)
         relative = np.linalg.norm(fp32-mixed, axis=1)/np.maximum(np.linalg.norm(fp32, axis=1), 1e-12)
