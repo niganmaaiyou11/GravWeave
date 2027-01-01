@@ -330,7 +330,7 @@ function branchActions(key,c,children,i=c?.index){
       const source=p.obs[key].source,m=source?.mapping;
       if(m){
         items.push(["SHA-256",source.sha256||"未知"],["导入映射","v"+source.version+" · x #"+(m.x+1)+" · "+(m.z==null?"工程地形":(m.sign<0?"d":"z")+" #"+(m.z+1))+" · "+(m.units?.[key]||"未知")+" #"+(m.columns?.[key]+1)],
-          ["输入坐标单位",m.length],["水平坐标系",m.crs||"未声明"],["垂向基准",m.datum||"未声明"],["已做改正",m.corrections||"未知"],["目标列缺失",String(source.missingCount)]);
+          ["里程单位",m.length],["高程单位",m.z==null?"工程地形":m.elevation||m.length],["自定义缺失标记",m.sentinel||"未设置"],["缺失值处理",({skip:"跳过缺失行",refuse:"停止导入",interpolate:"内部线性插值"})[m.missing]||"未知"],["水平坐标系",m.crs||"未声明"],["垂向基准",m.datum||"未声明"],["已做改正",m.corrections||"未知"],[source.version===2?"含缺失值行数":"目标列缺失",String(source.missingCount)]);
       }
     }
     if(c.parent)items.push([tr("输入","Input"),curveLabel(c.parent)]);

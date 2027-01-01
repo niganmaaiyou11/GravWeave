@@ -1507,17 +1507,74 @@ async function surveyText(name,bytes){
   const hash=await crypto.subtle.digest("SHA-256",bytes.slice());
   return {name,text,sha256:Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join(""),size};
 }
+// Split logical records before inferring a header. Quoted newlines and comments
+// inside a field belong to that field, not to the next survey station.
+function surveyRecords(text){
+  const lines=text.replace(/^\uFEFF/,"").split(/\r\n?|\n/);
+  const first=lines.find(s=>s.trim()&&!s.trimStart().startsWith("#"));
+  check(first,"文件为空");
+  let quoted=false,sep=null;
+  for(const ch of first){
+    if(ch==='"')quoted=!quoted;
+    if(!quoted&&",，\t".includes(ch)){sep=ch;break}
+  }
+  if(quoted&&!sep){
+    for(let i=lines.indexOf(first)+1;i<lines.length&&quoted;i++){
+      for(const ch of lines[i]){
+        if(ch==='"')quoted=!quoted;
+        if(!quoted&&",，\t".includes(ch)){sep=ch;break}
+      }
+    }
+  }
+  if(!sep&&!first.trimStart().startsWith('"')){
+    return lines.filter(s=>s.trim()&&!s.trimStart().startsWith("#")).map(s=>s.trim().split(/\s+/));
+  }
+  const records=[];
+  let row=[],field="",closed=false;
+  quoted=false;
+  function finish(){
+    check(row.length<32,"每行最多 32 列");
+    row.push(field.trim());field="";closed=false;
+  }
+  for(const [i,line] of lines.entries()){
+    if(!quoted&&(!line.trim()||line.trimStart().startsWith("#")))continue;
+    for(let j=0;j<line.length;j++){
+      const ch=line[j];
+      if(quoted){
+        if(ch!=='"')field+=ch;
+        else if(line[j+1]==='"'){field+='"';j++}
+        else{quoted=false;closed=true}
+      }else if(sep==="\t"?ch==="\t":ch===","||ch==="，"){
+        finish();
+      }else if(ch==='"'){
+        check(!closed&&!field.trim(),"第 "+(i+1)+" 行引号位置错误");
+        field="";quoted=true;
+      }else{
+        check(!closed||!ch.trim(),"第 "+(i+1)+" 行引号后应为分隔符");
+        field+=ch;
+      }
+    }
+    if(quoted){field+="\n";continue}
+    finish();records.push(row);row=[];
+    check(records.length<=20001,"最多导入 20000 行数据");
+  }
+  check(!quoted,"文件中存在未闭合的引号");
+  return records;
+}
+function surveyLengthUnit(title){
+  if(/(?:^|[_\s(（\[])km(?:$|[\s)）\]])|千米|公里/i.test(title))return "km";
+  if(/(?:^|[_\s(（\[])ft(?:$|[\s)）\]])|英尺/i.test(title))return "ft";
+  if(/(?:^|[_\s(（\[])m(?:$|[\s)）\]])|米/i.test(title))return "m";
+  return "";
+}
 function parseTable(file,kind){
-  const lines=file.text.replace(/^\uFEFF/,"").split(/\r?\n/).filter(s=>s.trim()&&!s.trimStart().startsWith("#"));
-  check(lines.length,"文件为空");
-  const sep=/[,，]/.test(lines[0])?/[,，]/:lines[0].includes("\t")?/\t/:null;
-  const split=s=>sep?s.split(sep).map(x=>x.trim()):s.trim().split(/\s+/);
-  const header=split(lines[0]),empty=v=>/^(?:na|nan|null|\*)?$/i.test(v);
+  const lines=surveyRecords(file.text);
+  const header=lines[0],empty=v=>/^(?:na|nan|null|\*)?$/i.test(v);
   const hasHeader=header.every(x=>empty(x)||!Number.isFinite(Number(x.replace("−","-"))))&&header.some(x=>!empty(x));
   if(hasHeader)lines.shift();
   check(header.length>=2&&header.length<=32&&lines.length&&lines.length<=20000,"需要 2 至 32 列、1 至 20000 行");
   const rows=lines.map((line,i)=>{
-    const parts=split(line);
+    const parts=line;
     check(parts.length===header.length,"数据行 "+(i+1)+" 列数与首行不一致");
     return parts.map(v=>empty(v)?null:v);
   });
@@ -1538,31 +1595,42 @@ function parseTable(file,kind){
   dialog(adding?"新增测线":"导入"+field,'<p>'+textEscape(file.name)+'　'+rows.length+' 行　'+header.length+' 列</p><pre class="sourcePreview">'+textEscape(preview)+'</pre><div class="sourceMapping">'+
     column("mapX","测线距离")+column("col",field)+
     (terrain?channels.map(k=>column("map_"+k,seriesNames[k],true)).join(""):'<label>观测高程<select id="obsZ"><option value="">沿用工程地形与测高</option>'+choices+'</select></label>')+
-    '<label>距离和高程单位<select id="mapLength"><option>m</option><option>km</option><option>ft</option></select></label>'+
+    '<label>距离单位<select id="mapLength"><option>m</option><option>km</option><option>ft</option></select></label>'+
+    '<label>高程单位<select id="mapElevation"><option value="">同距离单位</option><option>m</option><option>km</option><option>ft</option></select></label>'+
+    '<label>自定义缺失标记<input id="mapSentinel" maxlength="48" placeholder="例如 -9999 或 ND"></label>'+
     '<label>垂向约定<select id="coord"><option value="down">向下为正 d</option><option value="up">向上为正 z</option></select></label>'+
     channels.map(unit).join("")+
-    '<label>缺失值处理<select id="missing"><option value="refuse">停止导入</option><option value="interpolate">内部缺口线性插值</option><option value="skip">跳过缺失行</option></select></label>'+
+    '<label>缺失值处理<select id="missing"><option value="refuse">停止导入</option><option value="interpolate">内部线性插值（不补观测高程）</option><option value="skip">跳过缺失行</option></select></label>'+
     '<label>水平坐标系<input id="mapCRS" maxlength="100" placeholder="未声明"></label><label>垂向基准<input id="mapDatum" maxlength="100" placeholder="未声明"></label><label>已做改正<input id="mapCorrections" maxlength="160" placeholder="未知，不自动改正"></label></div>'+
     '<p id="mapQc" role="status"></p>'+
     (terrain?'<p>同步导入时，地形高程作为观测面，测高取 0 m。</p>':'')+
     (warn?'<label><input id="mapApprove" type="checkbox">'+(duplicate?'当前工区已导入相同文件。':'')+(replace?'确认替换本通道并移除关联处理步骤。':'确认继续导入。')+'</label>':''),
     adding?"添加测线":terrain?"新建地形工程":"导入并对比",()=>{
       check(!warn||$("mapApprove").checked,"请先确认重复导入或替换操作");
-      const m=mapping(),{points,missingCount,duplicates}=inspect(m);
+      const m=mapping(),{points,missingCount,duplicates,gaps}=inspect(m);
       check(!duplicates,"存在重复里程，请先核对原始数据");
-      const good=points.filter(r=>r.y!=null);
-      check(good.length&&(m.missing!=="refuse"||!missingCount),"目标列有缺值，请选择插值或跳过");
-      if(m.missing==="interpolate")check(points[0].y!=null&&points.at(-1).y!=null,"端点缺值不能插值");
-      const clean=good.map(r=>[r.x,r.y]);
-      const used=m.missing==="skip"?good:points;
-      const data=used.map(r=>[r.x,r.y??interpolate(clean,r.x)]);
+      check(!missingCount||m.missing!=="refuse","所选列有缺值，请选择跳过缺失行或插值");
+      const used=m.missing==="skip"?points.filter(r=>!r.missing):points;
+      check(used.length>=(terrain?2:1),"有效测点不足，请核对所选列与缺失标记");
+      function series(i,scale){
+        const good=used.filter(r=>r.values[i]!=null).map(r=>[r.x,r.values[i]*scale]);
+        if(good.length===used.length)return good;
+        check(i!==m.z||terrain&&!channels.some(k=>m.columns[k]!=null),"观测高程缺失，请补齐高程或选择跳过缺失行");
+        check(used[0].values[i]!=null&&used.at(-1).values[i]!=null,"第 "+(i+1)+" 列端点缺值不能插值");
+        return used.map(r=>[r.x,r.values[i]==null?interpolate(good,r.x):r.values[i]*scale]);
+      }
+      const elevations=m.z==null?null:series(m.z,m.elevationScale*m.sign);
+      const observed=k=>series(m.columns[k],factor(m.units[k]));
+      const raw=k=>points.map(r=>[r.x,r.values[m.columns[k]]==null?null:r.values[m.columns[k]]*factor(m.units[k])]);
+      const data=terrain?elevations:observed(kind);
       check(data.every(validXY),"换算后的坐标或观测值超出允许范围");
-      const source={version:1,sha256:file.sha256||null,bytes:file.size??null,mapping:m,rows:rows.length,missingCount,imported:new Date().toISOString()};
+      const source={version:2,sha256:file.sha256||null,bytes:file.size??null,mapping:m,rows:rows.length,missingCount,gaps,imported:new Date().toISOString()};
       if(terrain){
         const next={version:1,name:file.name.slice(0,70),terrain:data,terrainSource:source,field:(p?.field||regionalField).slice(),kind:p?.kind||"M",bodies:[],obs:{},guide:false,height:0,crs:m.crs,verticalDatum:m.datum};
         for(const k of channels)if(m.columns[k]!=null){
-          const values=used.map(r=>[r.x,required(r.row[m.columns[k]],seriesNames[k])*factor(m.units[k])]);
+          const values=observed(k);
           next.obs[k]={name:file.name,rows:values,elevations:clone(data),source};
+          if(gaps[m.columns[k]])Object.assign(next.obs[k],{raw:raw(k),missing:m.missing});
         }
         if(adding)Object.assign(next,{name:p.name,id:"L"+crypto.randomUUID(),lineName:file.name,pipeline:[],snapshots:[]});
         validate(next);
@@ -1575,14 +1643,13 @@ function parseTable(file,kind){
         check(!m.datum||!p.verticalDatum||m.datum===p.verticalDatum,"垂向基准与工区不一致，请先转换");
         change(q=>{
           const obs={name:file.name,rows:data,source};
-          if(m.z!=null)obs.elevations=used.map(r=>[r.x,required(r.row[m.z],"观测高程")*m.lengthScale*m.sign]);
-          if(missingCount)Object.assign(obs,{raw:points.map(r=>[r.x,r.y]),missing:m.missing});
+          if(elevations)obs.elevations=elevations;
+          if(missingCount)Object.assign(obs,{raw:raw(kind),missing:m.missing});
           q.obs[kind]=obs;q.pipeline=q.pipeline.filter(s=>s.key!==kind);
         },"参考数据已载入");
       }
     },true);
   function factor(u){return {mGal:1,"μGal":.001,"m/s²":1e5,nT:1,"μT":1000,T:1e9}[u]}
-  function required(v,label){check(v!=null,label+"存在缺失值");return numeric(v)}
   function mapping(){
     const get=id=>$(id).value===""?null:Number($(id).value);
     const x=get("mapX"),z=get(terrain?"col":"obsZ"),columns={},units={};
@@ -1590,27 +1657,36 @@ function parseTable(file,kind){
     const chosen=[x,z,...Object.values(columns)].filter(i=>i!=null);
     check(x!=null&&(terrain?z!=null:columns[kind]!=null),"请选择距离与目标列");
     check(new Set(chosen).size===chosen.length,"距离、高程和各通道须使用不同列");
-    const length=$("mapLength").value;
-    return {x,z,columns,units,length,lengthScale:{m:1,km:1000,ft:.3048}[length],sign:$("coord").value==="down"?-1:1,missing:$("missing").value,
+    const length=$("mapLength").value,elevation=$("mapElevation").value||length,scale={m:1,km:1000,ft:.3048};
+    return {x,z,columns,units,length,lengthScale:scale[length],elevation,elevationScale:scale[elevation],
+      sentinel:$("mapSentinel").value.trim(),sign:$("coord").value==="down"?-1:1,missing:$("missing").value,
       crs:$("mapCRS").value.trim(),datum:$("mapDatum").value.trim(),corrections:$("mapCorrections").value.trim()||"未知"};
   }
   function inspect(m){
-    const points=rows.map(row=>{
-      const v=row[valueIndex(m)];
-      return {row,x:required(row[m.x],"距离")*m.lengthScale,y:v==null?null:numeric(v)*(terrain?m.sign*m.lengthScale:factor(m.units[kind]))};
+    const marker=m.sentinel.replace("−","-"),code=Number(marker);
+    const absent=v=>v==null||!!marker&&(v===m.sentinel||
+      Number.isFinite(code)&&Number(v.replace("−","-"))===code);
+    const selected=[m.z,...Object.values(m.columns)].filter(i=>i!=null);
+    const gaps=Object.fromEntries(selected.map(i=>[i,0]));
+    const points=rows.map((row,index)=>{
+      check(!absent(row[m.x]),"数据行 "+(index+1)+" 缺少里程，请先补齐原始坐标");
+      const values={};
+      for(const i of selected){
+        if(absent(row[i])){values[i]=null;gaps[i]++}
+        else values[i]=numeric(row[i]);
+      }
+      return {x:numeric(row[m.x])*m.lengthScale,values,missing:selected.some(i=>values[i]==null)};
     }).sort((a,b)=>a.x-b.x);
-    return {points,missingCount:points.filter(r=>r.y==null).length,duplicates:points.filter((r,i)=>i&&r.x===points[i-1].x).length};
+    return {points,gaps,missingCount:points.filter(r=>r.missing).length,duplicates:points.filter((r,i)=>i&&r.x===points[i-1].x).length};
   }
-  function valueIndex(m){return terrain?m.z:m.columns[kind]}
   $("mapX").value=String(xi);$("col").value=String(value);
   $("mapCRS").value=adding||!terrain?p?.crs||"":"";
   $("mapDatum").value=adding||!terrain?p?.verticalDatum||"":"";
   $("coord").value=hasHeader&&/高程|elevation|^z(?:$|[_ (])/i.test(header[zi])?"up":"down";
   if(!terrain)$("obsZ").value=zi<0?"":String(zi);
   if(hasHeader){
-    const h=header[xi];
-    if(/\bkm\b|_km$|千米/i.test(h))$("mapLength").value="km";
-    if(/\bft\b|_ft$|英尺/i.test(h))$("mapLength").value="ft";
+    $("mapLength").value=surveyLengthUnit(header[xi])||"m";
+    $("mapElevation").value=surveyLengthUnit(header[zi]||"");
   }
   for(const k of channels){
     if(terrain){
@@ -1626,12 +1702,24 @@ function parseTable(file,kind){
   }
   function previewMapping(){
     try{
-      const m=mapping(),{points,missingCount,duplicates}=inspect(m);
+      const m=mapping(),{points,missingCount,duplicates,gaps}=inspect(m);
+      $("mapElevation").parentElement.hidden=m.z==null;
+      const summary=Object.entries(gaps).filter(([,n])=>n).map(([i,n])=>"第 "+(+i+1)+" 列 "+n+" 个").join("，");
       $("coord").parentElement.hidden=m.z==null;
-      $("mapQc").textContent="里程 "+fmt(points[0].x,3)+" 至 "+fmt(points.at(-1).x,3)+" m　目标列缺失 "+missingCount+"　重复里程 "+duplicates+(m.z==null&&p?.terrainPlaceholder?"　高程未知，不能沿地形延拓":"");
+      $("mapQc").textContent="里程 "+fmt(points[0].x,3)+" 至 "+fmt(points.at(-1).x,3)+" m　含缺失值 "+missingCount+" 行"+(summary?"（"+summary+"）":"")+"　重复里程 "+duplicates+(m.z==null&&p?.terrainPlaceholder?"　高程未知，不能沿地形延拓":"");
     }catch(err){$("mapQc").textContent=err.message}
   }
-  $("dialogBody").querySelector(".sourceMapping").onchange=previewMapping;previewMapping();
+  $("dialogBody").querySelector(".sourceMapping").onchange=e=>{
+    const id=e.target.id;
+    if(hasHeader&&id==="mapX")$("mapLength").value=surveyLengthUnit(header[e.target.value]||"")||"m";
+    if(hasHeader&&id===(terrain?"col":"obsZ")){
+      const title=header[e.target.value]||"";
+      $("mapElevation").value=surveyLengthUnit(title);
+      $("coord").value=/高程|elevation|^z(?:$|[_ (])/i.test(title)?"up":"down";
+    }
+    previewMapping();
+  };
+  previewMapping();
 }
 function mayDiscard(){
   return !p||saved===projectState()||confirm("当前工程有未保存的更改，继续将放弃这些更改。是否继续？");
