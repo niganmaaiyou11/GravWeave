@@ -498,3 +498,18 @@ body.focus .paneToggle{display:none}
 #sourceScan th,#sourceScan td{text-align:right;padding:5px 7px;white-space:nowrap;border-bottom:1px solid var(--line-soft)}
 #sourceScan th,#sourceScan .scanCurrent{background:var(--paper);font-weight:600}
 #sourceScan .scanCurrent{box-shadow:inset 3px 0 var(--accent)}
+
+.jointReview{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.jointReview svg{width:100%;height:auto;display:block;stroke:none;font-size:12px;aspect-ratio:720/135}
+.jointReview table{width:100%;border-collapse:collapse}
+.jointReview :is(td,th){padding:5px;text-align:right;border-bottom:1px solid var(--line-soft)}
+.jointReview .jointWarning{border-left:3px solid currentColor;padding:5px 9px;font-weight:600}
+.jointReview :is(.jointTitle,.jointSelected){font-weight:700}
+#diagnosticBody .jointReview{overflow-x:auto}
+#diagnosticBody .jointSelected{background:var(--paper)}
+#diagnosticBody .jointWarning{color:var(--ink);background:var(--paper)}
+@media print{
+  #paper .jointReview p{font-size:9pt;line-height:1.35;margin:1.5mm 0}
+  #paper .techPage .jointReview :is(th,td){padding:.85mm 1.7mm;font-size:8.5pt;text-align:right;white-space:nowrap}
+  #paper .jointReview svg{height:auto;max-height:36mm}
+}

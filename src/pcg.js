@@ -120,7 +120,7 @@ function readPcg(cfg,rows,blocks){
 }
 // Score only fully converged candidates. Both standardized fields have equal weight.
 function jointScore(result,alpha){
-  const scores=result.cfg.channels.map(k=>{
+  const scores=["grav","mag"].map(k=>{
     let sum=0;
     const stations=stationRows(result.cfg,result.rows,k);
     stations.forEach((r,i)=>{
@@ -133,6 +133,48 @@ function jointScore(result,alpha){
   const chi=(scores[0]+scores[1])/2;
   if(!Number.isFinite(chi))throw Error("联合标准化残差无效");
   return {alpha,grav:scores[0],mag:scores[1],chi,ok};
+}
+function jointCandidate(result,alpha){
+  const item=jointScore(result,alpha);
+  item.fields=inversionFields(result).map(({key,iterations,status,rmse,boundFraction})=>
+    ({key,iterations,status,rmse,boundFraction}));
+  return item;
+}
+function jointGap(item){
+  return Math.abs(item.chi-1)+0.5*Math.abs(item.grav-item.mag);
+}
+function jointSummary(result){
+  const {jointScan:scan,cfg}=result;
+  const rows=scan.candidates.slice().sort((a,b)=>a.alpha-b.alpha);
+  const eligible=rows.filter(t=>t.ok&&Number.isFinite(t.chi)&&t.alpha>0);
+  const selected=rows.find(t=>t.alpha===cfg.smooth);
+  const risks=[];
+  if(scan.fallback)risks.push(scan.retry?"首轮无收敛候选，已按手动中心值重试":"无双场收敛候选，已回退至手动中心值");
+  if(eligible.length===1)risks.push("仅一个收敛解，无法比较最优性");
+  if(!scan.fallback&&eligible.length>1&&(selected===eligible[0]||selected===eligible.at(-1)))
+    risks.push("所选 α 位于收敛候选边界，建议移动扫描中心复核");
+  if(!(scan.retry??selected)?.ok)risks.push("未取得所选参数的双场收敛记录");
+  if(selected?.chi!=null&&[selected.grav,selected.mag].some(q=>q<.5||q>2))
+    risks.push("分场标准化残差平方均值超出 0.5–2，请复核噪声尺度与模型");
+  if(selected?.fields?.some(f=>f.boundFraction>=.1))risks.push("至少一个通道触界比例达到 10%，请复核物性边界");
+  if(cfg.fallbackFrom==="cuda")risks.push("CUDA 不可用，全部候选已改用 CPU 重算");
+  if(result.stale)risks.unshift("输入已改变，以下为历史结果");
+  return {rows,eligible,selected,risks};
+}
+function jointCsv(result){
+  const {cfg,jointScan:scan}=result;
+  const {rows}=jointSummary(result);
+  const lines=["alpha,gravity_chi2,magnetic_chi2,mean_chi2,converged,manual,applied,score,fallback,manual_alpha,applied_alpha,iteration_limit,gravity_rmse_mGal,gravity_stop,gravity_steps,gravity_bound_fraction,magnetic_rmse_nT,magnetic_stop,magnetic_steps,magnetic_bound_fraction,gravity_floor_mGal,magnetic_floor_nT,noise_percent,wx,wy,wz,coupling"];
+  for(const row of scan.retry?[...rows,scan.retry]:rows){
+    const details=["grav","mag"].flatMap(key=>{
+      const f=row.fields?.find(v=>v.key===key);
+      return [f?.rmse,f?.status??(row.error?"error":row.ok?"converged":"unknown"),f?.iterations,f?.boundFraction];
+    });
+    lines.push([row.alpha,row.grav,row.mag,row.chi,+row.ok,+(row.alpha===scan.manual),+(scan.retry?row===scan.retry:row.alpha===cfg.smooth),
+      row.ok&&row!==scan.retry?jointGap(row):null,+!!scan.fallback,scan.manual,cfg.smooth,cfg.iterations,...details,
+      cfg.noise?.grav,cfg.noise?.mag,cfg.noise?.pct,cfg.wx,cfg.ny>1?cfg.wy:null,cfg.wz,cfg.coupling].map(v=>Number.isFinite(v)||["converged","target","stalled","limit","error","unknown"].includes(v)?v:"").join(","));
+  }
+  return lines.join("\r\n");
 }
 // Retain bounded summaries only. Full models and observations stay in their own result objects.
 function saveInversion(line,run){
@@ -260,9 +302,9 @@ function inversionHistory(){
   note.textContent="最近 30 次，每个通道单列。界面取指定参数组，深度学习步数为采用权重步。缺失项显示 —。CSV 时间为 UTC。";
   root.append(note);render();
 }
-function recordInversion(result,requested){
+function inversionFields(result){
   const {cfg,diagnostics}=result;
-  const fields=cfg.channels.map(key=>{
+  return cfg.channels.map(key=>{
     const d=diagnostics[key],last=d.trace.at(-1);
     let total=0,bound=0;
     const limits=cfg.bounds?.[key]??(key==="grav"?cfg.densityBounds:cfg.componentBounds);
@@ -279,6 +321,9 @@ function recordInversion(result,requested){
       status:d.converged?"converged":d.targetReached?"target":d.stalled?"stalled":"limit",
       rmse:result.errors[key],weightedResidual:last[1],relative:last[3],boundFraction:total?bound/total:null};
   });
+}
+function recordInversion(result,requested){
+  const {cfg}=result,fields=inversionFields(result);
   return {at:new Date().toISOString(),solver:cfg.componentBounds?"bounded":cfg.solver,mvi:!!cfg.mvi,backend:cfg.backend,
     selection:result.jointScan?"joint":cfg.choose,
     settings:{grid:[cfg.nx,cfg.ny,cfg.nz],tolerance:cfg.tolerance,maxIterations:cfg.iterations,
@@ -353,17 +398,19 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
           const trial=await send("pcg",{data,count});
           try{
             const parsed=readPcg(cfg,corrected,trial);
-            const item=jointScore(parsed,alpha);
+            const components=cfg.mvi?[3,2,1].map(k=>trial.mag.subarray(count-k*size,count-(k-1)*size)):null;
+            if(components)parsed.components=components;
+            const item=jointCandidate(parsed,alpha);
             scan.candidates.push(item);
             // Penalize mean deviation and inter-field imbalance so (0, 2) cannot beat (1, 1).
-            const gap=Math.abs(item.chi-1)+0.5*Math.abs(item.grav-item.mag);
+            const gap=jointGap(item);
             if(item.ok&&gap<best){
               cfg.smooth=alpha;best=gap;scan.fallback=false;
               cachedResult=parsed;
-              cachedComponents=cfg.mvi?[3,2,1].map(k=>Array.from(trial.mag.subarray(count-k*size,count-(k-1)*size))):null;
+              cachedComponents=components?.map(v=>Array.from(v))??null;
             }else if(scan.fallback&&scale===1){
               cachedResult=parsed;
-              cachedComponents=cfg.mvi?[3,2,1].map(k=>Array.from(trial.mag.subarray(count-k*size,count-(k-1)*size))):null;
+              cachedComponents=components?.map(v=>Array.from(v))??null;
             }
           }finally{trial.release();}
         }catch(e){
@@ -376,8 +423,14 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
       status.textContent="联合偏差扫描结束　应用 α "+cfg.smooth.toPrecision(4);
     }
     const applyResult=(result,components)=>{
-      if(scan)result.jointScan=scan;
       if(cfg.mvi&&components)result.components=components;
+      if(scan){
+        // A failed centre trial can be retried when no candidate converged.
+        if(!cachedResult&&scan.fallback){
+          scan.retry=jointCandidate(result,cfg.smooth);
+        }
+        result.jointScan=scan;
+      }
       if(cfg.reference==="vector")result.vectorPrior=source.imaging.components;
       if(previous)result.prior=Object.fromEntries(channels.map(k=>[k,prior[k]]));
       showCoverage=false;showBounds=false;showDoi=false;
@@ -513,6 +566,67 @@ function paintDiagnostic(ctx,w,h,title,points,xTitle,yTitle,marked){
     ctx.fillStyle=i===marked?"#e47023":ok===0?"#939da8":ctx.strokeStyle;ctx.fill();
   });
 }
+function renderJointScan(parent,result,print=false){
+  const {cfg,jointScan:scan}=result,{rows,eligible,selected,risks}=jointSummary(result);
+  const box=reportElement(parent,"div","","jointReview");
+  const num=v=>Number.isFinite(v)?String(+v.toPrecision(4)):"—";
+  const note=(v,style="")=>reportElement(box,"p",v,style);
+  const status={converged:"收敛",target:"目标早停",stalled:"停滞",limit:"达到上限"};
+  const noise=cfg.noise;
+  note("联合偏差扫描　中心 α "+num(scan.manual)+"　采用 α "+num(cfg.smooth)+"　"+eligible.length+" / "+rows.length+" 组双场收敛","jointTitle");
+  note("请求联合选参　/　实际"+(scan.fallback?"手动回退":"联合评分后固定 α")+"　/　"+solverLabel(cfg)+"　/　上限 "+cfg.iterations+" 轮");
+  if(risks.length)note(((scan.retry??selected)?.ok?"已收敛，拟合仍有风险。":"请复核求解状态。")+risks.join("。")+"。","jointWarning");
+  note("每场 q 为标准化残差平方均值。仅双场收敛解参与评分，S = |(q重 + q磁)/2 − 1| + |q重 − q磁|/2。"+
+    (selected?.ok&&!scan.fallback?"按最低分采用，S = "+num(jointGap(selected))+"。同分保留先试值。":"未按评分选取。"));
+  note("底噪 "+num(noise?.grav)+" mGal、"+num(noise?.mag)+" nT，另加观测绝对值的 "+num(noise?.pct)+"%。平滑权重 "+
+    (cfg.ny>1?"X/Y/Z ":"X/Z ")+[cfg.wx,...(cfg.ny>1?[cfg.wy]:[]),cfg.wz].map(num).join(" / ")+"，耦合 "+num(cfg.coupling??0)+"。");
+  if(eligible.length){
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 720 135");svg.setAttribute("role","img");
+    svg.setAttribute("aria-label","双场收敛候选的评分，横轴按 α 对数间隔，方形为采用值");
+    const draw=(tag,attrs,text)=>{
+      const el=document.createElementNS(svg.namespaceURI,tag);
+      for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);
+      if(text!=null)el.textContent=text;
+      svg.append(el);
+    };
+    const scores=eligible.map(jointGap),lo=Math.min(...scores),hi=Math.max(...scores);
+    const base=hi-lo>Math.max(1e-12,hi*.001)?lo:0;
+    const span=Math.max(1e-12,hi-base);
+    const ink=print?"black":"currentColor";
+    for(const t of [0,.5,1]){
+      const y=95-65*t;
+      draw("line",{x1:64,y1:y,x2:701,y2:y,stroke:ink,opacity:.25});
+      draw("text",{x:59,y:y+4,fill:ink,"text-anchor":"end"},num(base+t*span));
+    }
+    draw("text",{x:10,y:14,fill:ink},"S　双场收敛候选 · 分数越低越接近选参目标　　■ 采用值");
+    rows.forEach((r,i)=>{
+      const x=83+595*i/(rows.length-1);
+      draw("text",{x,y:118,fill:ink,"text-anchor":"middle"},num(r.alpha));
+      if(!eligible.includes(r))return;
+      const y=95-65*(jointGap(r)-base)/span;
+      if(r===selected)draw("rect",{x:x-5,y:y-5,width:10,height:10,fill:ink});
+      else draw("circle",{cx:x,cy:y,r:4,stroke:ink,fill:"none","stroke-width":1.6});
+    });
+    draw("text",{x:708,y:118,fill:ink},"α");
+    box.append(svg);
+  }
+  const table=reportElement(box,"table","");
+  const head=table.createTHead().insertRow(),body=table.createTBody();
+  for(const v of ["参数 α","场","RMSE","q","轮数","终止原因","触界","S"])reportElement(head,"th",v).scope="col";
+  for(const r of scan.retry?[...rows,scan.retry]:rows){
+    const applied=r===(scan.retry??selected);
+    for(const key of ["grav","mag"]){
+      const f=r.fields?.find(v=>v.key===key),row=body.insertRow();
+      if(applied)row.className="jointSelected";
+      const stop=r.error?"计算失败":status[f?.status]??(r.ok?"收敛":"未记录");
+      for(const v of [num(r.alpha)+(applied?" *":""),key==="grav"?"重力":"磁力",num(f?.rmse),num(r[key]),f?.iterations??"—",stop,
+        Number.isFinite(f?.boundFraction)?num(100*f.boundFraction)+"%":"—",r.ok&&r!==scan.retry?num(jointGap(r)):"—"])row.insertCell().textContent=v;
+    }
+  }
+  note("* 为采用值。重力、磁力 RMSE 分别用 mGal、nT。— 表示未记录或不适用。q 超出 0.5–2 或触界达到 10% 仅提示复核，不参与评分。");
+  for(const r of rows)if(r.error)note("α "+num(r.alpha)+"　"+r.error);
+}
 function imageDiagnostics(){
   const s=p.imaging;check(s,"请先完成网格成像");
   const {cfg,diagnostics}=s;
@@ -524,15 +638,8 @@ function imageDiagnostics(){
   if(cfg.splitAt)note("各场独立站位：重力 "+cfg.splitAt+" 点，磁力 "+(s.rows.length-cfg.splitAt)+" 点。无插值。");
   if(p.inversionLog?.length)body.append(mkButton("本测线反演记录 · 最近 "+p.inversionLog.length+" 次",inversionHistory));
   if(s.jointScan){
-    const table=s.jointScan.candidates;
-    note("联合偏差扫描　两场标准化残差平方均值的目标为 1。手动 α "+s.jointScan.manual+
-      (s.jointScan.fallback?"　无收敛候选，回退手动值":"　选中 α "+cfg.smooth));
-    const allowed=table.filter(row=>row.ok&&Number.isFinite(row.chi)&&row.alpha>0);
-    if(allowed.length===1)note("仅一个收敛解，无法据此确认最优参数。");
-    if(allowed.length>1)diagnosticPlot(body,"联合候选 · 仅收敛解",allowed.map(row=>[Math.log10(row.alpha),row.chi]),"log₁₀ α","χ²/N",allowed.findIndex(row=>row.alpha===cfg.smooth));
-    for(const t of table)note("α "+t.alpha.toPrecision(4)+(t.grav==null||t.mag==null||t.chi==null?("　求解失败："+(t.error||"未知错误")):("　重力 "+t.grav.toPrecision(4)+"　磁力 "+t.mag.toPrecision(4)+"　联合 "+t.chi.toPrecision(4)+(t.ok?"　收敛":"　未收敛，不参与选择"))));
-    $("actions").prepend(mkButton("联合扫描 CSV",()=>exportText("joint-scan",["alpha,gravity_chi2,magnetic_chi2,mean_chi2,converged,manual,applied",
-      ...table.map(t=>[t.alpha,t.grav??"",t.mag??"",t.chi??"",+t.ok,+(t.alpha===s.jointScan.manual),+(t.alpha===cfg.smooth)].join(","))].join("\r\n")).catch(reportFailure)));
+    renderJointScan(body,s);
+    $("actions").prepend(mkButton("联合扫描 CSV",()=>exportText("joint-scan",jointCsv(s)).catch(reportFailure)));
   }
   if(cfg.pgi)note("PGI　"+cfg.pgi.classes.length+" 类，权重 "+cfg.pgi.weight+"。体元 CSV 的类别编号按输入行序从 1 开始。");
   if(s.stale)note("测线输入已改变，以下为上次成像的历史结果。");
@@ -676,7 +783,7 @@ function exportDoi(){
   }
   return exportText("DOI试算分界","\uFEFF"+lines.join("\r\n"));
 }
-if(typeof module!=="undefined")module.exports={jointScore,fitPgi,boreholePins,parsePgi,pgiClass,parsePins,doiCrossing,sensitivityScale,terrainMask,excluded,observationSigma,gridSample,makeDem,volumeMask};
+if(typeof module!=="undefined")module.exports={jointScore,jointSummary,jointCsv,jointGap,fitPgi,boreholePins,parsePgi,pgiClass,parsePins,doiCrossing,sensitivityScale,terrainMask,excluded,observationSigma,gridSample,makeDem,volumeMask};
 
 function parsePins(text,cfg){
   const {nx,ny,nz,x0,y0,top,dx,dy,dz}=cfg;
