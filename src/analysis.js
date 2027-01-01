@@ -616,7 +616,7 @@ async function executeImage(cfg,rows,count,external,ctx){
     if(data.progress){ctx.progress(data.progress/cfg.iterations*100);status.textContent="迭代 "+data.progress+" / "+cfg.iterations+"　目标函数 "+data.cost.toPrecision(4);return;}
     worker.terminate();imageProcess=null;
     try{
-      change(q=>{q.imaging=data.result;},"网格成像完成");
+      change(q=>{q.imaging=data.result;saveInversion(q,imageHistory(data.result));},"网格成像完成");
       $("slice").value=0;
       redrawAux();resolve();
     }catch(err){reject(err);}

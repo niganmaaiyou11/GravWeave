@@ -134,19 +134,156 @@ function jointScore(result,alpha){
   if(!Number.isFinite(chi))throw Error("联合标准化残差无效");
   return {alpha,grav:scores[0],mag:scores[1],chi,ok};
 }
+// Retain bounded summaries only. Full models and observations stay in their own result objects.
+function saveInversion(line,run){
+  const record={version:2,id:crypto.randomUUID(),at:new Date().toISOString(),lineId:line.id,...run};
+  const old=Array.isArray(line.inversionLog)?line.inversionLog:[];
+  line.inversionLog=[record,...old.filter(r=>r?.id!==record.id)].slice(0,30);
+  return record;
+}
+function finishProfileFit(job,status){
+  if(!job||job.source!==p||job.recordId)return;
+  job.done=true;
+  const record=saveInversion(p,{solver:job.solver,settings:job.settings,adopted:false,
+    fields:[{key:job.k,status,iterations:job.history.length-1,rmse:job.history.at(-1),
+      initialRmse:job.history[0],shift:job.shift}]});
+  job.recordId=record.id;
+  updateDirty();
+}
+function tensorHistory(rms,status,iterations,alpha){
+  return rms.map((rmse,i)=>({key:i?tensorLabels[i].split("_")[0]:"grav",
+    unit:i?"E":"mGal",rmse,status,iterations,alpha}));
+}
+function imageHistory(result){
+  const {cfg,dl,tensor,history,errors}=result;
+  const iterations=history.length-1;
+  const settings={grid:[cfg.nx,cfg.ny,cfg.nz],tolerance:cfg.tolerance,sigma:cfg.sigma,
+    maxIterations:cfg.iterations,smooth:cfg.smooth,coupling:cfg.coupling,relative:tensor?.relative};
+  if(tensor)return {solver:"ftg",settings,fields:tensorHistory(tensor.rms,tensor.converged?"converged":"limit",iterations,cfg.alpha)};
+  const fields=cfg.channels.map(key=>({key,rmse:errors[key],iterations:dl?dl.loadedEpoch:iterations,
+    status:dl?(dl.stoppedEarly?"early":"imported"):iterations<cfg.iterations?"stalled":"limit"}));
+  return {solver:dl?"dl":"gradient",settings,fields,training:dl&&{seed:dl.trainingSeed,last:dl.lastEpoch,
+    best:dl.bestEpoch,loaded:dl.loadedEpoch,device:dl.device,weightsSha256:dl.weightsSha256}};
+}
+function saveInterfaceRun(line,record){
+  line.jointRuns=[record,...(line.jointRuns||[])].slice(0,5);
+  const selected=record.independent?1:2;
+  const fields=Object.keys(record.observations).map(key=>({
+    key,iterations:16,status:"fixed",rmse:record.result[selected].channels[key].rms,
+    alternatives:record.result.map(r=>({smooth:r.smooth,weight:r.weight,fixed:r.fixed,rmse:r.channels[key].rms}))
+  }));
+  saveInversion(line,{solver:record.independent?"interface":"seismic",at:record.created,
+    fingerprint:record.fingerprint,settings:{smooth:record.cfg.smooth,weight:record.cfg.weight},fields});
+  updateDirty();
+}
+const runMethods={pcg:"PCG",bounded:"L-BFGS-B",gradient:"梯度法",ftg:"梯度体元",tensorFit:"梯度物性拟合",
+  dl:"深度学习",interface:"异高界面",seismic:"地震约束界面",property:"物性拟合",geometry:"几何拟合",parker:"Parker–Oldenburg"};
+const runStates={converged:"收敛",target:"达到阈值",stalled:"步长停滞",limit:"达到上限",fixed:"固定轮数完成",
+  stopped:"手动停止",early:"训练早停",imported:"推回结果",solved:"直接求解"};
+function inversionHistory(){
+  const runs=(Array.isArray(p.inversionLog)?p.inversionLog:[]).filter(r=>Array.isArray(r?.fields)).slice(0,30);
+  dialog("反演运行历史　"+p.lineName,
+    '<div id="runAudit"><div class="auditBar"><label>求解方法 <select id="auditMethod"></select></label><label>终止状态 <select id="auditState"></select></label><span role="status"></span></div><div class="auditScroll"><table></table></div><details><summary>参数与候选值</summary><dl></dl><pre></pre></details></div>',null,null,true);
+  $("dialog").style.width="min(1120px,94vw)";
+  const root=$("runAudit"),table=root.querySelector("table"),details=root.querySelector("details");
+  const method=$("auditMethod"),state=$("auditState");
+  const label=(map,key)=>Object.hasOwn(map,key)?map[key]:"未知";
+  const entries=runs.flatMap((run,i)=>run.fields.filter(f=>f&&typeof f==="object").map(f=>({run,i,f})));
+  const methodName=r=>(r.mvi?"MVI · ":"")+label(runMethods,r.solver);
+  function filterOptions(select,values){
+    select.add(new Option("全部",""));
+    for(const value of new Set(values))select.add(new Option(value,value));
+    select.onchange=render;
+  }
+  filterOptions(method,entries.map(e=>methodName(e.run)));
+  filterOptions(state,entries.map(e=>label(runStates,e.f.status)));
+  const heads=["时间","方法","通道","终止状态","步数","RMSE","单位","输入 α","最终 α","触界比例"];
+  const safe=v=>Number.isFinite(v)?v:null;
+  function values({run,f}){
+    const date=new Date(typeof run.at==="string"?run.at:NaN);
+    return [Number.isFinite(date.getTime())?date.toISOString():null,methodName(run),
+      f.key==="grav"?"重力":f.key==="mag"?"磁力":typeof f.key==="string"&&/^G[NED]{2}$/.test(f.key)?f.key:"未知",
+      label(runStates,f.status),safe(f.iterations),safe(f.rmse),Object.hasOwn(units,f.key)?units[f.key]:f.unit==="E"?"E":null,
+      safe(run.requested),safe(f.alpha),safe(f.boundFraction)];
+  }
+  let filtered=[];
+  function render(){
+    filtered=entries.filter(({run,f})=>(!method.value||methodName(run)===method.value)&&(!state.value||label(runStates,f.status)===state.value));
+    root.querySelector("span").textContent=runs.length?new Set(filtered.map(e=>e.i)).size+" / "+runs.length+" 次运行":"当前测线暂无反演记录";
+    table.replaceChildren();details.hidden=!filtered.length;details.open=false;
+    details.querySelector("pre").textContent="";details.querySelector("dl").replaceChildren();
+    const header=table.createTHead().insertRow();
+    for(const title of [...heads,"详情"]){const th=document.createElement("th");th.textContent=title;header.append(th)}
+    const body=table.createTBody();
+    for(const e of filtered){
+      const row=body.insertRow(),cells=values(e);
+      if(cells[0])cells[0]=new Date(cells[0]).toLocaleString();
+      if(cells[9]!=null)cells[9]=(100*cells[9]).toFixed(1)+"%";
+      for(const v of cells)row.insertCell().textContent=typeof v==="number"?Number(v.toPrecision(6)):v??"—";
+      row.insertCell().append(mkButton("查看",()=>{
+        const r=e.run,f=e.f,t=r.training,a=r.settings,dl=details.querySelector("dl");
+        dl.replaceChildren();
+        const pairs=[["求解方法",methodName(r)],["通道",cells[2]],["计算后端",r.backend??t?.device],
+          ["结果采纳",r.adopted==null?null:r.adopted?"已采纳":"未采纳"],["选参方式",({manual:"手动",auto:"L 曲线",joint:"联合偏差扫描",gcv:"GCV",morozov:"偏差准则"})[r.selection]??r.selection],
+          ["参考模型",r.reference],["网格",Array.isArray(a?.grid)?a.grid.join(" × "):null],
+          ["最大迭代步",a?.maxIterations],["交叉梯度权重",a?.coupling],["初始 RMSE",f.initialRmse],["相对残差",f.relative??a?.relative],["加权残差",f.weightedResidual],
+          ["最终位移 / m",f.shift],["末次变化 / m",a?.update],["停止阈值",a?.tol??a?.tolerance],
+          ["训练种子",t?.seed],["最佳验证步",t?.best],["采用权重步",t?.loaded],["最后更新步",t?.last]];
+        for(const [name,v] of pairs)if(v!=null){
+          const dt=document.createElement("dt"),dd=document.createElement("dd");
+          dt.textContent=name;dd.textContent=String(v);dl.append(dt,dd);
+        }
+        const extra=f.alternatives??r.scan?.candidates??f.candidates;
+        details.querySelector("pre").textContent=Array.isArray(extra)?extra.map((v,i)=>{
+          if(Array.isArray(v))return "候选 "+(i+1)+"　α "+v[0]+"　"+v.slice(1).join("　");
+          if(v?.rmse!=null)return "方案 "+(i+1)+"　"+(v.fixed?"固定":v.smooth!=null?"平滑 "+v.smooth:"权重 "+v.weight)+"　RMSE "+v.rmse+" "+cells[6];
+          return "候选 "+(i+1)+"　α "+v?.alpha+"　χ²/N "+(v?.chi??"无效");
+        }).join("\n"):"";
+        details.open=true;details.scrollIntoView({block:"nearest"});
+      }));
+    }
+    csv.disabled=json.disabled=!filtered.length;
+  }
+  const csv=mkButton("导出筛选 CSV",()=>{
+    const rows=[heads,...filtered.map(values)];
+    exportText("inversion-history","\uFEFF"+rows.map(r=>r.join(",")).join("\r\n")).catch(reportFailure);
+  });
+  const json=mkButton("导出筛选 JSON",()=>{
+    const result=runs.flatMap((r,i)=>{
+      const fields=filtered.filter(e=>e.i===i).map(e=>e.f);
+      return fields.length?[{...r,fields}]:[];
+    });
+    exportText("inversion-history",JSON.stringify(result,null,2),"json").catch(reportFailure);
+  });
+  $("actions").prepend(csv,json);
+  const note=document.createElement("p");
+  note.textContent="最近 30 次，每个通道单列。界面取指定参数组，深度学习步数为采用权重步。缺失项显示 —。CSV 时间为 UTC。";
+  root.append(note);render();
+}
 function recordInversion(result,requested){
   const {cfg,diagnostics}=result;
   const fields=cfg.channels.map(key=>{
     const d=diagnostics[key],last=d.trace.at(-1);
     let total=0,bound=0;
-    if(cfg.bounds)result.values[key].forEach((v,i)=>{
-      if(!excluded(cfg,i)){total++;if(boundCode(cfg,key,v))bound++}
-    });
+    const limits=cfg.bounds?.[key]??(key==="grav"?cfg.densityBounds:cfg.componentBounds);
+    if(limits){
+      const [low,high]=limits,eps=(high-low)*1e-8;
+      const arrays=cfg.mvi&&key==="mag"?result.components:[result.values[key]];
+      for(const values of arrays||[])values.forEach((v,i)=>{
+        if(excluded(cfg,i))return;
+        total++;
+        if(v<=low+eps||v>=high-eps)bound++;
+      });
+    }
     return {key,alpha:d.alpha,selected:d.selected,candidates:d.samples,iterations:d.trace.length-1,
       status:d.converged?"converged":d.targetReached?"target":d.stalled?"stalled":"limit",
       rmse:result.errors[key],weightedResidual:last[1],relative:last[3],boundFraction:total?bound/total:null};
   });
-  return {at:new Date().toISOString(),solver:cfg.solver,backend:cfg.backend,selection:cfg.choose,
+  return {at:new Date().toISOString(),solver:cfg.componentBounds?"bounded":cfg.solver,mvi:!!cfg.mvi,backend:cfg.backend,
+    selection:result.jointScan?"joint":cfg.choose,
+    settings:{grid:[cfg.nx,cfg.ny,cfg.nz],tolerance:cfg.tolerance,maxIterations:cfg.iterations,
+      depthWeight:cfg.depthWeight,coupling:cfg.coupling,bounds:cfg.bounds,componentBounds:cfg.componentBounds,
+      densityBounds:cfg.densityBounds,refG:cfg.refG,refM:cfg.refM},
     requested,stationAudit:cfg.stationAudit,reference:cfg.reference,noise:cfg.noise,weights:[cfg.wx,cfg.wy,cfg.wz],fields,scan:result.jointScan};
 }
 async function startPcg(cfg,rows,kernel,external=null,ctx=null){
@@ -251,7 +388,7 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
       const ok=record.fields.every(f=>f.status==="converged"||f.status==="target");
       change(q=>{
         q.imaging=result;
-        q.inversionLog=[record,...(Array.isArray(q.inversionLog)?q.inversionLog:[])].slice(0,30);
+        saveInversion(q,record);
       },solverLabel(cfg)+(ok?" 成像完成":" 未收敛，已保留诊断"));
       if(!ok)toast("部分通道未收敛，请查看成像诊断");
       redrawAux();
@@ -385,20 +522,7 @@ function imageDiagnostics(){
     const el=document.createElement("p");el.textContent=value;body.append(el);
   }
   if(cfg.splitAt)note("各场独立站位：重力 "+cfg.splitAt+" 点，磁力 "+(s.rows.length-cfg.splitAt)+" 点。无插值。");
-  if(Array.isArray(p.inversionLog)&&p.inversionLog.length){
-    const details=document.createElement("details");body.append(details);
-    const summary=document.createElement("summary");summary.textContent="本测线反演记录 · 最近 "+p.inversionLog.length+" 次";details.append(summary);
-    const table=document.createElement("table");details.append(table);
-    const add=values=>{const row=table.insertRow();for(const v of values)row.insertCell().textContent=v??"—"};
-    add(["时间","通道","选参","输入 α","最终 α","终止","数据 RMSE","触界"]);
-    for(const run of p.inversionLog)for(const f of Array.isArray(run?.fields)?run.fields:[]){
-      if(!f)continue;
-      add([run.at,seriesNames[f.key],run.selection,run.requested,f.alpha,
-        ({converged:"收敛",target:"达到目标",stalled:"停滞",limit:"未收敛"})[f.status],
-        Number.isFinite(f.rmse)?f.rmse.toPrecision(4):null,Number.isFinite(f.boundFraction)?(100*f.boundFraction).toFixed(1)+"%":null]);
-    }
-    details.append(mkButton("导出记录 JSON",()=>exportText("inversion-history",JSON.stringify(p.inversionLog,null,2),"json").catch(reportFailure)));
-  }
+  if(p.inversionLog?.length)body.append(mkButton("本测线反演记录 · 最近 "+p.inversionLog.length+" 次",inversionHistory));
   if(s.jointScan){
     const table=s.jointScan.candidates;
     note("联合偏差扫描　两场标准化残差平方均值的目标为 1。手动 α "+s.jointScan.manual+

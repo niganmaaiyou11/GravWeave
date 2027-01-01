@@ -217,7 +217,7 @@ function fitBoundary(){
     const background=solveModel({...p,bodies:p.bodies.filter(b=>b!==body)},xs,zs)[key];
     const unitIndex=selected;
     let step=initial,shift=0;
-    const state={source:p,bodies:clone(p.bodies),k:key,field:"几何位移 (m)",history:[profile.delta[key].rmse],done:false,paused:false};
+    const state={source:p,bodies:clone(p.bodies),k:key,field:"几何位移 (m)",solver:"geometry",settings:{parameter,index,limit,initial,tolerance,unitIndex},history:[profile.delta[key].rmse],done:false,paused:false};
     inversion=state;
     switchView("monitor");
     function iteration(){
@@ -243,7 +243,8 @@ function fitBoundary(){
       if(shift===bestShift)step*=.5;
       shift=bestShift;
       state.history.push(best);
-      state.done=step<tolerance||state.history.length>150;
+      state.shift=shift;
+      if(step<tolerance||state.history.length>150)finishProfileFit(state,step<tolerance?"target":"limit");
       state.field="位移 "+fmt(shift,4)+" m";
       redrawAux();
       if(!state.done)setTimeout(iteration,35);
@@ -304,6 +305,8 @@ function parker(){
     }
     const points=Array.from({length:n/2+1},(_,j)=>[rows[0][0]+j*2*length/n,h-depth+u[j]]);
     change(q=>{
+      saveInversion(q,{solver:"parker",settings:{rho,h,depth,wavelength,steps,tol,update},
+        fields:[{key:"grav",iterations:count,status:update>tol?"limit":"target"}]});
       q.annotations=[...(q.annotations||[]).filter(a=>a.name!=="P–O 界面"),{name:"P–O 界面",points}];
     },"单界面反演 "+count+" 轮，末次变化 "+fmt(update,5)+" m"+(update>tol?"，未达阈值":""));
     setStage(2);

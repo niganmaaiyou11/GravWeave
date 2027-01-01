@@ -510,10 +510,13 @@ async function tensorWizard(){
       }
     }finally{dlg.removeEventListener("close",cancel);}
     const fit=fitTensor(columns,observed,bodies.map(b=>b.rho),sg,st,alpha);
+    const record=saveInversion(p,{solver:"tensorFit",backend:engine,adopted:false,settings:{sg,st,alpha},
+      fields:tensorHistory(fit.rms,"solved",null,alpha)});
+    updateDirty();
     const labels=polyKeys.filter((_,i)=>i!==1);
     dialog("密度差拟合　"+stations.length+" 点","<p>各分量 RMSE</p><p>"+labels.map((k,i)=>k+" "+fit.rms[i].toPrecision(4)).join("　")+"</p><table><tr><th>体号</th><th>原密度差</th><th>拟合值 kg/m³</th></tr>"+fit.rho.map((v,i)=>"<tr><td>"+(i+1)+"</td><td>"+bodies[i].rho+"</td><td>"+v.toPrecision(7)+"</td></tr>").join("")+"</table>","应用密度差",()=>{
       check(source===p,"测线已改变");
-      change(q=>{q.polyModel.forEach((b,i)=>b.rho=fit.rho[i]);},"已应用重力梯度联合拟合");
+      change(q=>{q.polyModel.forEach((b,i)=>b.rho=fit.rho[i]);const entry=q.inversionLog.find(r=>r.id===record.id);if(entry)entry.adopted=true;},"已应用重力梯度联合拟合");
     });
     stabilityPanel(columns,observed,bodies.map(b=>b.rho),sg,st,alpha,source);
     $("actions").prepend(mkButton("残差 CSV",()=>exportText("重力梯度联合拟合残差",["E_m,N_m,elevation_m,"+labels.join(","),...stations.map((s,i)=>[s.y,s.x,s.z,...fit.residual[i]].join(","))].join("\r\n")).catch(reportFailure)));

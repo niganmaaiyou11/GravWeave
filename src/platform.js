@@ -861,7 +861,7 @@ function beginInversion(){
     const initial=solveModel({...p,bodies},xs,zs)[k];
     const r=initial.map((v,i)=>target[i][1]-v);
     const rms=()=>Math.sqrt(r.reduce((s,v)=>s+v*v,0)/r.length);
-    const jobState={bodies,history:[rms()],paused:false,done:false,source:p,k,field};
+    const jobState={bodies,history:[rms()],paused:false,done:false,source:p,k,field,solver:"property",settings:{field,damping,tol,maxIterations:n}};
     inversion=jobState;
     switchView("monitor");
     function iterate(){
@@ -877,7 +877,7 @@ function beginInversion(){
           b[field]=next;
         }
         jobState.history.push(rms());
-        jobState.done=jobState.history.length>n||rms()<=tol;
+        if(jobState.history.length>n||rms()<=tol)finishProfileFit(jobState,rms()<=tol?"target":"limit");
         redrawAux();
       }
       if(!jobState.done)setTimeout(iterate,50);
@@ -888,12 +888,14 @@ function beginInversion(){
 function adopt(){
   const run=inversion;
   check(run&&run.source===p,"请先对当前方案运行反演");
-  run.done=true;
+  finishProfileFit(run,"stopped");
   $("reference").click();
   change(q=>{
     q.snapshots.push({name:"反演前　"+(p.snapshots.length+1),bodies:q.bodies,field:q.field,kind:q.kind,
       offset:q.offset,annotations:q.annotations,pipeline:clone(q.pipeline)});
     q.bodies=clone(run.bodies);
+    const record=q.inversionLog?.find(r=>r.id===run.recordId);
+    if(record)record.adopted=true;
     q.records=[...(q.records||[]),{field:run.field,history:run.history}];
   },"已采纳反演结果");
   inversion=null;switchView("profile");

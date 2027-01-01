@@ -140,7 +140,7 @@ async function tensorVolumeWizard(){
       if(data.error)return fail(data.error);
       if(data.progress){$("imageStatus").textContent=data.progress;return;}
       stopImage();showCoverage=showDoi=showBounds=compareImage=false;
-      change(q=>{q.imaging=data.result;},"重力梯度体元反演完成");
+      change(q=>{q.imaging=data.result;saveInversion(q,imageHistory(data.result));},"重力梯度体元反演完成");
       redrawAux();
       if(!data.result.tensor.converged)toast("达到迭代上限，未收敛");
     };

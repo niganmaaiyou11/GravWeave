@@ -241,7 +241,7 @@ const GWJoint=(()=>{
          if(!d.open||connect(p.jointLink).identity!==c.identity)throw Error("输入已变更，请重新配准");
          const record={fingerprint,link:c.cfg,grid,cfg,observations:job.observations,result:data.result,
            velocity:opts,field:job.field,kind:job.kind,created:new Date().toISOString()};
-         p.jointRuns=[record,...(p.jointRuns||[])].slice(0,5);updateDirty();d.close();await compare();
+         saveInterfaceRun(p,record);d.close();await compare();
        }catch(e){b.disabled=false;out.textContent=e.message}finally{worker.terminate()}
      };
      worker.postMessage(job);
@@ -314,7 +314,7 @@ const GWJoint=(()=>{
          check(p===source&&independentInput().identity===input.identity,"输入已变化，未写回结果");
          const record={independent:true,fingerprint,grid,cfg,observations,result:data.result,
            field:job.field,kind:job.kind,created:new Date().toISOString()};
-         p.jointRuns=[record,...(p.jointRuns||[])].slice(0,5);updateDirty();
+         saveInterfaceRun(p,record);
          d.close();await compare();
        }catch(e){out.textContent=e.message}
      };

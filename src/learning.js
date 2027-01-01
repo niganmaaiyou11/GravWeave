@@ -58,7 +58,9 @@ async function learningRequest({type,plan,slot,task,ticket,expected}){
         const {lines,...record}=q;
         for(const [i,item] of snap.batch.entries()){
           const line=i===0?record:item.line;
-          lines.push({...line,id:i===0?id:crypto.randomUUID(),lineName:"DL　"+item.result.dl.name+"　"+line.lineName,imaging:item.result});
+          const snapshot={...line,id:i===0?id:crypto.randomUUID(),lineName:"DL　"+item.result.dl.name+"　"+line.lineName,imaging:item.result,inversionLog:[]};
+          saveInversion(snapshot,imageHistory(item.result));
+          lines.push(snapshot);
         }
       },"已添加独立反演快照");
       activateLine(id);

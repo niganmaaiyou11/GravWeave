@@ -14,7 +14,7 @@ for(const page of ["index","dl","settings","dl-panel","section"]){
   new vm.Script(sources.map(s=>read("src/"+s)).join("\n;\n"),{filename:page+".html"});
 }
 for(const file of ["commands.js","command-ui.js","command-ui.css","ui-theme.css","section.css","section.html","section.js","fft.bundle.js","seismic-core.js","segy-export.js","joint-core.js","joint.js","joint-solver.js","reference.js","cube.js","cube-view.js","delivery.js"])assert(desktop.includes('"'+file+'"'));
-assert.equal(registry.entries.length,164);
+assert.equal(registry.entries.length,165);
 assert.deepEqual(registry.tree.map(t=>t.id),["file","edit","view","data","processing","model","inversion","layout","tools","help"]);
 for(const cmd of registry.entries){
   for(const old of cmd.oldPaths)assert(registry.matches(cmd,old.replaceAll(" / "," → "))>0,old);
@@ -37,6 +37,6 @@ for (const tab of registry.tree){
     }
   }
 }
-assert.equal(paths.size,328);
+assert.equal(paths.size,330);
 assert.ok(!registry.find("processing.profile.continuation"));
-console.log("PASS: 5 document script scopes, 164 unique bilingual command paths and handlers");
+console.log("PASS: 5 document script scopes, 165 unique bilingual command paths and handlers");

@@ -194,6 +194,7 @@ const GWCommands=(()=>{
     ["inversion.iteration.pause","暂停 / 继续","Pause / resume","","","","",""],
     ["inversion.iteration.stop","停止迭代","Stop iterations","","","","",""],
     ["inversion.iteration.adopt","采纳结果","Adopt result","","","","",""],
+    ["inversion.results.history","反演运行历史","Inversion history","","","运行记录 history RMSE","",""],
     ["inversion.results.imaging","成像诊断","Imaging diagnostics","","","","",""],
     ["inversion.results.stats","残差统计","Residual statistics","","","","",""],
     ["inversion.results.view","残差视图","Residual plot","","","","",""],
