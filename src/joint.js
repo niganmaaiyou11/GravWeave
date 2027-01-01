@@ -82,7 +82,7 @@ const GWJoint=(()=>{
    const {index,state,reg:r,channels}=c;
    const d=modal("重磁震联合剖面　"+p.lineName),canvas=d.querySelector("canvas"),out=d.querySelector("output");
    d.querySelector("p").textContent=summary(r);
-   let lo=r.lo,hi=r.hi,version=0,models=false;
+   let lo=r.lo,hi=r.hi,version=0,models=false,readId=0;
    const cache=new Map(),keys=Object.keys(channels);
    const xAt=x=>lo+(hi-lo)*(x-105)/980;
    const row=k=>GWTraceIO.edited(index,k,state.changes||[]);
@@ -90,6 +90,7 @@ const GWJoint=(()=>{
    const finish=a=>a.delay+(a.n-1)*a.interval/1000;
    async function render(){
      const id=++version;
+     canvas.onpointermove=null;marker.hidden=true;out.textContent="";
      const X=x=>105+(x-lo)*980/(hi-lo),columns=[],count=Math.min(700,index.traces.length);
      let start=Infinity,end=-Infinity,scale=0;
      for(let i=0;i<count;i++){
@@ -154,27 +155,42 @@ const GWJoint=(()=>{
      ctx.fillStyle="#1d1f21";for(let i=0;i<=8;i++)ctx.fillText((lo+(hi-lo)*i/8).toFixed(1),88+980*i/8,654);
      ctx.fillText("里程 m　　绿色：层位　橙色：断层　"+(models?"深色轮廓：地质模型":"")+"　原始地震振幅",350,690);
      canvas.onpointermove=e=>{
-       const x=xAt(e.offsetX*1200/canvas.clientWidth);
-       if(x<lo||x>hi)return;
+       const rect=canvas.getBoundingClientRect();
+       const u=(e.clientX-rect.left)/rect.width;
+       const x=xAt(u*1200);
+       const ticket=++readId;
+       if(x<lo||x>hi){marker.hidden=true;out.textContent="";return;}
        const k=r.nearest(x),a=row(k);
-       const y=e.offsetY*720/canvas.clientHeight;
+       const y=(e.clientY-rect.top)*720/rect.height;
        const z=z0+(y-top)*(z1-z0)/H;
        const t=r.model?r.model.time(r.datum-z):z;
-       const col=columns[Math.round((count-1)*(x-lo)/(hi-lo))];
-       const amp=GWTrace.at(col.v,(t-col.a.delay)*1000/col.a.interval);
-       const detail=y>=top&&y<=top+H?("　"+z.toFixed(2)+(r.model?" m":" ms")+"　振幅 "+(Number.isFinite(amp)?amp.toPrecision(5):"—")):"";
-       out.textContent="里程 "+x.toFixed(2)+" m　道序 "+(k+1)+"　CDP "+a.cdp+detail+"　"+keys.map(key=>core.interpolate(channels[key],x).toPrecision(5)+(key==="grav"?" mGal":" nT")).join("　");
-       canvas.style.setProperty("--cursor",100*e.offsetX/canvas.clientWidth+"%");
-       const marker=d.querySelector(".jointMarker");marker.style.left=(canvas.offsetLeft+e.offsetX)+"px";marker.style.top=canvas.offsetTop+"px";marker.style.height=canvas.clientHeight+"px";marker.hidden=false;
+       const renderValue=detail=>{
+         if(ticket!==readId||id!==version||!d.open)return;
+         out.textContent="里程 "+x.toFixed(2)+" m　道序 "+(k+1)+"　CDP "+a.cdp+detail+"　"+keys.map(key=>core.interpolate(channels[key],x).toPrecision(5)+(key==="grav"?" mGal":" nT")).join("　");
+       };
+       renderValue("");
+       if(y>=top&&y<=top+H){
+         const showSample=trace=>{
+           const amp=GWTrace.at(trace,(t-a.delay)*1000/a.interval);
+           renderValue("　"+z.toFixed(2)+(r.model?" m":" ms")+"　振幅 "+(Number.isFinite(amp)?amp.toPrecision(5):"未测"));
+         };
+         if(cache.has(k))showSample(cache.get(k));
+         else GWSegy.samples(index,k).then(showSample).catch(err=>renderValue("　"+err.message));
+       }
+       canvas.style.setProperty("--cursor",100*u+"%");
+       marker.style.left=(canvas.offsetLeft+u*canvas.clientWidth)+"px";marker.style.top=canvas.offsetTop+"px";marker.style.height=canvas.clientHeight+"px";marker.hidden=false;
      };
    }
    const marker=document.createElement("div");marker.className="jointMarker";marker.hidden=true;d.append(marker);
-   canvas.onpointerleave=()=>marker.hidden=true;
+   canvas.onpointerleave=()=>{readId++;marker.hidden=true;out.textContent=""};
    canvas.onwheel=e=>{
-     e.preventDefault();const x=xAt(e.offsetX*1200/canvas.clientWidth),f=e.deltaY<0?.7:1.4;
+     e.preventDefault();const rect=canvas.getBoundingClientRect(),x=xAt((e.clientX-rect.left)*1200/rect.width),f=e.deltaY<0?.7:1.4;
      if(x<lo||x>hi||f<1&&hi-lo<.01)return;
      lo=Math.max(r.lo,x+(lo-x)*f);hi=Math.min(r.hi,x+(hi-x)*f);render().catch(e=>out.textContent=e.message);
    };
+   action(d,"分屏对照",()=>{
+     const key=keys[0];d.close();compareStations(key,true);
+   });
    action(d,"全览",()=>{lo=r.lo;hi=r.hi;return render()});
    const overlay=action(d,"地质轮廓",b=>{models=!models;b.classList.toggle("primary",models);return render()});
    overlay.disabled=!r.model;overlay.title=r.model?"叠加高程模型":"时间域无法叠合高程模型";

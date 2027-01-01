@@ -481,3 +481,13 @@ body.focus .paneToggle{display:none}
 #runAudit dd{margin:0;overflow-wrap:anywhere}
 #runAudit pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 #runAudit p{font-size:13px;line-height:1.6}
+.stationPanel{min-width:0}
+.stationPlot canvas{position:static;display:block;width:100%;height:auto;aspect-ratio:600/270}
+.stationPanel output,.stationHint,.stationReadout{display:block;font-size:13px;line-height:1.6;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.stationPanel output{padding:4px 8px;color:#31485a}
+.stationHint{margin:6px 0 10px}
+.stationReadout:not(:empty){padding:6px 10px;border-left:3px solid var(--primary);background:var(--paper)}
+
+.profileMatrix[data-layout=stack] .stationPlot{max-width:min(100%,62vh);margin-inline:auto}
+.profileMatrix[data-layout=stack][data-focus=true] .stationPlot{max-width:100%}
+.stationReadout:not(:empty){position:sticky;bottom:0;z-index:2}
