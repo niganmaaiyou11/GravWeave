@@ -314,7 +314,9 @@ function validate(data) {
         ["grav","mag"].every(key=>list.some(f=>f?.key===key&&Number.isFinite(f.rmse)&&f.rmse>=0&&
           Number.isSafeInteger(f.iterations)&&f.iterations>=0&&["converged","target","stalled","limit"].includes(f.status)&&
           (f.boundFraction===null||Number.isFinite(f.boundFraction)&&f.boundFraction>=0&&f.boundFraction<=1))));
-      check(Array.isArray(scan.candidates)&&scan.candidates.length===7&&Number.isFinite(scan.manual)&&
+      check(Array.isArray(scan.candidates)&&(scan.refined===true?
+        scan.candidates.length>=7&&scan.candidates.length<=9&&scan.candidates.every((r,i)=>!!r.refined===(i>=7))&&
+        (scan.coarseAlpha===null||Number.isFinite(scan.coarseAlpha)):scan.candidates.length===7)&&Number.isFinite(scan.manual)&&
         (!scan.retry||scan.fallback&&scan.retry.alpha===scan.manual)&&
         (scan.retry?[...scan.candidates,scan.retry]:scan.candidates).every(r=>Number.isFinite(r.alpha)&&typeof r.ok==="boolean"&&validFields(r.fields)&&
           (r.ok?[r.grav,r.mag,r.chi].every(Number.isFinite):[r.grav,r.mag,r.chi].every(v=>v===null||Number.isFinite(v)))),"联合选参记录损坏");

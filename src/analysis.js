@@ -178,16 +178,18 @@ function mviWizard(){
     ["顶面高程 / m",terrain?Math.ceil(limits(terrain.values)[1]):low-1],["总厚度 / m",100],
     ["正则系数 α",.05],["深度指数",1],["迭代上限",600],["相对残差阈值",1e-6],["测点标准差 nT（0 用 RMS）",0],
     computeEngineField(true),
-    ["选参","manual",[["manual","手动"],["joint","联合偏差扫描　7 档 α"],["auto","L 曲线"],["gcv","随机迹 GCV"],["morozov","Morozov　χ²/N = 1"]]],
+    ["选参","manual",[["manual","手动"],["joint","联合偏差扫描　7 档 α"],["jointFine","联合偏差扫描　局部加密（最多 9 档）"],["auto","L 曲线"],["gcv","随机迹 GCV"],["morozov","Morozov　χ²/N = 1"]]],
     ["参考矢量","constant",[["constant","零矢量"],["vector","上次同网格 MVI 分量"]]],["GCV 探针数","16",[["16","16"],["32","32"],["64","64"]]],
     ["分量约束","off",[["off","无界 PCG"],["on","三分量共用边界　L-BFGS-B"],["joint","密度 + 三分量交叉梯度联合"]]],["分量下限 A/m",-1],["分量上限 A/m",1],["密度差下限 kg/m³",-1000],["密度差上限 kg/m³",1000],["交叉梯度权重",.01],["重力标准差 mGal",.01]
   ],([nx,ny,nz,mask,top,depth,smooth,depthWeight,iterations,tolerance,sigma,engine,choose,reference,probes,limited,lower,upper,gl,gu,coupling,sigmaG])=>{
+    const refineJoint=choose==="jointFine";
+    if(refineJoint)choose="joint";
     const count=3*nx*ny*nz*rows.length;
     check([nx,ny,nz].every(v=>Number.isInteger(v)&&v>=2&&v<=256)&&nx*ny*nz<=100000,"每轴 2–256，最多 10 万体元");
     check(depth>0&&smooth>0&&depthWeight>=0&&depthWeight<=4&&tolerance>0&&tolerance<1&&Number.isInteger(iterations)&&iterations>0&&iterations<=1000&&sigma>=0,"检查厚度、正则系数、深度指数、迭代次数、阈值及标准差");
     check(mask==="dem"||top<low,"水平顶面须低于所有测点");
     const cfg={nx,ny,nz,x0,y0,top,dx:(x1-x0)/nx,dy:(y1-y0)/ny,dz:depth/nz,kind:"M",channels:["mag"],mvi:true,
-      iterations,smooth,depthWeight,tolerance,wx:1,wy:1,wz:1,choose,reference,probes:+probes,randomTrace:choose==="gcv",refG:0,refM:0,solver:"pcg",backend:imagingBackend(engine,count),allowCpuFallback:engine==="prefer",focus:false,coupling:0};
+      iterations,smooth,depthWeight,tolerance,wx:1,wy:1,wz:1,refineJoint,choose,reference,probes:+probes,randomTrace:choose==="gcv",refG:0,refM:0,solver:"pcg",backend:imagingBackend(engine,count),allowCpuFallback:engine==="prefer",focus:false,coupling:0};
     if(limited!=="off"){
       check(choose!=="gcv","有界 MVI 不适用线性 GCV，请选手动、L 曲线或偏差准则");
       check(lower<upper,"分量下限必须小于上限");
@@ -278,7 +280,7 @@ function imageWizard(volume,fast=true,independent=false){
     ["交叉梯度权重（联合模式）",fast?0:.1],["深度加权指数",1],
     ["正则项","smooth",[["smooth","二次平滑"],["compact","聚焦　平滑总变差"]]],
     ["求解方法",fast==="bounded"?"bounded":fast?"pcg":"gradient",[["bounded","L-BFGS-B　物性上下界"],["pcg","原生 PCG　各场独立"],["gradient","梯度法　支持联合约束"]]],
-    ["正则化选参",fast==="gcv"?"gcv":"manual",[["manual","手动 α"],["joint","联合偏差扫描　7 档 α"],["auto","L 曲线　7 个候选值"],["gcv","GCV　7 个候选值"],["morozov","Morozov　目标 χ²/N"]]],
+    ["正则化选参",fast==="gcv"?"gcv":"manual",[["manual","手动 α"],["joint","联合偏差扫描　7 档 α"],["jointFine","联合偏差扫描　局部加密（最多 9 档）"],["auto","L 曲线　7 个候选值"],["gcv","GCV　7 个候选值"],["morozov","Morozov　目标 χ²/N"]]],
     ["相对残差阈值",fast==="gcv"?1e-8:.00001],["沿线 / 北向平滑权重",1],["东向平滑权重",1],["垂向平滑权重",1],
     ["参考模型","constant",[["constant","均匀背景"],["previous","上次同网格成像"],...(volume?[["external","导入 VTK / UBC"]]:[])]],
     ["参考密度差 (kg/m³)",0],[p.kind==="M"?"参考磁化强度差 (A/m)":"参考磁化率差 (SI)",0],
@@ -293,6 +295,8 @@ function imageWizard(volume,fast=true,independent=false){
     ["TV 平滑 ε（归一化）",.01],["随机迹探针数","16",[["16","16"],["32","32"],["64","64"]]]];
   fieldsDialog(independent?"异高重磁体元反演":(volume?"三维体元":"二维剖面")+"成像　"+({g:"重力",m:"磁力",both:"重磁联合"})[mode],defs,
     ([nx,ny,nz,top,depth,iterations,smooth,coupling,depthWeight,penalty,solver,choose,tolerance,wx,wy,wz,reference,refG,refM,gl,gu,ml,mu,doi,shiftG,shiftM,threshold,relief,noise,grav,mag,pct,target,engine,epsilon,probes])=>{
+      const refineJoint=choose==="jointFine";
+      if(refineJoint)choose="joint";
       if(independent){
         check(mode==="both","请先切换至重磁联合模式");
         check(solver==="bounded"||solver==="pcg","独立站位须使用 PCG 或有界求解器");
@@ -313,7 +317,7 @@ function imageWizard(volume,fast=true,independent=false){
       check(x1>x0&&(!volume||y1>y0),"测点覆盖范围不足");
       const cfg={stationAudit:audit,splitAt:audit?.splitAt,backend,allowCpuFallback:backend==="cuda"&&engine==="prefer",nx,ny,nz,top,x0,y0,dx:(x1-x0)/nx,dy:volume?(y1-y0)/ny:0,dz:depth/nz,
         iterations,smooth,coupling,depthWeight,focus:penalty==="compact",channels:keys(),kind:p.kind};
-      if(choose==="joint")check(solver==="bounded"&&mode==="both"&&noise==="sigma"&&doi!=="yes","联合扫描要求重磁联合、有界求解、标准差误差模型并关闭 DOI");
+      if(choose==="joint")check(smooth>0&&solver==="bounded"&&mode==="both"&&noise==="sigma"&&doi!=="yes","联合扫描要求正 α、重磁联合、有界求解、标准差误差模型并关闭 DOI");
       if(choose==="morozov")check(noise==="sigma"&&target>0,"偏差准则须设置观测误差及正目标 χ²/N");
       if(noise==="sigma"&&solver!=="gradient"){
         check((mode==="m"||grav>0)&&(mode==="g"||mag>0)&&pct>=0&&target>=0,"底噪须为正，相对误差和目标须非负");
@@ -337,7 +341,7 @@ function imageWizard(volume,fast=true,independent=false){
       }
       if(solver!=="gradient"){
         check(smooth>0&&tolerance>0&&tolerance<1&&Math.min(wx,wy,wz)>=0,"要求 α 为正、阈值在 0 与 1 之间，各向权重非负");
-        Object.assign(cfg,{solver,choose,tolerance,wx,wy,wz,reference,refG,refM,coupling:solver==="bounded"&&mode==="both"?coupling:0,focus:solver==="bounded"&&penalty==="compact"});
+        Object.assign(cfg,{solver,choose,refineJoint,tolerance,wx,wy,wz,reference,refG,refM,coupling:solver==="bounded"&&mode==="both"?coupling:0,focus:solver==="bounded"&&penalty==="compact"});
         check(!file.disabled,"请等待约束文件读取完成");
         cfg.probes=+probes;
         if(cfg.focus){check(epsilon>=1e-6&&epsilon<=1,"TV 平滑 ε 应在 0.000001–1 之间");cfg.epsilon=epsilon;}
@@ -497,8 +501,8 @@ function imageWizard(volume,fast=true,independent=false){
     const linear=pcg;
     if(!pcg)field(11).value="manual";
     $("arg11").querySelector('[value="gcv"]').disabled=!linear;
-    $("arg11").querySelector('[value="joint"]').disabled=!bounded||mode!=="both";
-    if((!bounded||mode!=="both")&&field(11).value==="joint")field(11).value="manual";
+    for(const option of field(11).options)if(["joint","jointFine"].includes(option.value))option.disabled=!bounded||mode!=="both";
+    if((!bounded||mode!=="both")&&["joint","jointFine"].includes(field(11).value))field(11).value="manual";
     if(!linear&&$("arg11").value==="gcv")$("arg11").value="manual";
     $("arg23").parentElement.hidden=!linear;
     for(let i=24;i<=26;i++)$("arg"+i).parentElement.hidden=!linear||$("arg23").value!=="yes"||i===24&&mode==="m"||i===25&&mode==="g";
@@ -514,6 +518,7 @@ function imageWizard(volume,fast=true,independent=false){
     const discrepancy=field(11).value==="morozov";
     field(32).disabled=!discrepancy&&(field(11).value!=="manual"||(linear&&field(23).value==="yes"));
     if(weighted)note.textContent="σ = 底噪 + 百分比 × |扣背景后数据|。默认值仅供试算。"+(field(32).disabled?"自动选参或 DOI 时禁用目标早停。":"χ²/N 首次不超过目标即停止，0 表示只按求解器条件求解。");
+    if(field(11).value==="jointFine")note.textContent="先扫描 7 档，再在得分最低的收敛解与相邻档之间按对数中点加密。扫描边界只向内加密，无收敛解则回退手动值。";
     if(discrepancy)note.textContent="按底噪和相对误差加权，扫描输入 α 的 0.001 至 1000 倍。7 次试算中选择 χ²/N 最接近目标的收敛解。请在求解与约束页核对 σ 和目标。";
     field(27).parentElement.hidden=!pcg;
     if(volume&&pcg&&active===0)note.textContent=p.dem3d?"独立地形："+p.dem3d.name+"。观测点须在地表或地表以上。":"如需地形掩膜，请先从「数据 → 三维地形 DEM」载入米制 E、N、高程三列规则网格。";
@@ -539,7 +544,7 @@ function imageWizard(volume,fast=true,independent=false){
     if(field(10).value==="gradient"&&field(27).value==="terrain"){field(27).value="flat";field(27).onchange();}$("arg5").value=({bounded:600,pcg:300,gradient:35})[$("arg10").value];toggle();};
   $("arg16").onchange=toggle;
   $("arg11").onchange=$("arg23").onchange=()=>{
-    if(field(11).value==="joint"){
+    if(["joint","jointFine"].includes(field(11).value)){
       field(28).value="sigma";
       field(23).value="no";
       field(32).value=0;
