@@ -185,6 +185,8 @@ def plane_fft(values, nx, ny, dx, dy, operation, distance=10., alpha=.0025, matc
     op = ["up", "down", "vdr", "shallow", "deep"].index(operation)
     if nx * ny != len(values) or len(match) != 3 or not (4 <= nx <= 4096 and 4 <= ny <= 4096):
         raise ValueError("Invalid plane dimensions")
+    if any(v is None or not math.isfinite(v) for v in values):
+        raise ValueError("FFT requires a complete grid without blank nodes")
     data = [nx, ny, dx, dy, op, distance, alpha, *match, *values]
     fn = ct.CDLL(str(Path(__file__).resolve().with_name("field.dll"))).plane_fft
     ptr = ct.POINTER(ct.c_double)
@@ -263,7 +265,6 @@ def forward(model, stations=None, *, enu=False):
 
 def workflow(action, rows, **options):
     """Use Node 18+ to run the bundled desktop workflow operations."""
-    import subprocess
     allowed = (
         "version", "reduce", "batch_reduce", "level", "grid", "replay",
         "forward", "poly_forward", "qc", "templates", "compare_batches",
@@ -275,9 +276,20 @@ def workflow(action, rows, **options):
         nx, ny = options["nx"], options["ny"]
         values, iterations, converged, delta = briggs(rows, nx, ny)
         x, y, _ = zip(*rows)
-        return dict(nx=nx, ny=ny, x0=min(x), y0=min(y), dx=(max(x)-min(x))/(nx-1),
-                    dy=(max(y)-min(y))/(ny-1), values=values,
+        geometry = dict(nx=nx, ny=ny, x0=min(x), y0=min(y), dx=(max(x)-min(x))/(nx-1),
+                        dy=(max(y)-min(y))/(ny-1))
+        radius = options.get("radius", 0)
+        support = _node_workflow("coverage", rows, dict(**geometry, radius=radius)) if radius else {}
+        for i, flag in enumerate(support.get("blankMask", "")):
+            if flag == "1":
+                values[i] = None
+        return dict(**geometry, **support, values=values,
                     relax=dict(iter=iterations, converged=converged, delta=delta))
+    return _node_workflow(action, rows, options)
+
+
+def _node_workflow(action, rows, options):
+    import subprocess
     payload = json.dumps(dict(action=action, rows=rows, options=options), allow_nan=False)
     result = subprocess.run(["node", str(Path(__file__).with_name("workflow.cjs"))],
                             input=payload, encoding="utf-8", capture_output=True)

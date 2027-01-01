@@ -39,8 +39,17 @@ function run({action,options={},rows}){
    });
  }
  case "level":return solveCrossings(rows,options.reference||"fixed",options.minAngle??15,options.maxGap??100,options.maxHeight??5,null,options.order??1);
- case "grid":return ["level","iterative"].includes(options.method)?plane.levelGrid(rows,options):plane.gridRows(rows,options);
+ case "coverage":{
+   if(![options.nx,options.ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096))throw Error("Invalid grid dimensions");
+   return plane.coverageMask(rows,options,options.radius);
+ }
+ case "grid":{
+   const g=["level","iterative"].includes(options.method)?plane.levelGrid(rows,options):plane.gridRows(rows,options);
+   if(g.blankMask)for(let i=0;i<g.values.length;i++)if(g.blankMask[i]==="1")g.values[i]=null;
+   return g;
+ }
  case "raps":{
+   if(rows.blankMask)throw Error("Grid contains unsupported nodes. Crop to a fully sampled region before spectral analysis.");
    const {nx,ny,dx,dy,values}=rows;
    if(![nx,ny].every(v=>Number.isInteger(v)&&v>=4&&v<=4096)||![dx,dy].every(v=>Number.isFinite(v)&&v>0)||
       !Array.isArray(values)||values.length!==nx*ny||!values.every(Number.isFinite))throw Error("Invalid RAPS grid or spacing");

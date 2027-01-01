@@ -52,8 +52,9 @@ function runPlane(data,finish){
   const dims=g||cfg;
   const large=dims.nx>=2048||dims.ny>=2048;
   check(!large||compiled,"达到或超过 2048 节点请使用原生 Briggs 或二维 FFT；Euler 和接触带需先缩小网格");
+  let maskWorker;
   const source=p,worker=compiled?{
-    terminate(){native.postMessage({action:"cancelPlane"});},
+    terminate(){maskWorker?.terminate();native.postMessage({action:"cancelPlane"});},
     async postMessage(){
       try{
         if(large){
@@ -69,7 +70,19 @@ function runPlane(data,finish){
             rows.forEach(([x,y,z],i)=>a.set([x,y,z],6+3*i));
           }},"Briggs",()=>worker!==planeTask);
           const delta=values.pop(),steps=values.pop();
-          worker.onmessage({data:{result:{nx,ny,x0,y0,dx:(x1-x0)/(nx-1),dy:(y1-y0)/(ny-1),values,relax:{delta,iter:Math.abs(steps),converged:steps>0}}}});
+          if(worker!==planeTask)return;
+          const geometry={nx,ny,x0,y0,dx:(x1-x0)/(nx-1),dy:(y1-y0)/(ny-1)};
+          const grid={...geometry,values,relax:{delta,iter:Math.abs(steps),converged:steps>0}};
+          if(cfg.radius){
+            maskWorker=new Worker("plane.bundle.js");
+            maskWorker.onerror=worker.onerror;
+            maskWorker.onmessage=({data:{result,error}})=>{
+              if(worker!==planeTask)return;
+              if(result?.blankMask)for(let i=0;i<values.length;i++)if(result.blankMask[i]==="1")values[i]=0;
+              worker.onmessage({data:{result:Object.assign(grid,result),error}});
+            };
+            maskWorker.postMessage({rows,cfg,maskGeometry:geometry});
+          }else worker.onmessage({data:{result:grid}});
           return;
         }
         const count=g.nx*g.ny;
@@ -156,31 +169,36 @@ function planeWizard(example=false,supplied=null){
     ["东西节点数",keep?cols:129],["南北节点数",keep?lines:129],["克里金实际变程 / m",+((span/3).toPrecision(5))]];
   if(z)fields.push(["目标高程 / m",z[1]],["最低点以下源深 / m",+(span/15).toPrecision(4)],["等效源阻尼",.01]);
   const localStart=fields.length;
-  fields.push(["最近邻点数",12],["距离指数",2],["搜索半径 / m（0 不限）",0]);
+  fields.push(["最近邻点数",12],["距离指数",2],["覆盖半径 / m（0 不限）",0]);
   if(z)fields.push(["每轴分块数",16],["迭代上限",150],["相对正规残差阈值",1e-6]);
   fieldsDialog("平面网格化　"+rows.length+" 点",fields,values=>{
     const [key,method,nx,ny,range,height,depth,damping]=values;
     const [neighbors,power,radius,tiles,iterations,tolerance]=values.slice(localStart);
     check(!varying||method==="level"||method==="iterative","测点高程不同，请选择等效源曲化平");
+    check(Number.isFinite(radius)&&radius>=0,"覆盖半径必须为非负数");
     const cfg={method,nx,ny,range,height,depth,damping,neighbors,power,radius,tiles,iterations,tolerance};
     if(example&&!p)blankWorkspace();
     runPlane({rows,cfg},g=>({...g,key,unit:input.unit||units[key]||"原单位",name:input.name,crs:example?"本地坐标":p.mapData.crs||p.crs||"本地坐标",
-      steps:[planeMethods[method]+(g.relax?"　"+g.relax.iter+" 轮，"+(g.relax.converged?"已收敛":"未收敛"):method==="local"?"　k="+Math.min(neighbors,rows.length)+"，p="+power+(radius?"，半径 "+radius+" m，空白 "+(g.blanks||0):""):method==="kriging"?"　变程 "+range+" m":method==="iterative"?
+      steps:[planeMethods[method]+(g.relax?"　"+g.relax.iter+" 轮，"+(g.relax.converged?"已收敛":"未收敛"):method==="local"?"　k="+Math.min(neighbors,rows.length)+"，p="+power:method==="kriging"?"　变程 "+range+" m":method==="iterative"?
         (g.iterative.matrixFree?"　无矩阵 ":"　")+g.iterative.count+" 源，"+g.iterative.step+" 轮，"+(g.iterative.converged?"已收敛":"未收敛")+"，RMSE "+g.fit.toPrecision(4):method==="level"?
-        "　z="+height+" m，源深 "+depth+" m，阻尼 "+damping+"，RMSE "+g.fit.toPrecision(4):"")]}));
+        "　z="+height+" m，源深 "+depth+" m，阻尼 "+damping+"，RMSE "+g.fit.toPrecision(4):"")+(radius?"　覆盖半径 "+radius+" m，空白 "+(g.blanks||0):"")]}));
   },"生成网格");
   const localHint=document.createElement("p");
   localHint.textContent=document.documentElement.lang==="en"
     ?"Larger neighborhoods smooth local extrema. With multiple similar peaks, a different peak may become the maximum."
     :"增大邻域可能平滑局部极值。多峰高度接近时，最大值可能切换到另一处峰顶。";
   localHint.textContent+=document.documentElement.lang==="en"?" A zero radius permits extrapolation. Cells without samples inside a positive radius are masked.":" 半径为 0 允许外推。设置正半径后，范围内无测点的节点留空。";
-  $("arg"+localStart).parentElement.after(localHint);
+  const coverageHint=document.createElement("p");
+  coverageHint.textContent=document.documentElement.lang==="en"?
+    "A positive radius hides nodes without nearby observations after fitting. Zero allows extrapolation.":
+    "按平面距离检查观测覆盖。正半径只遮罩拟合后无邻近测点的节点，不改变拟合参数。0 允许外推。";
+  $("arg"+(localStart+2)).parentElement.after(localHint,coverageHint);
   const update=()=>{
     const method=$("arg1").value;
-    localHint.hidden=method!=="local";
+    localHint.hidden=method!=="local";coverageHint.hidden=!localHint.hidden;
     for(let i=4;i<fields.length;i++){
       const visible=i===4?method==="kriging":i<localStart?["level","iterative"].includes(method):
-        i<localStart+3?method==="local":method==="iterative";
+        i===localStart+2?true:i<localStart+2?method==="local":method==="iterative";
       $("arg"+i).parentElement.hidden=!visible;
     }
   };

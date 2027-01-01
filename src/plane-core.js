@@ -43,6 +43,46 @@ function spline(axis,v,count,start=axis[0],end=axis.at(-1)){
 }
 // Balanced implicit KD tree, one index array, exact k-nearest query with
 // deterministic coordinate ordering for ties on survey lines.
+function partitionStations(order,compare){
+  const n=order.length;
+  function build(lo,hi,axis){
+    if(hi-lo<=1)return;
+    if(hi-lo!==n)order.subarray(lo,hi).sort(compare[axis]);
+    const mid=(lo+hi)>>1;
+    build(lo,mid,1-axis);build(mid+1,hi,1-axis);
+  }
+  build(0,n,0);
+}
+
+// The radius clips output support only. It must not change the fitted surface.
+function coverageMask(rows,{x0,y0,dx,dy,nx,ny},radius){
+  requireValid(Number.isFinite(radius)&&radius>=0,"覆盖半径必须为非负数");
+  if(!radius)return {};
+  const order=Uint32Array.from(rows,(_,i)=>i);
+  const compare=[(a,b)=>rows[a][0]-rows[b][0],(a,b)=>rows[a][1]-rows[b][1]];
+  order.sort(compare[0]);
+  partitionStations(order,compare);
+  function covered(lo,hi,axis,x,y){
+    if(lo>=hi)return false;
+    const mid=(lo+hi)>>1,r=rows[order[mid]],ex=x-r[0],ey=y-r[1],delta=axis?ey:ex;
+    if(Math.hypot(ex,ey)<=radius)return true;
+    const next=1-axis;
+    if(delta<0)return covered(lo,mid,next,x,y)||(delta>=-radius&&covered(mid+1,hi,next,x,y));
+    return covered(mid+1,hi,next,x,y)||(delta<=radius&&covered(lo,mid,next,x,y));
+  }
+  let blanks=0;
+  const mask=new Uint8Array(nx*ny);
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    if(!covered(0,order.length,0,x0+i*dx,y0+j*dy)){mask[j*nx+i]=1;blanks++;}
+  }
+  requireValid(blanks<mask.length,"覆盖半径内没有可用网格节点");
+  return blanks?{radius,blanks,blankMask:mask.join("")}:{radius};
+}
+function clipCoverage(rows,g,radius=0){
+  Object.assign(g,coverageMask(rows,g,radius));
+  if(g.blankMask)for(let i=0;i<g.values.length;i++)if(g.blankMask[i]==="1")g.values[i]=0;
+  return g;
+}
 function localGrid(rows,nx,ny,k,power,radius=0){
   requireValid(Number.isFinite(radius)&&radius>=0,"搜索半径必须为非负数");
   const missing=radius?new Uint8Array(nx*ny):null;
@@ -65,13 +105,7 @@ function localGrid(rows,nx,ny,k,power,radius=0){
   const [x0,b]=rows[order[0]],[x1,d]=rows[order[n-1]];
   const dx=(x1-x0)/(nx-1),dy=(y1-y0)/(ny-1);
   requireValid(dx>0&&dy>0&&rows.some(([x,y])=>Math.abs((x-x0)/(x1-x0)*(d-b)/(y1-y0)-(y-b)/(y1-y0))>1e-12),"共线测点不能形成平面网格");
-  function build(lo,hi,axis){
-    if(hi-lo<=1)return;
-    if(hi-lo!==n)order.subarray(lo,hi).sort(compare[axis]);
-    const mid=(lo+hi)>>1;
-    build(lo,mid,1-axis);build(mid+1,hi,1-axis);
-  }
-  build(0,n,0);
+  partitionStations(order,compare);
   const distances=new Float64Array(k),ids=new Uint32Array(k);
   let count=0;
   function visit(lo,hi,axis,x,y){
@@ -178,7 +212,11 @@ function curvature(rows,nx,ny){
   }
   return g;
 }
-function gridRows(rows,{nx,ny,method,range,neighbors=12,power=2,radius=0},geometryOnly=false){
+function gridRows(rows,cfg,geometryOnly=false){
+  const g=interpolateGrid(rows,cfg,geometryOnly);
+  return geometryOnly||cfg.method==="local"?g:clipCoverage(rows,g,cfg.radius);
+}
+function interpolateGrid(rows,{nx,ny,method,range,neighbors=12,power=2,radius=0},geometryOnly){
   requireValid([nx,ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096),"网格每轴需 4–4096 个节点");
   if(method==="bidirN"||method==="bidirE")return bidirectional(rows,nx,ny,method==="bidirN");
   if(method==="curvature")return curvature(rows,nx,ny);
@@ -254,6 +292,7 @@ function fft2(data,w,h,inverse=false){
   }
 }
 function spectral(g,{match,alpha=.0025,selection,diagnostic={},op,value=0,field=[90,0],periodic=false,band,azimuth,exponent,euler,contact,amplitude,densityRatio}){
+  requireValid(!g.blankMask,"网格含空白节点，请先截取完整区域再进行频域处理");
   if(op==="lowRtp")requireValid(Number.isFinite(amplitude)&&amplitude>=1&&amplitude<=90&&amplitude>=Math.abs(field[0]),"幅度倾角须在 1–90° 且不小于实际倾角绝对值");
   if(op==="pseudo")requireValid(Number.isFinite(densityRatio)&&densityRatio!==0,"请输入非零密度差与磁化强度之比");
   if(["lowRtp","pseudo"].includes(op))requireValid(Math.abs(field[0])<=90&&Math.abs(field[1])<=180&&value>0,"检查磁场方向与阻尼");
@@ -431,6 +470,9 @@ function iterativeLevel(rows,cfg,shape,kernel,mean){
   return shape;
 }
 function levelGrid(rows,cfg){
+  return clipCoverage(rows,fitLevelGrid(rows,cfg),cfg.radius);
+}
+function fitLevelGrid(rows,cfg){
   const {depth,height,damping,nx,ny}=cfg,n=rows.length;
   const iterative=cfg.method==="iterative";
   requireValid(n>=3&&n<=(iterative?1000000:700)&&rows.every(r=>r.length===4&&r.every(Number.isFinite)),
@@ -584,4 +626,4 @@ function contactDepth({nx,ny,x0,y0,dx,dy},tilt,strength,{threshold,spacing,range
   requireValid(rows.length,"没有找到完整的 ±45° 配对，请检查化极、信号强度和搜索范围");
   return {threshold,spacing,range,rows};
 }
-module.exports={gridRows,spectral,levelGrid,eulerWindows,contactDepth};
+module.exports={coverageMask,gridRows,spectral,levelGrid,eulerWindows,contactDepth};
