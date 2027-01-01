@@ -354,6 +354,44 @@ mod tests {
         assert!((b - (eval(-5., 0.0100001).0 - eval(-5., 0.0099999).0) / 2e-7).abs() < 1e-6);
     }
     #[test]
+    fn terrain_cross_gradient_directional_derivative() {
+        // Three columns, two rows per layer. Missing surface cells form a step.
+        let cells = [0, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+        let mut edges = Vec::new();
+        for (i, &cell) in cells.iter().enumerate() {
+            for (stride, weight) in [(1, 1.), (3, 0.7), (6, 1.4)] {
+                if (stride == 1 && cell % 3 == 2) || (stride == 3 && cell % 6 >= 3) {
+                    continue;
+                }
+                if let Ok(j) = cells.binary_search(&(cell + stride)) {
+                    edges.push((i, j, weight));
+                }
+            }
+        }
+        let pairs = stencils(&edges, &cells);
+        assert!(pairs.iter().any(|&(i, _, _, _)| cells[i] < 6));
+        for channels in [2, 4] {
+            let n = cells.len() * channels;
+            let x: Vec<_> = (0..n).map(|i| (i as f64 * 0.71).sin()).collect();
+            let d: Vec<_> = (0..n).map(|i| (i as f64 * 0.31).cos()).collect();
+            for ratio in [0., 0.1, 10.] {
+                for eps in [0., 0.03] {
+                    let mut grad = vec![0.; n];
+                    spatial(&x, &mut grad, &edges, cells.len(), eps, &pairs, ratio);
+                    let energy = |h: f64| {
+                        let y: Vec<_> = x.iter().zip(&d).map(|(a, b)| a + h * b).collect();
+                        spatial(&y, &mut vec![0.; n], &edges, cells.len(), eps, &pairs, ratio)
+                            .iter().sum::<f64>() / 2.
+                    };
+                    let fd = (energy(1e-6) - energy(-1e-6)) / 2e-6;
+                    let exact = dot(&grad, &d);
+                    assert!((fd - exact).abs() < 1e-6 * (1. + exact.abs()));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn mirror_symmetry_at_boundary() {
         let edges = [(0, 1, 1.), (0, 2, 1.), (1, 3, 1.), (2, 3, 1.)];
         let pairs = stencils(&edges, &[0, 1, 2, 3]);

@@ -1140,6 +1140,7 @@ function resultReport(paper){
       };
       reportElement(next,"p",seriesNames[k]+"　极小值 "+fmt(lo,5)+" "+units[k]+"（"+pos(lo)+"），极大值 "+fmt(hi,5)+" "+units[k]+"（"+pos(hi)+"）。","summary");
     }
+    if(p.imaging?.couplingReview)renderCouplingReview(section("交叉梯度耦合对照"),p.imaging);
     if(p.imaging?.jointScan)renderJointScan(section("联合反演选参诊断"),p.imaging,true);
     next=section("计算条件与分析依据");
     reportElement(next,"h3","数据来源与模型假设");

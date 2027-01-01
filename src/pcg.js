@@ -277,7 +277,7 @@ function inversionHistory(){
         const r=e.run,f=e.f,t=r.training,a=r.settings,dl=details.querySelector("dl");
         dl.replaceChildren();
         const pairs=[["求解方法",methodName(r)],["通道",cells[2]],["计算后端",r.backend??t?.device],
-          ["结果采纳",r.adopted==null?null:r.adopted?"已采纳":"未采纳"],["选参方式",({manual:"手动",auto:"L 曲线",joint:"联合偏差扫描",gcv:"GCV",morozov:"偏差准则"})[r.selection]??r.selection],
+          ["结果采纳",r.adopted==null?null:r.adopted?"已采纳":"未采纳"],["选参方式",({manual:"手动",auto:"L 曲线",joint:"联合偏差扫描",couplingScan:"交叉梯度对照",gcv:"GCV",morozov:"偏差准则"})[r.selection]??r.selection],
           ["参考模型",r.reference],["网格",Array.isArray(a?.grid)?a.grid.join(" × "):null],
           ["最大迭代步",a?.maxIterations],["交叉梯度权重",a?.coupling],["初始 RMSE",f.initialRmse],["相对残差",f.relative??a?.relative],["加权残差",f.weightedResidual],
           ["最终位移 / m",f.shift],["末次变化 / m",a?.update],["停止阈值",a?.tol??a?.tolerance],
@@ -289,6 +289,17 @@ function inversionHistory(){
         const extra=f.alternatives??r.scan?.candidates??f.candidates;
         details.querySelector("pre").textContent=Array.isArray(extra)?extra.map((v,i)=>{
           if(Array.isArray(v))return "候选 "+(i+1)+"　α "+v[0]+"　"+v.slice(1).join("　");
+          if(Array.isArray(v?.fields)){
+            const channel=v.fields.find(item=>item?.key===f.key);
+            if(channel){
+              const num=x=>Number.isFinite(x)?String(+x.toPrecision(5)):"—";
+              const coupling=r.selection==="couplingScan";
+              const applied=coupling?v.weight===a?.coupling:v.alpha===f.alpha;
+              return (applied?"采用　":"候选　")+(coupling?"耦合 "+num(v.weight):"α "+num(v.alpha))+
+                "　"+label(runStates,channel.status)+"　RMSE "+num(channel.rmse)+" "+cells[6]+
+                "　q "+num(v[f.key])+(coupling?"　模型变化 "+num(channel.modelChange):"");
+            }
+          }
           if(v?.rmse!=null)return "方案 "+(i+1)+"　"+(v.fixed?"固定":v.smooth!=null?"平滑 "+v.smooth:"权重 "+v.weight)+"　RMSE "+v.rmse+" "+cells[6];
           return "候选 "+(i+1)+"　α "+v?.alpha+"　χ²/N "+(v?.chi??"无效");
         }).join("\n"):"";
@@ -336,11 +347,11 @@ function inversionFields(result){
 function recordInversion(result,requested){
   const {cfg}=result,fields=inversionFields(result);
   return {at:new Date().toISOString(),solver:cfg.componentBounds?"bounded":cfg.solver,mvi:!!cfg.mvi,backend:cfg.backend,
-    selection:result.jointScan?"joint":cfg.choose,
+    selection:result.couplingReview?"couplingScan":result.jointScan?"joint":cfg.choose,
     settings:{grid:[cfg.nx,cfg.ny,cfg.nz],tolerance:cfg.tolerance,maxIterations:cfg.iterations,
       depthWeight:cfg.depthWeight,coupling:cfg.coupling,bounds:cfg.bounds,componentBounds:cfg.componentBounds,
       densityBounds:cfg.densityBounds,refG:cfg.refG,refM:cfg.refM},
-    requested,stationAudit:cfg.stationAudit,reference:cfg.reference,noise:cfg.noise,weights:[cfg.wx,cfg.wy,cfg.wz],fields,scan:result.jointScan};
+    requested,stationAudit:cfg.stationAudit,reference:cfg.reference,noise:cfg.noise,weights:[cfg.wx,cfg.wy,cfg.wz],fields,scan:result.jointScan??result.couplingReview};
 }
 async function startPcg(cfg,rows,kernel,external=null,ctx=null){
   const requestedAlpha=cfg.smooth;
@@ -370,6 +381,7 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
         data.push(channels.includes(key)&&Object.hasOwn(r,key)?observationSigma(cfg,key,r[key]):1);
     }
     if(cfg.solver==="bounded")data.push(...cfg.bounds.grav,...cfg.bounds.mag);
+    const couplingIndex=data.length;
     if(cfg.solver==="bounded"&&(cfg.focus||cfg.coupling||cfg.pins||cfg.pgi)){
       data.push(cfg.coupling,cfg.focus?(cfg.epsilon??.01):0);
       for(const pin of cfg.pins||[])data.push(...pin);
@@ -394,6 +406,39 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
     }
     const count=4+2*size+rows.length+4*(iterations+1)+28+(cfg.doi?size+3:cfg.mvi?3*size:0);
     let scan=null,cachedResult=null,cachedComponents=null;
+    if(cfg.couplingScan){
+      check(cfg.solver==="bounded"&&cfg.choose==="manual"&&mask===3&&cfg.noise&&!cfg.pgi&&!cfg.doi&&
+        cfg.coupling/10>0&&Number.isFinite(cfg.coupling*10),"交叉梯度对照参数无效");
+      const candidates=[];
+      let baseline;
+      // Keep the joint optimizer and data weights identical, including at zero coupling.
+      for(const scale of [0,.1,1,10]){
+        if(marker!==imageProcess||source!==p){if(marker===imageProcess)stopImage();return;}
+        const weight=cfg.coupling*scale;
+        ctx?.progress(candidates.length*25,"交叉梯度对照");
+        status.textContent="交叉梯度对照 "+(candidates.length+1)+" / 4　权重 "+weight.toPrecision(4);
+        data[couplingIndex]=weight;
+        const trial=await send("pcg",{data,count});
+        try{
+          const parsed=readPcg({...cfg,coupling:weight},corrected,trial);
+          if(scale===0)baseline=parsed.values;
+          const row=jointCandidate(parsed,cfg.smooth);
+          row.weight=weight;
+          for(const f of row.fields){
+            let sum=0,n=0;
+            parsed.values[f.key].forEach((v,i)=>{
+              if(!excluded(cfg,i)){sum+=(v-baseline[f.key][i])**2;n++;}
+            });
+            f.modelChange=Math.sqrt(sum/n);
+            check(Number.isFinite(f.modelChange),"交叉梯度对照的模型差异无效");
+          }
+          candidates.push(row);
+          if(scale===1)cachedResult=parsed;
+        }finally{trial.release();}
+      }
+      if(marker!==imageProcess||source!==p){if(marker===imageProcess)stopImage();return;}
+      cachedResult.couplingReview={candidates};
+    }
     if(cfg.choose==="joint"){
       check(Number.isFinite(cfg.smooth*1000)&&cfg.smooth*.001>0,"联合选参需要有效的正 α 扫描范围");
       scan={manual:cfg.smooth,candidates:[],fallback:true,refined:!!cfg.refineJoint};
@@ -463,7 +508,8 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
       },solverLabel(cfg)+(ok?" 成像完成":" 未收敛，已保留诊断"));
       if(!ok)toast("部分通道未收敛，请查看成像诊断");
       redrawAux();
-      if(scan?.fallback)toast("7 档均未收敛，已回退手动 α，请查看诊断");
+      if(result.couplingReview?.candidates.some(r=>!r.ok))toast("耦合对照存在未收敛档，请查看成像诊断");
+      else if(scan?.fallback)toast("7 档均未收敛，已回退手动 α，请查看诊断");
       else if(cfg.doi&&!result.doi)toast("参考模型试验未全部收敛，已保留主反演，未生成 DOI。请查看诊断。");
       else if(Object.values(result.diagnostics).some(d=>d.samples.length&&d.selected<0))
         toast(cfg.choose==="gcv"?"GCV 分数缺少区分度，已回退手动 α。":"部分场没有可靠的 L 曲线拐点，已用手动 α。请查看诊断。");
@@ -584,6 +630,39 @@ function paintDiagnostic(ctx,w,h,title,points,xTitle,yTitle,marked){
     ctx.fillStyle=i===marked?"#e47023":ok===0?"#939da8":ctx.strokeStyle;ctx.fill();
   });
 }
+function couplingRows(result){
+  const labels=["零耦合","弱耦合","输入值","强耦合"];
+  return result.couplingReview.candidates.flatMap((r,i)=>r.fields.map(f=>({
+    label:labels[i],weight:r.weight,applied:i===2,alpha:r.alpha,q:r[f.key],...f
+  })));
+}
+function couplingCsv(result){
+  const lines=["alpha,coupling,applied,field,rmse,q,iterations,stop,bound_fraction,model_change_rms,model_unit,observation_unit,baseline_converged"];
+  for(const r of couplingRows(result))lines.push([r.alpha,r.weight,+r.applied,r.key,r.rmse,r.q,r.iterations,r.status,
+    r.boundFraction,r.modelChange,r.key==="grav"?"kg/m3":result.cfg.kind==="M"?"A/m":"SI",
+    r.key==="grav"?"mGal":"nT",+result.couplingReview.candidates[0].ok].join(","));
+  return lines.join("\r\n");
+}
+function renderCouplingReview(parent,result){
+  const {cfg,couplingReview}=result,box=reportElement(parent,"div","","jointReview");
+  const fmt=v=>Number.isFinite(v)?String(+v.toPrecision(4)):"—";
+  const labels={converged:"收敛",target:"目标早停",limit:"达到上限",stalled:"停滞"};
+  reportElement(box,"p","交叉梯度对照　固定 α "+fmt(cfg.smooth)+"　采用输入权重 "+fmt(cfg.coupling)+"　"+solverLabel(cfg),"jointTitle");
+  reportElement(box,"p","底噪 "+fmt(cfg.noise?.grav)+" mGal、"+fmt(cfg.noise?.mag)+" nT，相对误差 "+fmt(cfg.noise?.pct)+"%，迭代上限 "+cfg.iterations+" 轮。");
+  const failed=couplingReview.candidates.filter(r=>!r.ok);
+  if(failed.length)reportElement(box,"p",failed.length+" 档未达到双场收敛，请勿据此排列模型优劣。"+(!couplingReview.candidates[0].ok?"零耦合基线未收敛，模型变化仅供排查。":""),"jointWarning");
+  if(result.stale)reportElement(box,"p","输入已改变，以下为历史结果。","jointWarning");
+  const table=reportElement(box,"table",""),head=table.createTHead().insertRow(),body=table.createTBody();
+  for(const h of ["档位","权重","场","RMSE","q","模型变化","触界","轮数","状态"])reportElement(head,"th",h).scope="col";
+  for(const r of couplingRows(result)){
+    const row=body.insertRow();
+    if(r.applied)row.className="jointSelected";
+    for(const v of [r.label,fmt(r.weight),r.key==="grav"?"重力":"磁力",fmt(r.rmse),fmt(r.q),fmt(r.modelChange),
+      r.boundFraction==null?"—":fmt(r.boundFraction*100)+"%",r.iterations,labels[r.status]])row.insertCell().textContent=v;
+  }
+  reportElement(box,"p","重力与磁力 RMSE 分别用 mGal、nT。q 为标准化残差平方均值。模型变化为相对零耦合解的非空气体元 RMS 差，密度用 kg/m³，磁性用 "+(cfg.kind==="M"?"A/m":"SI")+"。");
+  reportElement(box,"p","四档使用相同求解器、参考模型和观测权重。交叉梯度鼓励物性梯度平行或反平行。两场来源不同时，过强约束可能引入虚假共界。请结合独立测点与地质资料复核。");
+}
 function renderJointScan(parent,result,print=false){
   const {cfg,jointScan:scan}=result,{rows,eligible,selected,risks}=jointSummary(result);
   const box=reportElement(parent,"div","","jointReview");
@@ -657,6 +736,10 @@ function imageDiagnostics(){
   }
   if(cfg.splitAt)note("各场独立站位：重力 "+cfg.splitAt+" 点，磁力 "+(s.rows.length-cfg.splitAt)+" 点。无插值。");
   if(p.inversionLog?.length)body.append(mkButton("本测线反演记录 · 最近 "+p.inversionLog.length+" 次",inversionHistory));
+  if(s.couplingReview){
+    renderCouplingReview(body,s);
+    $("actions").prepend(mkButton("耦合对照 CSV",()=>exportText("coupling",couplingCsv(s)).catch(reportFailure)));
+  }
   if(s.jointScan){
     renderJointScan(body,s);
     $("actions").prepend(mkButton("联合扫描 CSV",()=>exportText("joint-scan",jointCsv(s)).catch(reportFailure)));

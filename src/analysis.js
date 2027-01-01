@@ -280,7 +280,7 @@ function imageWizard(volume,fast=true,independent=false){
     ["交叉梯度权重（联合模式）",fast?0:.1],["深度加权指数",1],
     ["正则项","smooth",[["smooth","二次平滑"],["compact","聚焦　平滑总变差"]]],
     ["求解方法",fast==="bounded"?"bounded":fast?"pcg":"gradient",[["bounded","L-BFGS-B　物性上下界"],["pcg","原生 PCG　各场独立"],["gradient","梯度法　支持联合约束"]]],
-    ["正则化选参",fast==="gcv"?"gcv":"manual",[["manual","手动 α"],["joint","联合偏差扫描　7 档 α"],["jointFine","联合偏差扫描　局部加密（最多 9 档）"],["auto","L 曲线　7 个候选值"],["gcv","GCV　7 个候选值"],["morozov","Morozov　目标 χ²/N"]]],
+    ["正则化选参",fast==="gcv"?"gcv":"manual",[["manual","手动 α"],["couplingScan","固定 α · 交叉梯度四档对照"],["joint","联合偏差扫描　7 档 α"],["jointFine","联合偏差扫描　局部加密（最多 9 档）"],["auto","L 曲线　7 个候选值"],["gcv","GCV　7 个候选值"],["morozov","Morozov　目标 χ²/N"]]],
     ["相对残差阈值",fast==="gcv"?1e-8:.00001],["沿线 / 北向平滑权重",1],["东向平滑权重",1],["垂向平滑权重",1],
     ["参考模型","constant",[["constant","均匀背景"],["previous","上次同网格成像"],...(volume?[["external","导入 VTK / UBC"]]:[])]],
     ["参考密度差 (kg/m³)",0],[p.kind==="M"?"参考磁化强度差 (A/m)":"参考磁化率差 (SI)",0],
@@ -295,6 +295,12 @@ function imageWizard(volume,fast=true,independent=false){
     ["TV 平滑 ε（归一化）",.01],["随机迹探针数","16",[["16","16"],["32","32"],["64","64"]]]];
   fieldsDialog(independent?"异高重磁体元反演":(volume?"三维体元":"二维剖面")+"成像　"+({g:"重力",m:"磁力",both:"重磁联合"})[mode],defs,
     ([nx,ny,nz,top,depth,iterations,smooth,coupling,depthWeight,penalty,solver,choose,tolerance,wx,wy,wz,reference,refG,refM,gl,gu,ml,mu,doi,shiftG,shiftM,threshold,relief,noise,grav,mag,pct,target,engine,epsilon,probes])=>{
+      const couplingScan=choose==="couplingScan";
+      if(couplingScan){
+        check(solver==="bounded"&&mode==="both"&&coupling>0&&Number.isFinite(coupling*10)&&coupling/10>0&&noise==="sigma"&&doi!=="yes"&&!pgiEnabled.checked,
+          "耦合对照需要重磁联合有界求解、正交叉梯度权重和标准差误差模型，请关闭 DOI 与岩性混合先验");
+        choose="manual";
+      }
       const refineJoint=choose==="jointFine";
       if(refineJoint)choose="joint";
       if(independent){
@@ -321,7 +327,7 @@ function imageWizard(volume,fast=true,independent=false){
       if(choose==="morozov")check(noise==="sigma"&&target>0,"偏差准则须设置观测误差及正目标 χ²/N");
       if(noise==="sigma"&&solver!=="gradient"){
         check((mode==="m"||grav>0)&&(mode==="g"||mag>0)&&pct>=0&&target>=0,"底噪须为正，相对误差和目标须非负");
-        cfg.noise={grav,mag,pct,target:choose==="morozov"?target:choose==="manual"&&!(solver!=="gradient"&&doi==="yes")?target:0};
+        cfg.noise={grav,mag,pct,target:choose==="morozov"?target:!couplingScan&&choose==="manual"&&!(solver!=="gradient"&&doi==="yes")?target:0};
       }
       if(mask){
         check(!volume||p.dem3d,"请先从「数据 → 三维地形 DEM」导入独立地形");
@@ -341,7 +347,7 @@ function imageWizard(volume,fast=true,independent=false){
       }
       if(solver!=="gradient"){
         check(smooth>0&&tolerance>0&&tolerance<1&&Math.min(wx,wy,wz)>=0,"要求 α 为正、阈值在 0 与 1 之间，各向权重非负");
-        Object.assign(cfg,{solver,choose,refineJoint,tolerance,wx,wy,wz,reference,refG,refM,coupling:solver==="bounded"&&mode==="both"?coupling:0,focus:solver==="bounded"&&penalty==="compact"});
+        Object.assign(cfg,{solver,choose,refineJoint,couplingScan,tolerance,wx,wy,wz,reference,refG,refM,coupling:solver==="bounded"&&mode==="both"?coupling:0,focus:solver==="bounded"&&penalty==="compact"});
         check(!file.disabled,"请等待约束文件读取完成");
         cfg.probes=+probes;
         if(cfg.focus){check(epsilon>=1e-6&&epsilon<=1,"TV 平滑 ε 应在 0.000001–1 之间");cfg.epsilon=epsilon;}
@@ -501,8 +507,8 @@ function imageWizard(volume,fast=true,independent=false){
     const linear=pcg;
     if(!pcg)field(11).value="manual";
     $("arg11").querySelector('[value="gcv"]').disabled=!linear;
-    for(const option of field(11).options)if(["joint","jointFine"].includes(option.value))option.disabled=!bounded||mode!=="both";
-    if((!bounded||mode!=="both")&&["joint","jointFine"].includes(field(11).value))field(11).value="manual";
+    for(const option of field(11).options)if(["joint","jointFine","couplingScan"].includes(option.value))option.disabled=!bounded||mode!=="both";
+    if((!bounded||mode!=="both")&&["joint","jointFine","couplingScan"].includes(field(11).value))field(11).value="manual";
     if(!linear&&$("arg11").value==="gcv")$("arg11").value="manual";
     $("arg23").parentElement.hidden=!linear;
     for(let i=24;i<=26;i++)$("arg"+i).parentElement.hidden=!linear||$("arg23").value!=="yes"||i===24&&mode==="m"||i===25&&mode==="g";
@@ -518,6 +524,7 @@ function imageWizard(volume,fast=true,independent=false){
     const discrepancy=field(11).value==="morozov";
     field(32).disabled=!discrepancy&&(field(11).value!=="manual"||(linear&&field(23).value==="yes"));
     if(weighted)note.textContent="σ = 底噪 + 百分比 × |扣背景后数据|。默认值仅供试算。"+(field(32).disabled?"自动选参或 DOI 时禁用目标早停。":"χ²/N 首次不超过目标即停止，0 表示只按求解器条件求解。");
+    if(field(11).value==="couplingScan")note.textContent="固定 α，比较零耦合、输入权重的 0.1 倍、原值和 10 倍。正式结果使用输入权重。请在求解与约束中核对正权重和两场底噪。";
     if(field(11).value==="jointFine")note.textContent="先扫描 7 档，再在得分最低的收敛解与相邻档之间按对数中点加密。扫描边界只向内加密，无收敛解则回退手动值。";
     if(discrepancy)note.textContent="按底噪和相对误差加权，扫描输入 α 的 0.001 至 1000 倍。7 次试算中选择 χ²/N 最接近目标的收敛解。请在求解与约束页核对 σ 和目标。";
     field(27).parentElement.hidden=!pcg;
@@ -544,7 +551,7 @@ function imageWizard(volume,fast=true,independent=false){
     if(field(10).value==="gradient"&&field(27).value==="terrain"){field(27).value="flat";field(27).onchange();}$("arg5").value=({bounded:600,pcg:300,gradient:35})[$("arg10").value];toggle();};
   $("arg16").onchange=toggle;
   $("arg11").onchange=$("arg23").onchange=()=>{
-    if(["joint","jointFine"].includes(field(11).value)){
+    if(["joint","jointFine","couplingScan"].includes(field(11).value)){
       field(28).value="sigma";
       field(23).value="no";
       field(32).value=0;

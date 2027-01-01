@@ -308,13 +308,19 @@ function validate(data) {
         cfg.channels.every(k=>Array.isArray(predictions[k])&&predictions[k].length===(k==="grav"?cfg.splitAt:rows.length-cfg.splitAt)&&predictions[k].every(Number.isFinite)),
         "独立站位成像记录无效");
     }
-    if(data.imaging.jointScan){
+    if(data.imaging.jointScan||data.imaging.couplingReview){
       const scan=data.imaging.jointScan;
       const validFields=list=>list===undefined||(Array.isArray(list)&&list.length===2&&
         ["grav","mag"].every(key=>list.some(f=>f?.key===key&&Number.isFinite(f.rmse)&&f.rmse>=0&&
           Number.isSafeInteger(f.iterations)&&f.iterations>=0&&["converged","target","stalled","limit"].includes(f.status)&&
           (f.boundFraction===null||Number.isFinite(f.boundFraction)&&f.boundFraction>=0&&f.boundFraction<=1))));
-      check(Array.isArray(scan.candidates)&&(scan.refined===true?
+      if(data.imaging.couplingReview){
+        const rows=data.imaging.couplingReview.candidates;
+        check(!scan&&cfg.coupling>0&&Array.isArray(rows)&&rows.length===4&&rows.every((r,i)=>
+          r.alpha===cfg.smooth&&Number.isFinite(r.weight)&&r.weight===cfg.coupling*[0,.1,1,10][i]&&
+          [r.grav,r.mag,r.chi].every(Number.isFinite)&&typeof r.ok==="boolean"&&r.fields&&validFields(r.fields)&&
+          r.fields.every(f=>Number.isFinite(f.modelChange)&&f.modelChange>=0)),"交叉梯度对照记录损坏");
+      }else check(Array.isArray(scan.candidates)&&(scan.refined===true?
         scan.candidates.length>=7&&scan.candidates.length<=9&&scan.candidates.every((r,i)=>!!r.refined===(i>=7))&&
         (scan.coarseAlpha===null||Number.isFinite(scan.coarseAlpha)):scan.candidates.length===7)&&Number.isFinite(scan.manual)&&
         (!scan.retry||scan.fallback&&scan.retry.alpha===scan.manual)&&
