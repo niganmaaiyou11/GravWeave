@@ -1568,7 +1568,8 @@ def run(job,root,dll):
     geometries=[(kernel,mask)]*count
     if "lineGeometry" in job:
         nx,nz=cfg["nx"],cfg["nz"]
-        if not multi or count<3 or job["lineGeometry"]!=1 or len(tail)!=(count-1)*(1+nx+n) or not np.isfinite(tail).all():
+        allow_infer=job["action"]=="infer" and count>=2 and plan.get("pinn") and len(shape)==2 and output_mode=="scalar" and not hetero and not plan.get("prior") and not job.get("fixedCells") and not plan.get("fixedCells") and not ftg_in and not plan.get("seismicInput")
+        if (not multi and not allow_infer) or (multi and count<3) or job["lineGeometry"]!=1 or len(tail)!=(count-1)*(1+nx+n) or not np.isfinite(tail).all():
             raise ValueError("跨线地形数据段无效")
         for i,block in enumerate(tail.reshape(count-1,-1),1):
             top,air,z=block[0],block[1:1+nx],block[1+nx:]

@@ -132,17 +132,18 @@ async function learningRequest({type,plan,slot,task,ticket,expected,expectedJob,
       const candidates=split?split.slice(1).map(r=>pool.find(l=>l.id===r.id)):pool;
       check(candidates.every(Boolean),"所选测线已移除，请重新划分");
       check(candidates.length&&candidates.length<=31,"请先载入 1–31 条其他原始测线");
+      const allowDiffTerrain=!!split||(task==="batch"&&!!plan.pinn&&!volume&&!plan.prior&&!plan.useBoreholes&&!plan.ftgInput&&!plan.seismicInput&&!plan.heteroscedastic&&(plan.outputMode||"scalar")==="scalar");
       for(const line of candidates){
         const values=processData(line),fail=line.lineName+" 与主测线几何、通道或单位不匹配";
         check(line.kind===p.kind&&line.crs===p.crs&&JSON.stringify(line.field)===JSON.stringify(p.field),fail);
-        if(!split)check(JSON.stringify(line.terrain)===JSON.stringify(p.terrain)&&(line.height||0)===(p.height||0),fail);
+        if(!allowDiffTerrain)check(JSON.stringify(line.terrain)===JSON.stringify(p.terrain)&&(line.height||0)===(p.height||0),fail);
         const ground=x=>interpolate(line.terrain,x);
-        const sub=rows.map(r=>({x:r.x,y:r.y,z:split?ground(r.x)+(line.height||0):r.z}));
+        const sub=rows.map(r=>({x:r.x,y:r.y,z:allowDiffTerrain?ground(r.x)+(line.height||0):r.z}));
         for(const k of ["grav","mag"]){
           if(channels.includes(k)){
             const s=values[k];
             check(s?.compatible&&s.rows[0][0]<=rows[0].x&&s.rows.at(-1)[0]>=rows.at(-1).x,fail);
-            if(split){
+            if(allowDiffTerrain){
               check(s.knownSurface&&line.verticalDatum===p.verticalDatum&&s.rows.length===n&&
                 s.rows.every(([x],i)=>x===rows[i].x&&Math.abs(s.heights[i]-sub[i].z)<1e-6),
                 line.lineName+" 的测点里程或垂向基准不匹配，或观测高程与本线地形不符");
@@ -153,7 +154,7 @@ async function learningRequest({type,plan,slot,task,ticket,expected,expectedJob,
           for(const r of sub)data.push(r[k]??0);
         }
         let local=cfg;
-        if(split){
+        if(allowDiffTerrain){
           const [bottom,highest]=limits(sub.map(r=>r.z));
           local={...cfg,top:plan.mask?highest:bottom-1};
           if(plan.mask){
@@ -183,7 +184,7 @@ async function learningRequest({type,plan,slot,task,ticket,expected,expectedJob,
     }
     const job={slot,action:task==="batch"?"infer":task,batchCount:batch.length,plan,cfg,n,field,fixedCells,units:channels.map(k=>k==="grav"?"mGal → kg/m³":p.kind==="M"?"nT → A/m":"nT → SI"),crs:p.crs||"本地直角坐标"};
     if(split)job.plan={...plan,lineSplit:split.map((r,i)=>({...r,name:batch[i].line.lineName}))};
-    if(split&&batch.slice(1).some(item=>item.cfg.top!==top||
+    if((split||task==="batch")&&batch.slice(1).some(item=>item.cfg.top!==top||
         JSON.stringify(item.cfg.air)!==JSON.stringify(cfg.air)||item.rows.some((r,i)=>r.z!==rows[i].z))){
       job.lineGeometry=1;
       for(const item of batch.slice(1)){
