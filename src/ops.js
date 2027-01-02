@@ -184,7 +184,7 @@ class BackgroundJobQueue {
   }
 
   stats() {
-    const counts = { queued: 0, running: 0, completed: 0, failed: 0, cancelled: 0, stale: 0, interrupted: 0 };
+    const counts = { queued: 0, running: 0, stopping: 0, completed: 0, failed: 0, cancelled: 0, stale: 0, interrupted: 0 };
     for (const j of this.jobs.values()) counts[j.status] = (counts[j.status] || 0) + 1;
     return {
       ...counts,
@@ -356,7 +356,7 @@ class BackgroundJobQueue {
 
   _release(job) {
     if(job.status==="stopping"){
-      job.status="cancelled";job.updatedAt=Date.now();this._emit(job);
+      job.status="cancelled";job.updatedAt=new Date().toISOString();this._emit(job);
     }
     if (this.running.has(job.id)) {
       this.running.delete(job.id);

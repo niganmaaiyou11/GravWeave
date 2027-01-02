@@ -24,6 +24,8 @@ partial class Desktop {
         string name=msg["name"] as string, data=msg["data"] as string;
         if(String.IsNullOrEmpty(name)||name.Length>180||!Regex.IsMatch(name,@"\AGW_[\p{L}\p{N}._-]+\.(dat|txt|csv|json)\z")||
            String.IsNullOrEmpty(data)||data.Length>16000000)throw new IOException("批量输出文件名或数据无效");
+        if(String.IsNullOrEmpty(exportFolder)||!Directory.Exists(exportFolder))
+            throw new IOException("输出目录已失效或被移除，请重新选择目录");
         string path=Path.Combine(exportFolder,name);
         if(File.Exists(path)){
             var answer=MessageBox.Show(this,(uiEnglish?"Replace this result?":"是否覆盖这个结果文件？")+"\n"+path,
@@ -31,7 +33,13 @@ partial class Desktop {
             if(answer!=DialogResult.Yes)return new {status=answer==DialogResult.Cancel?"cancelled":"skipped"};
         }
         var bytes=Encoding.UTF8.GetBytes(data);
-        WriteAtomic(path,bytes);
+        try{
+            WriteAtomic(path,bytes);
+        }catch(IOException ex){
+            if(ex.HResult==unchecked((int)0x80070070)||ex.HResult==unchecked((int)0x80070027))
+                throw new IOException((uiEnglish?"Disk full (0x":"磁盘空间不足 (0x")+ex.HResult.ToString("X8")+(uiEnglish?"). Remaining writes paused; saved files are intact.":")，已暂停后续写入；已保存文件不受影响。"),ex.HResult);
+            throw;
+        }
 
         using(var sha=System.Security.Cryptography.SHA256.Create()){
             return new {status="saved",path,sha256=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","").ToLowerInvariant()};

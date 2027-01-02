@@ -9,9 +9,17 @@ const GWSurveyBatch=(()=>{
     stale:["已过期","Stale"],blocked:["阻断","Blocked"],skipped:["已跳过","Skipped"],ready:["待导出","Ready"]
   };
   const allLines=()=>[p,...p.lines],epoch=()=>appJobQueue.workspaceEpoch;
+  const maxPayloadChars=16000000;
+  const fatalIoRe=/0x80070070|0x80070027|磁盘空间不足|导出会话已过期|输出目录已失效|ENOSPC|disk full/i;
   let current=null,busy=false,control=null,session=0;
+  let renderedRun=null,renderedPanel=null,rowEls=new Map(),stopButton=null;
   const checked=new Set();
-  function reset(){session++;control?.abort();current=null;checked.clear()}
+  function clearViewCache(){renderedRun=null;renderedPanel=null;rowEls.clear();stopButton=null}
+  function reset(){
+    session++;control?.abort();current=null;checked.clear();clearViewCache();
+    if(typeof Continuation!=="undefined"&&typeof Continuation.clear==="function")Continuation.clear();
+  }
+  const yieldUi=()=>new Promise(ok=>setTimeout(ok,0));
   function inspect(line,row,cfg){
     const {key,op}=row;
     check(line,t("测线已移除","Survey line no longer exists"));
@@ -30,6 +38,7 @@ const GWSurveyBatch=(()=>{
     check(!output.diagnostics.some(d=>d.converged===false),t("求解未收敛，请调整参数","Solver did not converge"));
     let body=formatProcessed(key,output,log,cfg.ext,line.lineName,actual);
     if(cfg.type==="raw"&&["csv","txt"].includes(cfg.ext))body=body.replace("处理值_","原始观测_");
+    check(body.length<=maxPayloadChars,t("输出内容超过 16 MB 上限，请拆分测线或改用 DAT","Output exceeds 16 MB limit; split line or use DAT"));
     const sample=output.rows.slice(0,3).map(([x,v],i)=>[x,...(actual==="none"?[]:[output.heights[i]*(actual==="down"?-1:1)]),v].join("  ")).join("\n");
     const columns=["x (m)",...(actual==="none"?[]:[actual==="down"?"d ↓ (m)":"z ↑ (m)"]),(key==="grav"?"Δg":"ΔT")+" ("+output.unit+")"].join(" / ");
     return {body,sample,columns,count:output.rows.length,warning:output.knownSurface?"":t("高程未定义，仅两列","No defined height, two columns only")};
@@ -37,89 +46,129 @@ const GWSurveyBatch=(()=>{
   function makePlan(cfg){
     check(cfg.ids.length&&cfg.keys.length&&cfg.ops.length,t("请选择测线、通道及方向","Select lines, fields and directions"));
     if(cfg.type==="batch")flow.step(cfg.keys[0],cfg.ops[0],cfg.dist,cfg.surface,cfg.alpha);
-    const rows=[],names=new Set();
+    const linesById=new Map(allLines().map(l=>[l.id,l]));
+    const rows=[],names=new Set(),seq=new Map();
     for(const id of cfg.ids){
-      const line=allLines().find(l=>l.id===id);
+      const line=linesById.get(id);
       check(line,t("测线已改变，请重新选择","Reselect the survey lines"));
       const title=(line.lineName||id).replace(/[^a-zA-Z0-9\u3400-\u9fff_-]+/g,"_").slice(0,48);
       const custom=cfg.overrides?.get(id);
       const options=custom?{...cfg,...custom}:cfg;
       for(const key of cfg.keys)for(const op of cfg.ops){
         const suffix=cfg.type==="batch"?options.source+"_"+options.surface+"_"+op+"_"+String(options.dist).replace("+","")+"m":cfg.type;
-        let name="GW_"+title+"_"+key+"_"+suffix+"."+cfg.ext;
-        for(let n=2;names.has(name.toLowerCase());n++)name="GW_"+title+"_"+key+"_"+suffix+"_"+n+"."+cfg.ext;
-        names.add(name.toLowerCase());
+        const base="GW_"+title+"_"+key+"_"+suffix;
+        let name=base+"."+cfg.ext,low=name.toLowerCase();
+        if(names.has(low)){
+          let n=seq.get(base.toLowerCase())||2;
+          while(names.has((base+"_"+n+"."+cfg.ext).toLowerCase()))n++;
+          seq.set(base.toLowerCase(),n+1);
+          name=base+"_"+n+"."+cfg.ext;low=name.toLowerCase();
+        }
+        names.add(low);
         rows.push({id,key,op,name,options,title:line.lineName||id,status:"queued"});
       }
     }
-    return {cfg,rows,epoch:epoch(),session,created:new Date().toLocaleTimeString()};
+    return {cfg,rows,epoch:epoch(),session,created:new Date().toLocaleTimeString(),elapsedMs:0,haltedReason:""};
   }
   const active=run=>run===current&&run.epoch===epoch()&&run.session===session&&p;
   const lookup=r=>allLines().find(l=>l.id===r.id);
-  const stamp=(line,r)=>JSON.stringify([line.lineName,line.terrainPlaceholder,flow.stamp(line,r.key)]);
+  const stamp=(line,r)=>flow.fingerprint?flow.fingerprint(line,r.key):JSON.stringify([line.lineName,line.terrainPlaceholder,flow.stamp(line,r.key)]);
+  function progressReporter(run,r){
+    let last=0;
+    return pct=>{
+      if(!active(run)||r.status!=="running")return;
+      const now=performance.now();
+      const clamped=Number.isFinite(pct)?Math.max(0,Math.min(100,Math.round(pct))):0;
+      if(clamped<100&&now-last<120)return;
+      last=now;r.progress=clamped;paint();
+    };
+  }
   async function prepare(run,retry=false){
     if(busy||!active(run))return;
-    busy=true;const cancel=control=new AbortController();
+    busy=true;const cancel=control=new AbortController(),t0=performance.now();
+    run.haltedReason="";
     const pending=run.rows.filter(r=>r.status!=="saved"&&(!retry||r.status!=="ready"));
-    for(const r of pending){r.status="queued";r.reason="";delete r.sample;delete r.columns}
+    for(const r of pending){r.status="queued";r.reason="";r.progress=0;delete r.sample;delete r.columns;delete r.stamp}
     paint();
     try{
-      for(const r of pending){
+      for(let i=0;i<pending.length;i++){
+        const r=pending[i];
         if(!active(run))break;
         if(cancel.signal.aborted){r.status="cancelled";continue}
         const line=lookup(r);
-        r.status="running";paint();
+        r.status="running";r.progress=0;paint();
         try{
           check(line,t("测线已移除","Missing line"));
           r.stamp=stamp(line,r);
           let output;
           const compute=()=>{output=inspect(line,r,r.options)};
-          const work=Continuation.prepare(compute,cancel.signal,()=>{},perform=>appJobQueue.submit(r.name,64,cancel,perform));
+          const work=Continuation.prepare(compute,cancel.signal,progressReporter(run,r),perform=>appJobQueue.submit(r.name,64,cancel,perform));
           if(work){await work;compute()}
           if(!active(run))break;
           if(cancel.signal.aborted){r.status="cancelled";continue}
-          if(!lookup(r)||stamp(lookup(r),r)!==r.stamp){r.status="stale";continue}
+          if(!lookup(r)||stamp(lookup(r),r)!==r.stamp){r.status="stale";delete r.stamp;continue}
           const {body,...meta}=output;
-          Object.assign(r,meta,{status:"ready"});
-        }catch(e){r.status=cancel.signal.aborted?"cancelled":"blocked";r.reason=e.message}
-        if(pending.length>1)await new Promise(ok=>setTimeout(ok,0));
+          Object.assign(r,meta,{status:"ready",progress:100});
+        }catch(e){r.status=cancel.signal.aborted?"cancelled":"blocked";r.reason=e.message;delete r.stamp}
+        run.elapsedMs=Math.max(0,Math.round(performance.now()-t0));
+        if(pending.length>1)await yieldUi();
       }
     }finally{
       for(const r of pending)if(["queued","running","stopping"].includes(r.status))r.status="cancelled";
+      run.elapsedMs=Math.max(0,Math.round(performance.now()-t0));
       busy=false;control=null;paint();
     }
   }
   async function write(run){
     if(busy||!active(run))return;
+    if(!run.rows.some(r=>r.status==="ready")){paint();return}
     busy=true;
-    const cancel=control=new AbortController();
+    const cancel=control=new AbortController(),t0=performance.now();
+    run.haltedReason="";
     let ticket;
     try{
       paint();
       ticket=await send("batchChoose",{});
       if(!ticket)return;
+      let lastYield=performance.now();
       for(const r of run.rows){
         if(r.status!=="ready")continue;
         if(!active(run)||cancel.signal.aborted)break;
         const line=lookup(r);
-        if(!line||stamp(line,r)!==r.stamp){r.status="stale";paint();continue}
-        r.status="running";paint();
+        if(!line||stamp(line,r)!==r.stamp){r.status="stale";delete r.stamp;paint();if(performance.now()-lastYield>=16){await yieldUi();lastYield=performance.now()}continue}
+        r.status="running";r.progress=0;paint();
         try{
           let output;const compute=()=>{output=inspect(line,r,r.options)};
-          const work=Continuation.prepare(compute,cancel.signal,()=>{},perform=>appJobQueue.submit(r.name,64,cancel,perform));
+          const work=Continuation.prepare(compute,cancel.signal,progressReporter(run,r),perform=>appJobQueue.submit(r.name,64,cancel,perform));
           if(work){await work;compute()}
           if(!active(run)||cancel.signal.aborted){r.status="cancelled";break}
-          if(!lookup(r)||stamp(lookup(r),r)!==r.stamp){r.status="stale";continue}
+          if(!lookup(r)||stamp(lookup(r),r)!==r.stamp){r.status="stale";delete r.stamp;paint();if(performance.now()-lastYield>=16){await yieldUi();lastYield=performance.now()}continue}
           const reply=await send("batchSave",{ticket,name:r.name,data:output.body});
+          output=null;
           check(["saved","skipped","cancelled"].includes(reply?.status),t("写入没有确认","Write not confirmed"));
-          Object.assign(r,reply);if(reply.status==="cancelled")cancel.abort();
-        }catch(e){r.status=cancel.signal.aborted?"cancelled":"failed";r.reason=e.message}
+          Object.assign(r,reply,{progress:reply.status==="saved"?100:0});
+          if(reply.status==="saved")delete r.stamp;
+          if(reply.status==="cancelled")cancel.abort();
+        }catch(e){
+          const msg=e?.message||String(e);
+          r.status=cancel.signal.aborted?"cancelled":"failed";
+          r.reason=msg;
+          if(!cancel.signal.aborted&&fatalIoRe.test(msg)){
+            run.haltedReason=msg;
+            run.elapsedMs=Math.max(0,Math.round(performance.now()-t0));
+            paint();
+            break;
+          }
+        }
+        run.elapsedMs=Math.max(0,Math.round(performance.now()-t0));
         paint();
+        if(!cancel.signal.aborted&&performance.now()-lastYield>=16){await yieldUi();lastYield=performance.now()}
       }
     }catch(e){reportFailure(e)}
     finally{
       if(ticket)await send("batchEnd",{ticket}).catch(reportFailure);
       if(cancel.signal.aborted)for(const r of run.rows)if(["ready","stopping"].includes(r.status))r.status="cancelled";
+      run.elapsedMs=Math.max(0,Math.round(performance.now()-t0));
       busy=false;control=null;paint();
     }
   }
@@ -131,34 +180,83 @@ const GWSurveyBatch=(()=>{
   const el=(root,tag,text,cls)=>{
     const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;root.append(n);return n;
   };
+  function syncRow(r,entry){
+    const pct=r.status==="running"&&r.progress>0?" "+r.progress+"%":"";
+    const statusText=t(...messages[r.status])+pct;
+    const noteText=r.reason||r.warning||"";
+    const metaText=r.columns?r.columns+"　"+r.count+t(" 行"," rows"):"";
+    const sampleText=r.sample||"";
+    const pathText=r.path||"";
+    const shaText=r.sha256?"SHA-256 "+r.sha256:"";
+    const sig=r.status+"|"+statusText+"|"+noteText+"|"+metaText+"|"+sampleText+"|"+pathText+"|"+shaText;
+    if(entry.sig===sig)return;
+    entry.sig=sig;
+    entry.badge.textContent=statusText;
+    entry.badge.className=r.status;
+    entry.note.hidden=!noteText;
+    entry.note.textContent=noteText;
+    entry.meta.hidden=!metaText;
+    entry.meta.textContent=metaText;
+    entry.pre.hidden=!sampleText;
+    entry.pre.textContent=sampleText;
+    entry.pathEl.hidden=!pathText;
+    entry.pathEl.textContent=pathText;
+    entry.shaEl.hidden=!shaText;
+    entry.shaEl.textContent=shaText;
+  }
   function paint(){
     const run=current,panel=$("batchRows");
     if(!run||!panel||!$("dialog").open)return;
-    panel.replaceChildren();
+    if(renderedRun!==run||renderedPanel!==panel){
+      renderedRun=run;renderedPanel=panel;rowEls=new Map();stopButton=null;
+      const frag=document.createDocumentFragment();
+      for(const r of run.rows){
+        const details=document.createElement("details"),header=el(details,"summary");
+        const titleEl=el(header,"span",r.title),codeEl=el(header,"code",r.name);
+        const badge=el(header,"b",t(...messages[r.status]),r.status);
+        let override=null;
+        if(r.options!==run.cfg){
+          const o=r.options;
+          override=el(details,"p",t("本行参数","Line override")+"　"+(o.surface==="fft"?"FFT":t("沿地形","Drape"))+"　"+o.dist+" m　α "+o.alpha);
+        }
+        const note=el(details,"div",null,"batchWarning");note.hidden=true;
+        const meta=el(details,"p",null);meta.hidden=true;
+        const pre=el(details,"pre",null);pre.hidden=true;
+        const pathEl=el(details,"p",null);pathEl.hidden=true;
+        const shaEl=el(details,"code",null);shaEl.hidden=true;
+        const entry={details,titleEl,codeEl,badge,override,note,meta,pre,pathEl,shaEl,sig:""};
+        syncRow(r,entry);
+        rowEls.set(r,entry);
+        frag.append(details);
+      }
+      panel.replaceChildren(frag);
+      if(panel.firstElementChild)panel.firstElementChild.open=true;
+    }else{
+      for(const r of run.rows){
+        const entry=rowEls.get(r);
+        if(entry)syncRow(r,entry);
+      }
+    }
     let complete=0,ready=0;
     for(const r of run.rows){
       if(r.status==="saved")complete++;
       if(r.status==="ready")ready++;
-      const details=el(panel,"details"),header=el(details,"summary");
-      el(header,"span",r.title);el(header,"code",r.name);
-      el(header,"b",t(...messages[r.status]),r.status);
-      if(r.options!==run.cfg){
-        const o=r.options;
-        el(details,"p",t("本行参数","Line override")+"　"+(o.surface==="fft"?"FFT":t("沿地形","Drape"))+"　"+o.dist+" m　α "+o.alpha);
-      }
-      if(r.reason||r.warning)el(details,"div",r.reason||r.warning,"batchWarning");
-      if(r.columns)el(details,"p",r.columns+"　"+r.count+t(" 行"," rows"));
-      if(r.sample)el(details,"pre",r.sample);
-      if(r.path){el(details,"p",r.path);el(details,"code","SHA-256 "+r.sha256)}
     }
-    if(run.rows.length)panel.firstElementChild.open=true;
+    const elapsed=run.elapsedMs?("　"+(run.elapsedMs/1000).toFixed(run.elapsedMs>=10000?1:2)+" s"):"";
+    const halt=run.haltedReason?("　"+t("已暂停：","Paused: ")+run.haltedReason):"";
     $("batchSummary").textContent=run.created+"　"+run.rows.length+t(" 项"," items")+"　"+t("通过预检 ","Ready ")+ready+
-      "　"+t("已写入 ","Saved ")+complete+"　"+t("未通过或待处理 ","Other ")+(run.rows.length-complete-ready);
-    const controls=$("batchActions");controls.replaceChildren();
+      "　"+t("已写入 ","Saved ")+complete+"　"+t("未通过或待处理 ","Other ")+(run.rows.length-complete-ready)+elapsed+halt;
+    const controls=$("batchActions");
     if(busy){
-      const cancel=mkButton(t("停止","Stop"),stop);
-      cancel.disabled=!!control?.signal.aborted;controls.append(cancel);
+      if(!stopButton||stopButton.parentNode!==controls){
+        controls.replaceChildren();
+        stopButton=mkButton(t("停止","Stop"),stop);
+        controls.append(stopButton);
+      }
+      stopButton.disabled=!!control?.signal.aborted;
     }else{
+      stopButton=null;
+      controls.replaceChildren();
       if(complete)controls.append(mkButton(t("打开输出目录","Open output folder"),()=>send("batchLocate",{}).catch(reportFailure)));
       if(run.rows.length>ready+complete)controls.append(mkButton(t("仅重试未完成项","Retry unfinished"),()=>prepare(run,true)));
       if(ready){
@@ -170,6 +268,7 @@ const GWSurveyBatch=(()=>{
   }
   function history(){
     if(!current||!active(current)){toast(t("没有本工区的批量运行记录","No batch record for this workspace"));return}
+    clearViewCache();
     const c=current.cfg;
     dialog(t("运行记录 / 批次预检","Run history / Batch review"),
       '<p id="batchSource"></p><p id="batchSummary" role="status"></p><div id="batchRows"></div><div id="batchActions" class="row"></div>',null,null,true);
@@ -245,6 +344,8 @@ const GWSurveyBatch=(()=>{
     const fields=["grav","mag"].map(k=>option(options,k,(k==="grav"?t("重力","Gravity"):t("磁力","Magnetics"))+" ("+units[k]+")",selected.includes(k)));
     const directions=isBatch?["up","down"].map(op=>option(options,op,op==="up"?t("上延","Up"):t("下延","Down"),prev?.ops?.includes(op)??true)):[];
     const lines=allLines(),lineBox=el(form,"div",null,"batchLines");
+    const liveIds=new Set(lines.map(l=>l.id));
+    for(const id of checked)if(!liveIds.has(id))checked.delete(id);
     const boxes=lines.map(l=>option(lineBox,l.id,l.lineName||l.id,prev?prev.ids.includes(l.id):isBatch?(!checked.size||checked.has(l.id)):l.id===p.id));
     const overrides=new Map();
     if(isBatch){
