@@ -3,7 +3,7 @@ const {coverageMask,gridRows,spectral,levelGrid}=require("./plane-core");
 self.onmessage=({data:{rows,cfg,grid,maskGeometry}})=>{
   try{
     if(maskGeometry){
-      self.postMessage({result:coverageMask(rows,maskGeometry,cfg.radius)});
+      self.postMessage({result:coverageMask(rows,maskGeometry,cfg.radius,Boolean(cfg.clipHull))});
       return;
     }
     cfg.diagnostic={};

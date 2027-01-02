@@ -17,8 +17,10 @@ function validPlaneRange(g){
   return [low,high];
 }
 function validatePlane(g){
-  if(g.blankMask!=null)check(typeof g.blankMask==="string"&&g.blankMask.length===g.nx*g.ny&&
+    if(g.blankMask!=null)check(typeof g.blankMask==="string"&&g.blankMask.length===g.nx*g.ny&&
     /^[01]+$/.test(g.blankMask)&&g.blankMask.includes("0"),"网格空白遮罩无效");
+    if(g.extrapMask!=null)check(typeof g.extrapMask==="string"&&g.extrapMask.length===g.nx*g.ny&&
+    /^[01]+$/.test(g.extrapMask),"网格外推遮罩无效");
   check([g.nx,g.ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096)&&
     [g.x0,g.y0,g.dx,g.dy].every(Number.isFinite)&&g.dx>0&&g.dy>0&&
     g.x0+g.dx>g.x0&&g.y0+g.dy>g.y0&&
@@ -73,7 +75,7 @@ function runPlane(data,finish){
           if(worker!==planeTask)return;
           const geometry={nx,ny,x0,y0,dx:(x1-x0)/(nx-1),dy:(y1-y0)/(ny-1)};
           const grid={...geometry,values,relax:{delta,iter:Math.abs(steps),converged:steps>0}};
-          if(cfg.radius){
+          if(cfg.radius||cfg.clipHull){
             maskWorker=new Worker("plane.bundle.js");
             maskWorker.onerror=worker.onerror;
             maskWorker.onmessage=({data:{result,error}})=>{
@@ -171,17 +173,20 @@ function planeWizard(example=false,supplied=null){
   const localStart=fields.length;
   fields.push(["最近邻点数",12],["距离指数",2],["覆盖半径 / m（0 不限）",0]);
   if(z)fields.push(["每轴分块数",16],["迭代上限",150],["相对正规残差阈值",1e-6]);
+  const hullIndex=fields.length;
+  fields.push(["外推遮罩","none",[["none","允许外推"],["hull","裁切至测点凸包"]]]);
   fieldsDialog("平面网格化　"+rows.length+" 点",fields,values=>{
     const [key,method,nx,ny,range,height,depth,damping]=values;
-    const [neighbors,power,radius,tiles,iterations,tolerance]=values.slice(localStart);
+    const [neighbors,power,radius,tiles,iterations,tolerance]=values.slice(localStart,hullIndex);
+    const clipHull=values[hullIndex]==="hull";
     check(!varying||method==="level"||method==="iterative","测点高程不同，请选择等效源曲化平");
     check(Number.isFinite(radius)&&radius>=0,"覆盖半径必须为非负数");
-    const cfg={method,nx,ny,range,height,depth,damping,neighbors,power,radius,tiles,iterations,tolerance};
+    const cfg={method,nx,ny,range,height,depth,damping,neighbors,power,radius,clipHull,tiles,iterations,tolerance};
     if(example&&!p)blankWorkspace();
     runPlane({rows,cfg},g=>({...g,key,unit:input.unit||units[key]||"原单位",name:input.name,crs:example?"本地坐标":p.mapData.crs||p.crs||"本地坐标",
       steps:[planeMethods[method]+(g.relax?"　"+g.relax.iter+" 轮，"+(g.relax.converged?"已收敛":"未收敛"):method==="local"?"　k="+Math.min(neighbors,rows.length)+"，p="+power:method==="kriging"?"　变程 "+range+" m":method==="iterative"?
         (g.iterative.matrixFree?"　无矩阵 ":"　")+g.iterative.count+" 源，"+g.iterative.step+" 轮，"+(g.iterative.converged?"已收敛":"未收敛")+"，RMSE "+g.fit.toPrecision(4):method==="level"?
-        "　z="+height+" m，源深 "+depth+" m，阻尼 "+damping+"，RMSE "+g.fit.toPrecision(4):"")+(radius?"　覆盖半径 "+radius+" m，空白 "+(g.blanks||0):"")]}));
+        "　z="+height+" m，源深 "+depth+" m，阻尼 "+damping+"，RMSE "+g.fit.toPrecision(4):"")+(radius?"　覆盖半径 "+radius+" m，空白 "+(g.blanks||0):"")+(clipHull?"　凸包遮罩（外推 "+(g.extrapolated||0)+"，内空 "+(g.gapBlanks||0)+"）":"")]}));
   },"生成网格");
   const localHint=document.createElement("p");
   localHint.textContent=document.documentElement.lang==="en"
@@ -197,7 +202,7 @@ function planeWizard(example=false,supplied=null){
     const method=$("arg1").value;
     localHint.hidden=method!=="local";coverageHint.hidden=!localHint.hidden;
     for(let i=4;i<fields.length;i++){
-      const visible=i===4?method==="kriging":i<localStart?["level","iterative"].includes(method):
+      const visible=i===hullIndex?true:i===4?method==="kriging":i<localStart?["level","iterative"].includes(method):
         i===localStart+2?true:i<localStart+2?method==="local":method==="iterative";
       $("arg"+i).parentElement.hidden=!visible;
     }
@@ -686,6 +691,7 @@ function paintPlane(ctx,g,w,h,top,power,viewport=fullPlane,box={}){
     const i=Math.round((u+(x-L)/W/zoom)*(nx-1)),j=Math.round((1-vertical-(y-T)/H/zoom)*(ny-1));
     const col=Math.round((x0-raw.x0+(x-L)/W*spanX/zoom+u*spanX)/raw.dx);
     const row=Math.round((y0-raw.y0+(1-vertical-(y-T)/H/zoom)*spanY)/raw.dy);
+    if(raw.extrapMask?.[row*raw.nx+col]==="1")return "外推区 · 超出测点凸包";
     if(raw.blankMask?.[row*raw.nx+col]==="1")return "空白区 · 搜索半径内无测点";
     return "节点 E "+fmt(raw.x0+col*raw.dx)+"　N "+fmt(raw.y0+row*raw.dy)+" m　"+raw.values[row*raw.nx+col].toPrecision(6)+" "+unit;
   };

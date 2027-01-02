@@ -279,7 +279,8 @@ def workflow(action, rows, **options):
         geometry = dict(nx=nx, ny=ny, x0=min(x), y0=min(y), dx=(max(x)-min(x))/(nx-1),
                         dy=(max(y)-min(y))/(ny-1))
         radius = options.get("radius", 0)
-        support = _node_workflow("coverage", rows, dict(**geometry, radius=radius)) if radius else {}
+        clip_hull = bool(options.get("clipHull", False))
+        support = _node_workflow("coverage", rows, dict(**geometry, radius=radius, clipHull=clip_hull)) if (radius or clip_hull) else {}
         for i, flag in enumerate(support.get("blankMask", "")):
             if flag == "1":
                 values[i] = None

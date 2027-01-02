@@ -54,32 +54,87 @@ function partitionStations(order,compare){
   build(0,n,0);
 }
 
-// The radius clips output support only. It must not change the fitted surface.
-function coverageMask(rows,{x0,y0,dx,dy,nx,ny},radius){
-  requireValid(Number.isFinite(radius)&&radius>=0,"覆盖半径必须为非负数");
-  if(!radius)return {};
-  const order=Uint32Array.from(rows,(_,i)=>i);
-  const compare=[(a,b)=>rows[a][0]-rows[b][0],(a,b)=>rows[a][1]-rows[b][1]];
-  order.sort(compare[0]);
-  partitionStations(order,compare);
-  function covered(lo,hi,axis,x,y){
-    if(lo>=hi)return false;
-    const mid=(lo+hi)>>1,r=rows[order[mid]],ex=x-r[0],ey=y-r[1],delta=axis?ey:ex;
-    if(Math.hypot(ex,ey)<=radius)return true;
-    const next=1-axis;
-    if(delta<0)return covered(lo,mid,next,x,y)||(delta>=-radius&&covered(mid+1,hi,next,x,y));
-    return covered(mid+1,hi,next,x,y)||(delta<=radius&&covered(lo,mid,next,x,y));
+// Andrew's monotone chain 2D convex hull (CCW order, collinear interior points dropped).
+function convexHull(rows){
+  const pts=rows.map(r=>[r[0],r[1]]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const uniq=[];
+  for(const pt of pts){
+    const prev=uniq.at(-1);
+    if(!prev||pt[0]!==prev[0]||pt[1]!==prev[1])uniq.push(pt);
   }
-  let blanks=0;
-  const mask=new Uint8Array(nx*ny);
-  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
-    if(!covered(0,order.length,0,x0+i*dx,y0+j*dy)){mask[j*nx+i]=1;blanks++;}
+  const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  if(uniq.length<=2)return uniq;
+  const lower=[];
+  for(const p of uniq){
+    while(lower.length>=2&&cross(lower[lower.length-2],lower[lower.length-1],p)<=0)lower.pop();
+    lower.push(p);
   }
-  requireValid(blanks<mask.length,"覆盖半径内没有可用网格节点");
-  return blanks?{radius,blanks,blankMask:mask.join("")}:{radius};
+  const upper=[];
+  for(let i=uniq.length-1;i>=0;i--){
+    const p=uniq[i];
+    while(upper.length>=2&&cross(upper[upper.length-2],upper[upper.length-1],p)<=0)upper.pop();
+    upper.push(p);
+  }
+  lower.pop();upper.pop();
+  return lower.concat(upper);
 }
-function clipCoverage(rows,g,radius=0){
-  Object.assign(g,coverageMask(rows,g,radius));
+function pointInConvexHull(x,y,hull,eps=0){
+  const m=hull.length;
+  if(m<3)return false;
+  for(let i=0;i<m;i++){
+    const a=hull[i],b=hull[(i+1)%m];
+    const ex=b[0]-a[0],ey=b[1]-a[1],len=Math.hypot(ex,ey)||1;
+    // Signed distance to left side of CCW edge (negative => strictly outside).
+    if((ex*(y-a[1])-ey*(x-a[0]))/len<-eps)return false;
+  }
+  return true;
+}
+// The radius and convex-hull masks clip output support only. They do not change the fitted surface.
+function coverageMask(rows,{x0,y0,dx,dy,nx,ny},radius=0,clipHull=false){
+  requireValid(Number.isFinite(radius)&&radius>=0,"覆盖半径必须为非负数");
+  if(!radius&&!clipHull)return {};
+  const hull=clipHull?convexHull(rows):null;
+  const eps=clipHull?1e-9*Math.max(dx*(nx-1),dy*(ny-1),1):0;
+  let covered=()=>true;
+  if(radius){
+    const order=Uint32Array.from(rows,(_,i)=>i);
+    const compare=[(a,b)=>rows[a][0]-rows[b][0],(a,b)=>rows[a][1]-rows[b][1]];
+    order.sort(compare[0]);
+    partitionStations(order,compare);
+    const visit=(lo,hi,axis,x,y)=>{
+      if(lo>=hi)return false;
+      const mid=(lo+hi)>>1,r=rows[order[mid]],ex=x-r[0],ey=y-r[1],delta=axis?ey:ex;
+      if(Math.hypot(ex,ey)<=radius)return true;
+      const next=1-axis;
+      if(delta<0)return visit(lo,mid,next,x,y)||(delta>=-radius&&visit(mid+1,hi,next,x,y));
+      return visit(mid+1,hi,next,x,y)||(delta<=radius&&visit(lo,mid,next,x,y));
+    };
+    covered=(x,y)=>visit(0,order.length,0,x,y);
+  }
+  let blanks=0,extrapolated=0,gapBlanks=0;
+  const mask=new Uint8Array(nx*ny);
+  const extrap=clipHull?new Uint8Array(nx*ny):null;
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    const k=j*nx+i,x=x0+i*dx,y=y0+j*dy;
+    const outHull=clipHull&&!pointInConvexHull(x,y,hull,eps);
+    const outRad=radius>0&&!covered(x,y);
+    if(outHull){extrap[k]=1;extrapolated++;}
+    if(outHull||outRad){
+      mask[k]=1;blanks++;
+      if(!outHull&&outRad)gapBlanks++;
+    }
+  }
+  requireValid(blanks<mask.length,"遮罩后没有可用网格节点");
+  const maskMode=radius&&clipHull?"both":clipHull?"hull":"radius";
+  return {
+    ...(radius?{radius}:{}),
+    ...(clipHull?{clipHull:true,extrapolated,gapBlanks,...(extrapolated?{extrapMask:extrap.join("")}:{})}:{}),
+    ...(blanks?{blanks,blankMask:mask.join("")}:{}),
+    maskMode
+  };
+}
+function clipCoverage(rows,g,radius=0,clipHull=false){
+  Object.assign(g,coverageMask(rows,g,radius,clipHull));
   if(g.blankMask)for(let i=0;i<g.values.length;i++)if(g.blankMask[i]==="1")g.values[i]=0;
   return g;
 }
@@ -214,9 +269,24 @@ function curvature(rows,nx,ny){
 }
 function gridRows(rows,cfg,geometryOnly=false){
   const g=interpolateGrid(rows,cfg,geometryOnly);
-  return geometryOnly||cfg.method==="local"?g:clipCoverage(rows,g,cfg.radius);
+  if(geometryOnly)return g;
+  if(cfg.method==="local"){
+    if(!cfg.clipHull)return g;
+    const extra=coverageMask(rows,g,0,true);
+    let blanks=0,gapBlanks=0;
+    const total=g.values.length,merged=new Uint8Array(total);
+    for(let i=0;i<total;i++){
+      const outH=extra.extrapMask?.[i]==="1";
+      const outR=g.blankMask?.[i]==="1";
+      if(outH||outR){merged[i]=1;blanks++;g.values[i]=0;}
+      if(!outH&&outR)gapBlanks++;
+    }
+    requireValid(blanks<total,"遮罩后没有可用网格节点");
+    return Object.assign(g,extra,{blanks,gapBlanks,...(blanks?{blankMask:merged.join("")}:{}),maskMode:cfg.radius?"both":"hull"});
+  }
+  return clipCoverage(rows,g,cfg.radius,Boolean(cfg.clipHull));
 }
-function interpolateGrid(rows,{nx,ny,method,range,neighbors=12,power=2,radius=0},geometryOnly){
+function interpolateGrid(rows,{nx,ny,method,range,neighbors=12,power=2,radius=0,clipHull=false},geometryOnly){
   requireValid([nx,ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096),"网格每轴需 4–4096 个节点");
   if(method==="bidirN"||method==="bidirE")return bidirectional(rows,nx,ny,method==="bidirN");
   if(method==="curvature")return curvature(rows,nx,ny);
@@ -470,7 +540,7 @@ function iterativeLevel(rows,cfg,shape,kernel,mean){
   return shape;
 }
 function levelGrid(rows,cfg){
-  return clipCoverage(rows,fitLevelGrid(rows,cfg),cfg.radius);
+  return clipCoverage(rows,fitLevelGrid(rows,cfg),cfg.radius,Boolean(cfg.clipHull));
 }
 function fitLevelGrid(rows,cfg){
   const {depth,height,damping,nx,ny}=cfg,n=rows.length;
@@ -626,4 +696,4 @@ function contactDepth({nx,ny,x0,y0,dx,dy},tilt,strength,{threshold,spacing,range
   requireValid(rows.length,"没有找到完整的 ±45° 配对，请检查化极、信号强度和搜索范围");
   return {threshold,spacing,range,rows};
 }
-module.exports={coverageMask,gridRows,spectral,levelGrid,eulerWindows,contactDepth};
+module.exports={coverageMask,convexHull,pointInConvexHull,gridRows,spectral,levelGrid,eulerWindows,contactDepth};
