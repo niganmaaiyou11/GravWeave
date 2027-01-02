@@ -954,6 +954,7 @@ function adopt(){
   const run=inversion;
   check(run&&run.source===p,"请先对当前方案运行反演");
   finishProfileFit(run,"stopped");
+  const datSnapshot=GWInversionDat.profileSnapshot(run);
   $("reference").click();
   change(q=>{
     q.snapshots.push({name:"反演前　"+(p.snapshots.length+1),bodies:q.bodies,field:q.field,kind:q.kind,
@@ -961,7 +962,8 @@ function adopt(){
     q.bodies=clone(run.bodies);
     const record=q.inversionLog?.find(r=>r.id===run.recordId);
     if(record)record.adopted=true;
-    q.records=[...(q.records||[]),{field:run.field,history:run.history}];
+    const records=(q.records||[]).map(({datSnapshot,...summary})=>summary);
+    q.records=[...records,{field:run.field,history:run.history,datSnapshot}];
   },"已采纳反演结果");
   inversion=null;switchView("profile");
 }
@@ -2548,6 +2550,10 @@ function initializeWorkbench(){
   }
   const actions=document.createElement("div");actions.className="row monitorButtons";
   for(const id of ["inversion.parameters.fit","inversion.iteration.pause","inversion.iteration.stop","inversion.iteration.adopt"])actions.append(GWCommandUI.button(id));
+  actions.append(mkButton("DAT",()=>{
+    check(!inversion||inversion.done||inversion.paused,"请暂停迭代或等待反演结束");
+    GWInversionDat.open(inversion?.source===p?"pending":"adopted");
+  }));
   auxViews.monitor.append(actions);
   libs.setup($("dock"),{profile:$("profilePane"),...auxViews},GWWorkspaceView.attach);
   if(initialSettings)translateAppChrome(initialSettings.lang);

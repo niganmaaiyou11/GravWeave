@@ -143,6 +143,7 @@ const GWCommandUI=(()=>{
     "inversion.iteration.stop": ()=>{finishProfileFit(inversion,"stopped");redrawAux();},
     "inversion.iteration.adopt": ()=>adopt(),
     "inversion.results.history": ()=>inversionHistory(),
+    "inversion.results.dat": ()=>GWInversionDat.open(),
     "inversion.results.imaging": ()=>imageDiagnostics(),
     "inversion.results.stats": ()=>toggleSheet("stats",true),
     "inversion.results.view": ()=>{view="res";switchView("profile");refresh();},

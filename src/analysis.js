@@ -706,7 +706,8 @@ function initImaging(el){
   ]),"plus");
   const output=mkButton("导出 ▾",()=>{
     const r=p.imaging;check(r,"请先完成成像");
-    const list=[item("体元 CSV",exportCells),item("逐点拟合 CSV",()=>imageCsv("fit"))];
+    const list=[item(document.documentElement.lang==="en"?"Inversion DAT":"反演结果 DAT",()=>GWInversionDat.open("image")),
+      item("体元 CSV",exportCells),item("逐点拟合 CSV",()=>imageCsv("fit"))];
     if(r.diagnostics){
       list.push(item("迭代记录 CSV",()=>imageCsv("trace")));
       if(r.cfg.choose==="morozov")list.push(item("偏差准则 CSV",()=>imageCsv("morozov")));

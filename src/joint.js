@@ -354,6 +354,7 @@ const GWJoint=(()=>{
    d.querySelector("section").append(choose);
    const names=["无约束","零权重","候选","双倍权重软约束"];
    const exportButton=action(d,"导出记录 JSON",()=>download("comparison.json",new Blob([JSON.stringify(runs[+choose.value],null,2)])));
+   action(d,"导出 DAT",()=>GWInversionDat.open("joint-"+choose.value));
    let serial=0;
    const rerun=action(d,"复用参数",async()=>{
      const rec=runs[+choose.value];

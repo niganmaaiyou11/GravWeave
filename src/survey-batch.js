@@ -205,6 +205,7 @@ const GWSurveyBatch=(()=>{
         form.append(toAction(t("反演体元 CSV","Inversion cells CSV"),exportCells),toAction(t("成像剖面 PNG","Imaging PNG"),imagePng));
       }
       if(type==="models"){
+        form.append(GWCommandUI.button("inversion.results.dat"));
         form.append(toAction(view==="grid"?t("全剖面 DAT","Profile grid DAT"):t("正演测点 DAT","Forward stations DAT"),()=>save("dat")),
           toAction(t("正演地形线 CSV","Forward profile CSV"),()=>save("csv")));
         if(keys().some(k=>profile.delta[k]))form.append(toAction(t("残差 CSV","Residuals CSV"),()=>save("csv",true)));

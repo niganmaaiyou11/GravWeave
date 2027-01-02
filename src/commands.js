@@ -195,6 +195,7 @@ const GWCommands=(()=>{
     ["inversion.iteration.stop","停止迭代","Stop iterations","","","","",""],
     ["inversion.iteration.adopt","采纳结果","Adopt result","","","","",""],
     ["inversion.results.history","反演运行历史","Inversion history","","","运行记录 history RMSE","",""],
+    ["inversion.results.dat","导出反演结果 DAT","Export inversion DAT","","","物性 体元 预测 残差 inversion residual model","",""],
     ["inversion.results.imaging","成像诊断","Imaging diagnostics","","","","",""],
     ["inversion.results.stats","残差统计","Residual statistics","","","","",""],
     ["inversion.results.view","残差视图","Residual plot","","","","",""],
