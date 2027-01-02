@@ -374,6 +374,12 @@ function branchActions(key,c,children,i=c?.index){
     }));
   }
   if(step)action(tr("删除步骤","Delete step"),()=>mutateBranch(i,true));
+  if(step){
+    const prevIdx=(()=>{for(let j=i-1;j>=0;j--)if(p.pipeline[j].key===key)return j;return -1})();
+    const nextIdx=(()=>{for(let j=i+1;j<p.pipeline.length;j++)if(p.pipeline[j].key===key)return j;return -1})();
+    if(nextIdx>=0)action(tr("下移预览","Move down"),()=>previewReorder(key,i,nextIdx));
+    if(prevIdx>=0)action(tr("上移预览","Move up"),()=>previewReorder(key,i,prevIdx));
+  }
   if(step?.op==="down"&&c)action(tr("阻尼对照","Damping comparison"),()=>compareDamping(key,c));
   if(c&&["up","down"].includes(step?.op)){
     if(step.surface==="drape")action(tr("源深与阻尼","Depth and damping"),()=>scanDrapedCurve(key,c));
@@ -1220,6 +1226,57 @@ function toggleSheet(which,force=false){
   if(!$("drawer").hidden)renderSheet();
 }
 let filter="",sortOrder=1;
+function curveDiffStats(a,b){
+  if(!a||!b||a.unit!==b.unit||!a.rows?.length||!b.rows?.length)return null;
+  if(a.rows.length!==b.rows.length)return {aligned:false};
+  let maxDiff=0,sumSq=0;
+  for(let i=0;i<a.rows.length;i++){
+    if(Math.abs(a.rows[i][0]-b.rows[i][0])>1e-9)return {aligned:false};
+    const d=Math.abs(a.rows[i][1]-b.rows[i][1]);
+    if(d>maxDiff)maxDiff=d;
+    sumSq+=d*d;
+  }
+  return {aligned:true,maxDiff,rmsDiff:Math.sqrt(sumSq/a.rows.length),peakA:Math.max(...a.rows.map(r=>Math.abs(r[1]))),peakB:Math.max(...b.rows.map(r=>Math.abs(r[1])))};
+}
+function previewReorder(key,fromIndex,toIndex){
+  const en=document.documentElement.lang==="en",tr=(zh,english)=>en?english:zh;
+  const origin=p,nextPipe=p.pipeline.slice();
+  [nextPipe[fromIndex],nextPipe[toIndex]]=[nextPipe[toIndex],nextPipe[fromIndex]];
+  const candidate={...p,pipeline:nextPipe};
+  let afterAll;
+  const show=()=>{
+    check(p===origin,tr("测线已变化，请重新打开","Line changed. Reopen preview."));
+    const before=processed[key],after=afterAll[key];
+    const orderText=pipe=>pipe.map((s,idx)=>s.key===key?("#"+(idx+1)+" "+curveLabel({index:idx,step:s})+(s.enabled?"":" ["+tr("已旁路","off")+"]")):null).filter(Boolean).join(" → ");
+    const stats=curveDiffStats(before,after);
+    const same=before.unit===after.unit;
+    dialog(tr("重排步骤 · 前后差异预览","Reorder step · Diff preview"),
+      '<p id="reorderOrder"></p><div id="reorderChart" class="pastChart"></div><p id="reorderStats"></p>',
+      tr("确认重排","Apply reorder"),()=>{
+        check(p===origin,tr("测线已变化，请重新打开","Line changed. Reopen preview."));
+        change(q=>{q.pipeline=nextPipe;},tr("重排处理步骤","Reordered pipeline step"));
+        showProcessingResults();
+      },true);
+    $("reorderOrder").textContent=tr("原顺序：","Before: ")+orderText(origin.pipeline)+"\n"+tr("新顺序：","After:  ")+orderText(nextPipe);
+    const lo=Math.min(before.rows[0][0],after.rows[0][0]),hi=Math.max(before.rows.at(-1)[0],after.rows.at(-1)[0]);
+    const image=document.createElement("img");image.alt=tr("重排前后曲线对照","Before and after reorder plot");
+    image.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(vector("profile",{model:false,isolated:true,channel:key,
+      curveSet:{main:{...after,step:{displayName:tr("重排后","After"),op:"after"}},others:same?[{...before,step:{displayName:tr("重排前","Before"),op:"before"}}]:[]},
+      distanceRange:[lo,hi],lines:true,trim:true,width:860,rowHeight:300}));
+    $("reorderChart").replaceChildren(image);
+    $("reorderStats").textContent=!same
+      ?tr("单位变化：","Unit changed: ")+before.unit+" → "+after.unit+tr("（未直接计算差值）"," (difference skipped)")
+      :stats?.aligned
+        ?tr("最大绝对差 ","Max |Δ| ")+stats.maxDiff.toPrecision(4)+" "+after.unit+"　RMS 差 "+stats.rmsDiff.toPrecision(4)+" "+after.unit+"　峰值 "+stats.peakA.toPrecision(4)+" → "+stats.peakB.toPrecision(4)+" "+after.unit
+        :tr("测点数量或里程不一致（","Station grid differs (")+before.rows.length+" → "+after.rows.length+tr("），未直接计算逐点差值。",").");
+  };
+  try{
+    prepareLine(()=>{afterAll=processData(candidate);return afterAll},show);
+  }catch(e){
+    dialog(tr("无法重排步骤","Cannot reorder step"),"",null);
+    $("dialogBody").textContent=tr("新顺序会导致输入引用冲突或参数无效：","New order violates curve dependencies or parameters: ")+e.message;
+  }
+}
 function showProfileHistory(key){
   const list=p.profileHistory[key],field=processed[key],line=p;
   dialog(seriesNames[key]+" · 历史结果",'<label>归档时间及原因<select id="pastVersion"></select></label><div id="pastChart" class="pastChart"></div><p id="pastNote"></p>',null,null,true);
@@ -1237,8 +1294,12 @@ function showProfileHistory(key){
       curveSet:{main:old,others:same?[current]:[]},distanceRange:[lo,hi],lines:true,trim:true,width:860,rowHeight:320}));
     chart.replaceChildren(image);
     const inputs=item.steps.map((step,i)=>curveLabel({step,index:i})).join(" → ");
+    const stats=curveDiffStats(old,field);
+    const diffText=stats?.aligned?"　最大 |Δ| "+stats.maxDiff.toPrecision(4)+" "+unit+"　RMS 差 "+stats.rmsDiff.toPrecision(4)+" "+unit:"";
+    const curHash=line.obs[key]?.source?.sha256;
+    const hashWarn=item.sourceHash&&curHash&&item.sourceHash!==curHash?"　提示：该历史快照来自不同原始文件，共享工区前请核对或删除。":"";
     $("pastNote").textContent="历史结果仅供对照，不参与当前计算。"+(same?"仅按里程对照，观测面可能不同。":"单位不同，未叠加当前结果。")+
-      "　"+rows.length+" 点 · "+unit+"　"+inputs+"　原文件摘要 "+(item.sourceHash||"未记录");
+      "　"+rows.length+" 点 · "+unit+diffText+"　"+inputs+"　原文件摘要 "+(item.sourceHash||"未记录")+hashWarn;
   }
   pick.onchange=render;render();
   $("actions").prepend(mkButton("导出历史 DAT",()=>{
@@ -1259,6 +1320,19 @@ function showProfileHistory(key){
       change(q=>q.pipeline.push(...steps),"从历史参数重算");
       $("dialog").close();showProcessingResults();
     });
+  }),mkButton("删除此版本",()=>{
+    check(p===line,"测线已变化，请重新打开历史");
+    const idx=Number(pick.value);
+    if(!confirm("仅删除当前选中的这一条历史结果？"))return;
+    change(q=>{
+      const nextList=(q.profileHistory?.[key]||[]).filter((_,j)=>j!==idx);
+      q.profileHistory={...q.profileHistory};
+      if(nextList.length)q.profileHistory[key]=nextList;
+      else delete q.profileHistory[key];
+      if(!Object.keys(q.profileHistory).length)delete q.profileHistory;
+    },"删除单条曲线历史");
+    $("dialog").close();
+    if(p.profileHistory?.[key]?.length)showProfileHistory(key);
   }),mkButton("清空历史",()=>{
     if(!confirm("清空本通道历史结果？当前处理链保持不变。"))return;
     change(q=>{q.profileHistory={...q.profileHistory};delete q.profileHistory[key]},"清空曲线历史");
