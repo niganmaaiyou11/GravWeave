@@ -70,6 +70,74 @@ const GWTrace=(()=>{
    return {depth:t=>{const a=segments.find(l=>t>=l.t)||segments.at(-1);return a.d+(t-a.t)*a.v/2000},
      time:d=>{const a=segments.find(l=>d>=l.d)||segments.at(-1);return a.t+(d-a.d)*2000/a.v}};
  }
+ // Non-constant vertical datum conversion (m, positive upward).
+ // Supports: constant, linear (slope wrt origin), table ("x1:z1, x2:z2, ..."), and SEG-Y trace header fields.
+ function parseDatumTable(text){
+   if(typeof text!=="string"||!text.trim())throw Error("分段基准表不能为空，格式：里程:高程, ...");
+   const pts=text.split(/[,;，；\n]+/).map(s=>s.trim()).filter(Boolean).map(pair=>{
+     const parts=pair.split(/[:\s]+/).filter(Boolean);
+     if(parts.length!==2)throw Error("分段基准表格式无效，请使用 里程:高程");
+     const x=Number(parts[0]),z=Number(parts[1]);
+     if(!Number.isFinite(x+z))throw Error("分段基准表含非有限数值");
+     return [x,z];
+   });
+   if(pts.length<2)throw Error("分段基准表至少需要两个控制点");
+   for(let i=1;i<pts.length;i++)if(pts[i][0]<=pts[i-1][0])throw Error("分段基准表里程须严格递增");
+   return pts;
+ }
+ function datumStaticShift(zDatum,zRef,vRep){
+   if(!Number.isFinite(zDatum+zRef+vRep)||!(vRep>0))throw Error("静校正参数无效：替代速度须为正");
+   return 2000*(zDatum-zRef)/vRep;
+ }
+ const headerDatumFields=["recDatum","srcDatum","recElev","srcElev","avgElev"];
+ function datumSurface(mode="constant",base=0,extra={}){
+   const kind=mode||"constant";
+   if(kind==="constant"){
+     const z0=Number(base);
+     if(!Number.isFinite(z0))throw Error("基准高程无效");
+     return {mode:kind,at:()=>z0,describe:()=>z0.toFixed(2)+" m"};
+   }
+   if(kind==="linear"){
+     const z0=Number(base),slope=Number(extra.slope??0),x0=Number(extra.origin??0);
+     if(!Number.isFinite(z0+slope+x0))throw Error("线性基准参数无效");
+     return {
+       mode:kind,
+       at:x=>{if(!Number.isFinite(x))throw Error("测线里程无效");return z0+slope*(x-x0)},
+       describe:()=>"线性 "+z0.toFixed(2)+" + "+slope+"·(x-"+x0+") m"
+     };
+   }
+   if(kind==="table"){
+     const pts=Array.isArray(extra.points)?extra.points:parseDatumTable(extra.table);
+     const lo=pts[0][0],hi=pts.at(-1)[0];
+     return {
+       mode:kind,lo,hi,points:pts,
+       at:x=>{
+         if(!Number.isFinite(x)||x<lo||x>hi)return NaN;
+         let a=0,b=pts.length-1;
+         while(b-a>1){const m=(a+b)>>1;if(pts[m][0]<=x)a=m;else b=m}
+         const [x0,z0]=pts[a],[x1,z1]=pts[b];
+         return z0+(z1-z0)*(x-x0)/(x1-x0);
+       },
+       describe:()=>"分段表 "+pts.length+" 点 ["+lo+"–"+hi+" m]"
+     };
+   }
+   if(kind==="header"){
+     const field=extra.field||"recDatum";
+     if(!headerDatumFields.includes(field))throw Error("不支持的道头基准字段："+field);
+     if(extra.measurement===2)throw Error("英尺单位的道头高程请先换算为米或改用分段基准表");
+     return {
+       mode:kind,field,
+       at:(_x,row)=>{
+         if(!row)throw Error("缺少道头记录，无法读取基准高程");
+         const val=field==="avgElev"?0.5*(Number(row.recElev)+Number(row.srcElev)):Number(row[field]);
+         if(!Number.isFinite(val))throw Error("道头基准字段 "+field+" 缺失或无效");
+         return val;
+       },
+       describe:()=>"道头 "+field+" (m)"
+     };
+   }
+   throw Error("未知基准模式："+kind);
+ }
  function at(x,i){
    if(!Number.isFinite(i)||i<0||i>x.length-1)return NaN;
    const j=Math.floor(i);
@@ -88,6 +156,6 @@ const GWTrace=(()=>{
    }
    return best;
  }
- return {process,spectrum,velocity,at,snap};
+ return {process,spectrum,velocity,datumSurface,parseDatumTable,datumStaticShift,headerDatumFields,at,snap};
 })();
 if(typeof module!=="undefined")module.exports=GWTrace;

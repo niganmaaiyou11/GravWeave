@@ -36,7 +36,7 @@ const GWSeismic=(()=>{
      c.clearRect(0,0,canvas.width,canvas.height);
      q("output").textContent="";
      if(!row){q("output").textContent=t("道序无效","Invalid trace");return}
-     const names=["id","shot","channel","cdp","offset","scalar","x","y","units","delay","n","interval","inline","crossline"];
+     const names=["id","shot","channel","cdp","offset","scalar","x","y","units","delay","n","interval","inline","crossline","elevScalar","recElev","srcElev","recDatum","srcDatum"];
      const start=Math.max(0,k-4);
      q("table").innerHTML="<tr><th>#</th>"+names.map(n=>"<th>"+n+"</th>").join("")+"</tr>"+
        index.traces.slice(start,start+10).map((r,j)=>'<tr data-k="'+(start+j)+'" class="'+(start+j===k?"active":"")+'"><td>'+(start+j+1)+'</td>'+names.map(n=>"<td>"+r[n]+"</td>").join("")+"</tr>").join("");
@@ -69,7 +69,7 @@ const GWSeismic=(()=>{
    q("[data-next]").onclick=()=>{trace.stepUp();show()};
    function display(){
      const a=index;
-     status.textContent=[a.warning,a.file.name,a.le?"LE":"BE","Rev "+(a.rev>>8),"Format "+a.format,
+     status.textContent=[a.warning,a.file.name,a.le?"LE":"BE","Rev "+((a.rev>>8)+((a.rev&255)?"."+(a.rev&255):"")),"Format "+a.format+(GWSegy.formatNames?.[a.format]?" ("+GWSegy.formatNames[a.format]+")":""),
        a.traces.length+t(" 道"," traces"),"ns "+a.ns+" → "+a.min+"–"+a.max,"Δt "+a.dt+" µs",
        t("道头冲突 ","Header conflicts ")+a.conflicts].join("　");
      for(const input of [trace,first,last])input.max=a.traces.length;

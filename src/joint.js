@@ -19,7 +19,8 @@ const GWJoint=(()=>{
    }
    const reg=core.align(c.index,c.state,p,c.channels,cfg);
    const identity=JSON.stringify([cfg,p.id,p.lineName,p.crs,p.east,p.north,p.verticalDatum,p.field,p.height,p.kind,p.terrain,c.channels,
-     c.state.changes,c.state.points,c.state.options?.model,c.state.options?.velocity,c.state.options?.gradient,c.state.options?.layers,c.state.options?.datum]);
+     c.state.changes,c.state.points,c.state.options?.model,c.state.options?.velocity,c.state.options?.gradient,c.state.options?.layers,c.state.options?.datum,
+     c.state.options?.datumMode,c.state.options?.datumSlope,c.state.options?.datumTable,c.state.options?.datumHeader,c.state.options?.origin]);
    return {...c,cfg,reg,identity};
  }
  async function digest(s){
@@ -86,7 +87,8 @@ const GWJoint=(()=>{
    const cache=new Map(),keys=Object.keys(channels);
    const xAt=x=>lo+(hi-lo)*(x-105)/980;
    const row=k=>GWTraceIO.edited(index,k,state.changes||[]);
-   const convert=t=>r.model?r.datum-r.model.depth(t):t;
+   const datumFor=(x,k)=>r.datumAt?r.datumAt(x,k):r.datum;
+   const convert=(t,k)=>r.model?datumFor(r.km[k],k)-r.model.depth(t):t;
    const finish=a=>a.delay+(a.n-1)*a.interval/1000;
    async function render(){
      const id=++version;
@@ -101,13 +103,13 @@ const GWJoint=(()=>{
          if(cache.size>=256)cache.delete(cache.keys().next().value);
          cache.set(k,v);
        }
-       const v=cache.get(k);columns.push({v,a});
+       const v=cache.get(k);columns.push({k,x:r.km[k],v,a});
        start=Math.min(start,a.delay);end=Math.max(end,finish(a));
        for(const y of v)scale=Math.max(scale,Math.abs(y));
      }
      if(end<=start)throw Error("地震时窗不足");
      const ctx=chart(d);
-     ctx.fillText(p.lineName+"　"+index.file.name+"　"+summary(r),15,21,1160);
+     ctx.fillText(p.lineName+"　"+index.file.name+"　"+summary(r)+(r.datumDesc&&r.datumMode!=="constant"?"　"+r.datumDesc:""),15,21,1160);
      const h=240/keys.length;
      keys.forEach((key,i)=>{
        const top=35+h*i,rows=channels[key],color=key==="grav"?"#b43b2a":"#205b86";
@@ -123,13 +125,18 @@ const GWJoint=(()=>{
        v.forEach((a,j)=>ctx.lineTo(105+j,top+5+(h-22)*(max===min?.5:(max-a)/(max-min))));ctx.stroke();
      });
      const top=291,H=340;
-     let z0=convert(start),z1=convert(end);
+     let z0=-Infinity,z1=Infinity;
+     if(r.model){
+       z0=Math.max(...columns.map(col=>convert(start,col.k)));
+       z1=Math.min(...columns.map(col=>convert(end,col.k)));
+     }else{z0=start;z1=end;}
      if(models)for(const b of p.bodies)if(b.active)for(const [,z] of b.points){z0=Math.max(z0,z);z1=Math.min(z1,z)}
      if(!Number.isFinite(z0+z1)||z0===z1)throw Error("速度模型无效");
      const Y=z=>top+(z-z0)*H/(z1-z0),image=ctx.createImageData(count,H);
      for(let j=0;j<H;j++){
-       const z=z0+(z1-z0)*j/(H-1),t=r.model?r.model.time(r.datum-z):z;
-       columns.forEach(({a,v},i)=>{
+       const z=z0+(z1-z0)*j/(H-1);
+       columns.forEach(({k,x:cx,a,v},i)=>{
+         const t=r.model?r.model.time(datumFor(cx,k)-z):z;
          const y=GWTrace.at(v,(t-a.delay)*1000/a.interval)/(scale||1);
          if(!Number.isFinite(y))return;
          const m=Math.abs(y),q=(j*count+i)*4;
@@ -149,7 +156,7 @@ const GWJoint=(()=>{
        ctx.strokeStyle="#19354b";ctx.beginPath();for(const [x,z] of b.points)ctx.lineTo(X(x),Y(z));ctx.closePath();ctx.stroke();
      }
      for(const pt of r.points){
-       ctx.fillStyle=pt.kind==="断层"?"#d37a00":"#007b61";ctx.fillRect(X(pt.x)-3,Y(convert(pt.t))-3,6,6);
+       ctx.fillStyle=pt.kind==="断层"?"#d37a00":"#007b61";ctx.fillRect(X(pt.x)-3,Y(convert(pt.t,pt.k))-3,6,6);
      }
      ctx.restore();
      ctx.fillStyle="#1d1f21";for(let i=0;i<=8;i++)ctx.fillText((lo+(hi-lo)*i/8).toFixed(1),88+980*i/8,654);
@@ -163,7 +170,7 @@ const GWJoint=(()=>{
        const k=r.nearest(x),a=row(k);
        const y=(e.clientY-rect.top)*720/rect.height;
        const z=z0+(y-top)*(z1-z0)/H;
-       const t=r.model?r.model.time(r.datum-z):z;
+       const t=r.model?r.model.time(datumFor(r.km[k],k)-z):z;
        const renderValue=detail=>{
          if(ticket!==readId||id!==version||!d.open)return;
          out.textContent="里程 "+x.toFixed(2)+" m　道序 "+(k+1)+"　CDP "+a.cdp+detail+"　"+keys.map(key=>core.interpolate(channels[key],x).toPrecision(5)+(key==="grav"?" mGal":" nT")).join("　");
@@ -243,7 +250,7 @@ const GWJoint=(()=>{
    const d=modal("反演前检查"),{grid,cfg}=job,opts=c.state.options;
    d.querySelector("canvas").hidden=true;
    const picked=grid.cells.filter(a=>a.weight).length;
-   d.querySelector("p").textContent=summary(c.reg)+"　层位 "+c.cfg.segment+"　"+c.cfg.datum+"　"+opts.model+" / "+opts.velocity+" m/s　基准高程 "+opts.datum+" m　格宽 "+grid.dx.toFixed(2)+" m　已约束 "+picked+" / "+grid.cells.length+" 格　断层边界 "+grid.breaks.join(",")+"　"+(c.cfg.version||c.state.provenance?.updated||c.index.hash.slice(0,12));
+   d.querySelector("p").textContent=summary(c.reg)+"　层位 "+c.cfg.segment+"　"+c.cfg.datum+"　"+opts.model+" / "+opts.velocity+" m/s　基准 "+c.reg.datumDesc+"　格宽 "+grid.dx.toFixed(2)+" m　已约束 "+picked+" / "+grid.cells.length+" 格　断层边界 "+grid.breaks.join(",")+"　"+(c.cfg.version||c.state.provenance?.updated||c.index.hash.slice(0,12));
    d.querySelector("article").innerHTML="<table><tr><th>里程 m</th><th>高程 m</th><th>权重系数</th><th>断层</th></tr>"+grid.cells.map(a=>"<tr><td>"+a.x.toFixed(2)+"</td><td>"+(a.z?.toFixed(2)??"未约束")+"</td><td>"+a.weight.toFixed(2)+"</td><td>"+(a.fault?"是":"")+"</td></tr>").join("")+"</table>";
    let worker;d.addEventListener("close",()=>worker?.terminate());
    action(d,"运行四组对照",async b=>{
@@ -413,8 +420,9 @@ const GWJoint=(()=>{
      const x=x0+(i+.5)*dx;
      if(!inside(x))continue;
      const k=reg.nearest(x),r=GWTraceIO.edited(index,k,state.changes||[]),v=await GWSegy.samples(index,k);
+     const dElev=reg.datumAt?reg.datumAt(reg.km[k],k):reg.datum;
      for(let j=0;j<nz;j++){
-       const t=reg.model.time(reg.datum-top+(j+.5)*dz);
+       const t=reg.model.time(dElev-top+(j+.5)*dz);
        const y=GWTrace.at(v,(t-r.delay)*1000/r.interval),a=i+j*nx;
        if(!Number.isFinite(y)||excluded(cfg,a))continue;
        arrays[0][a]=y;arrays[3][a]=1;sum+=y*y;count++;

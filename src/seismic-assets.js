@@ -1,7 +1,7 @@
 "use strict";
 const GWAssets=(()=>{
  const linked=new Map();
- const columns="pos n interval id shot channel cdp offset scalar x y units delay cdpX cdpY inline crossline".split(" ");
+ const columns="pos n interval id shot channel cdp offset scalar x y units delay cdpX cdpY inline crossline elevScalar recElev srcElev recDatum srcDatum".split(" ");
  const packIndex=index=>index.traces.map(r=>columns.map(k=>r[k]));
  function unpackIndex(rows){
    if(!Array.isArray(rows)||rows.length>150000)throw Error("缓存道数超限");
@@ -51,7 +51,7 @@ const GWAssets=(()=>{
    let index,warning="";
    if(type==="SEG-Y"){
      const head=new DataView(await file.slice(3224,3226).arrayBuffer());
-     const le=endian==="little"||endian==="auto"&&![1,2,3,5,8].includes(head.getUint16(0));
+     const le=endian==="little"||endian==="auto"&&![1,2,3,5,6,7,8,9,10,11,12,15,16].includes(head.getUint16(0));
      const key=hash+(le?"l":"b");
      try{
        const data=await send("indexGet",{key});

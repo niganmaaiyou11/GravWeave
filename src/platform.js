@@ -1269,8 +1269,9 @@ function showProfileHistory(key){
 function seismicStationPanel({index,state,reg},canvas,note){
   let generation=0,readId=0,bytes=0;
   const cache=new Map(),header=k=>GWTraceIO.edited(index,k,state.changes||[]);
-  const ordinate=t=>reg.model?reg.datum-reg.model.depth(t):t;
-  const time=y=>reg.model?reg.model.time(reg.datum-y):y;
+  const datumFor=k=>reg.datumAt?reg.datumAt(reg.km[k],k):reg.datum;
+  const ordinate=(t,k)=>reg.model?datumFor(k)-reg.model.depth(t):t;
+  const time=(y,k)=>reg.model?reg.model.time(datumFor(k)-y):y;
   const unit=reg.model?"m":"ms";
   const current=()=>canvas.isConnected&&$("dialog").open&&!canvas.closest(".stationPanel").hidden;
   async function samples(k){
@@ -1315,10 +1316,11 @@ function seismicStationPanel({index,state,reg},canvas,note){
     }
     if(!columns.size){status.textContent="当前窗口无共同覆盖";return}
     let begin=Infinity,end=-Infinity;
+    const keys=[...columns.keys()];
     for(const {a} of columns.values()){
       begin=Math.min(begin,a.delay);end=Math.max(end,a.delay+(a.n-1)*a.interval/1000);
     }
-    const y0=ordinate(begin),y1=ordinate(end);
+    const y0=Math.max(...keys.map(k=>ordinate(begin,k))),y1=Math.min(...keys.map(k=>ordinate(end,k)));
     if(!Number.isFinite(y0+y1)||y0===y1){status.textContent="请检查采样时间和速度模型";return}
     frame.panel.yAt=t=>y0+(y1-y0)*t;
     ctx.textAlign="right";
@@ -1327,7 +1329,7 @@ function seismicStationPanel({index,state,reg},canvas,note){
     raster.width=W;raster.height=H;
     const rasterCtx=raster.getContext("2d"),image=rasterCtx.createImageData(W,H);
     const values=new Float64Array(W*H).fill(NaN);
-    const times=Array.from({length:H},(_,i)=>time(frame.panel.yAt((i+.5)/H)));
+    const ys=Array.from({length:H},(_,i)=>frame.panel.yAt((i+.5)/H));
     status.textContent="正在读取 SEG-Y…";
     async function render(){
       let peak=0;
@@ -1335,7 +1337,7 @@ function seismicStationPanel({index,state,reg},canvas,note){
         if(generation!==ticket||!current())return;
         const trace=await samples(k);
         for(let j=0;j<H;j++){
-          const v=GWTrace.at(trace,(times[j]-a.delay)*1000/a.interval);
+          const v=GWTrace.at(trace,(time(ys[j],k)-a.delay)*1000/a.interval);
           if(!Number.isFinite(v))continue;
           peak=Math.max(peak,Math.abs(v));
           for(const i of pixels)values[j*W+i]=v;
@@ -1352,7 +1354,7 @@ function seismicStationPanel({index,state,reg},canvas,note){
       rasterCtx.putImageData(image,0,0);ctx.drawImage(raster,left,top);
       ctx.fillText("振幅 ±"+peak.toPrecision(3),right,22,110);
       for(const pt of reg.points){
-        const x=X(pt.x),y=top+H*(ordinate(pt.t)-y0)/(y1-y0);
+        const x=X(pt.x),y=top+H*(ordinate(pt.t,pt.k)-y0)/(y1-y0);
         if(x<left||x>right||y<top||y>bottom)continue;
         ctx.fillStyle=pt.kind==="断层"?"#ac5800":"#006b53";ctx.fillRect(x-2,y-2,4,4);
       }
@@ -1368,7 +1370,7 @@ function seismicStationPanel({index,state,reg},canvas,note){
     const text="道序 "+(k+1)+"　CDP "+a.cdp+"　道里程 "+fmt(reg.km[k],2)+" m　里程差 "+fmt(reg.km[k]-x,2)+" m";
     note.textContent=text;
     if(!Number.isFinite(vertical))return;
-    const t=time(vertical);
+    const t=time(vertical,k);
     samples(k).then(v=>{
       if(id!==readId||!current())return;
       const amp=GWTrace.at(v,(t-a.delay)*1000/a.interval);

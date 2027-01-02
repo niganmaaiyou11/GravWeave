@@ -28,16 +28,34 @@ const GWJointCore=(()=>{
    }
    if(!(hi>lo))throw Error("测线没有共同覆盖区间");
    const opts=state.options||{};
-   let model=null,datum=null;
+   let model=null,datum=null,datumSurf=null,datumAt=null,datumMode="constant",datumRange=null;
    if(config.depth){
      if(!line.verticalDatum||line.verticalDatum!==config.datum||!config.datum.trim())throw Error("高程基准不一致或未声明，请先核对工区和地震基准");
-     if(!["constant","gradient","layers"].includes(opts.model)||!opts.velocity||typeof opts.datum!=="string"||!opts.datum.trim())throw Error("请先在地震剖面确认速度模型和基准高程并写入工区");
+     datumMode=opts.datumMode||"constant";
+     if(!["constant","gradient","layers"].includes(opts.model)||!opts.velocity||(datumMode!=="table"&&datumMode!=="header"&&(typeof opts.datum!=="string"||!opts.datum.trim())))throw Error("请先在地震剖面确认速度模型和基准高程并写入工区");
      model=trace.velocity(opts.model,+opts.velocity,+opts.gradient,opts.layers);
-     datum=+opts.datum;
-     if(!Number.isFinite(datum))throw Error("基准高程无效");
+     datumSurf=trace.datumSurface(datumMode,+opts.datum,{
+       slope:+(opts.datumSlope??0),
+       origin:+(opts.origin??0),
+       table:opts.datumTable||"",
+       field:opts.datumHeader||"recDatum",
+       measurement:index.measurement
+     });
+     datumAt=(x,k)=>datumSurf.at(x,io.edited(index,k,state.changes||[]));
+     // Verify all traces inside common overlap produce finite datum elevations (no silent extrapolation!).
+     let dMin=Infinity,dMax=-Infinity;
+     for(let k=0;k<n;k++){
+       if(km[k]<lo||km[k]>hi)continue;
+       const z=datumAt(km[k],k);
+       if(!Number.isFinite(z))throw Error("第 "+(k+1)+" 道里程 "+km[k].toFixed(2)+" m 超出非常量基准表范围或缺少道头高程");
+       dMin=Math.min(dMin,z);dMax=Math.max(dMax,z);
+     }
+     if(!Number.isFinite(dMin+dMax))throw Error("共同覆盖区间内没有有效的基准高程");
+     datumRange=[dMin,dMax];
+     datum=datumMode==="constant"?dMin:(dMin+dMax)/2;
    }
    const points=(state.points||[]).map(a=>{
-     const x=km[a.k],z=model?datum-model.depth(a.t):null;
+     const x=km[a.k],z=model?datumAt(x,a.k)-model.depth(a.t):null;
      if(!Number.isFinite(x)||!Number.isFinite(a.t)||model&&!Number.isFinite(z)||!(a.confidence>=0&&a.confidence<=1))
        throw Error("解释点无效，请检查道号、时间和置信度");
      return {...a,x,z};
@@ -48,7 +66,7 @@ const GWJointCore=(()=>{
      while(j-i>1){const m=(i+j)>>1;if(km[order[m]]<=x)i=m;else j=m}
      return order[Math.abs(x-km[order[i]])<=Math.abs(x-km[order[j]])?i:j];
    };
-   return {...reg,lo,hi,nearest,model,datum,points};
+   return {...reg,lo,hi,nearest,model,datum,datumMode,datumRange,datumAt,datumDesc:datumSurf?datumSurf.describe():null,points};
  }
  function constraints(reg,segment,n){
    if(!reg.model)throw Error("时间域只能水平联动，请先启用并核对时深转换");

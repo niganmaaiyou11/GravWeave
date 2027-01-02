@@ -58,7 +58,11 @@
 <label>初速 m/s<input id="velocity" type="number" value="2500"></label>
 <label>梯度 s⁻¹<input id="gradient" type="number" step=".1" value=".5"></label>
 <label>界面 ms:下层 m/s<input id="layers" value="80:3000,160:3800"></label>
+<label>基准类型<select id="datumMode"><option value="constant">常量</option><option value="linear">线性坡面</option><option value="table">分段表</option><option value="header">道头基准</option></select></label>
 <label>基准高程 m<input id="datum" type="number" value="0"></label>
+<label>基准坡度 m/m<input id="datumSlope" type="number" step="0.001" value="0"></label>
+<label>里程:高程 m<input id="datumTable" placeholder="0:100,500:130"></label>
+<label>道头字段<select id="datumHeader"><option value="recDatum">recDatum</option><option value="srcDatum">srcDatum</option><option value="recElev">recElev</option><option value="srcElev">srcElev</option><option value="avgElev">avgElev</option></select></label>
 <label>深度步长 m<input id="dz" type="number" value="1" min=".001"></label>
 <button id="depth">整道深度 CSV</button></details>
 <details open><summary>区间导出</summary>

@@ -53,6 +53,7 @@ const GWTraceIO=(()=>{
    }
    signal?.throwIfAborted();
    base.setUint16(3216,interval,le);base.setUint16(3220,max,le);base.setUint16(3224,5,le);
+   if(rev>=512)base.setFloat64(3280,0,le);
    base.setUint16(3500,256,le);base.setUint16(3502,+(max===min),le);
    return new Blob([base.buffer,file.slice(3600,start),...chunks]);
  }

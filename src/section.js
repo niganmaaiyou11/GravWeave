@@ -92,12 +92,40 @@
  for(const n of persistent)if(n.id in data.options){
    if(n.type==="checkbox")n.checked=data.options[n.id];else n.value=data.options[n.id];
  }
+ datumToggle();
  const range=()=>{
    const first=num("first"),last=num("last");
    GWSegy.subset(idx,first,last);return {first,last};
  };
  const row=k=>GWTraceIO.edited(idx,k,data.changes);
  function velocity(){return GWTrace.velocity($("model").value,num("velocity"),num("gradient"),$("layers").value)}
+ function datumToggle(){
+   const m=$("datumMode").value;
+   $("datum").parentElement.hidden=m==="table"||m==="header";
+   $("datumSlope").parentElement.hidden=m!=="linear";
+   $("datumTable").parentElement.hidden=m!=="table";
+   $("datumHeader").parentElement.hidden=m!=="header";
+ }
+ $("datumMode").onchange=()=>{datumToggle();draw()};
+ function datumModel(){
+   return GWTrace.datumSurface($("datumMode").value,num("datum"),{
+     slope:num("datumSlope"),origin:Number($("origin").value)||0,
+     table:$("datumTable").value,field:$("datumHeader").value,measurement:idx.measurement
+   });
+ }
+ function traceMileage(k){
+   const m=$("datumMode").value;
+   if(m==="linear"||m==="table"){
+     if(!(num("spacing")!==0&&Number.isFinite(num("spacing"))&&Number.isFinite(num("origin"))))
+       throw Error("非常量基准需先在「道头与坐标」标定里程原点与道间距");
+   }
+   return (Number($("origin").value)||0)+(Number($("spacing").value)||0)*k;
+ }
+ function traceDatum(dm,k,r){
+   const z=dm.at(traceMileage(k),r);
+   if(!Number.isFinite(z))throw Error("第 "+(k+1)+" 道超出非常量基准表范围或缺少道头基准");
+   return z;
+ }
  function axis(k){
    if(!sel("axis"))return k+1;
    if(sel("axis")===1)return row(k).cdp;
@@ -168,10 +196,12 @@
    const limit=(1/Math.abs(scale)).toPrecision(3);
    legend.firstElementChild.textContent="−"+limit;
    legend.lastElementChild.textContent="+"+limit;
-   ctx.fillStyle=ink;ctx.fillText($("vertical").value,5,18);
+   const dmDisplay=dz===2?datumModel():null;
+   const firstDatum=dmDisplay?traceDatum(dmDisplay,columns[0].k,columns[0].r):0;
+   ctx.fillStyle=ink;ctx.fillText($("vertical").value+(dmDisplay&&dmDisplay.mode!=="constant"?" (首道基准)":""),5,18);
    for(let i=0;i<=8;i++){
      const z=low+(high-low)*i/8;
-     ctx.fillText((dz===2?num("datum")-z:z).toFixed(1),4,top+i*h/8+4);
+     ctx.fillText((dz===2?firstDatum-z:z).toFixed(1),4,top+i*h/8+4);
    }
    for(let j=0;j<side;j++){
      const left=start(j),lines=Math.ceil(h*dpi),image=document.createElement("canvas");
@@ -341,14 +371,16 @@
    data.versions.push({name:new Date().toISOString(),points:structuredClone(data.points)});
  });
  function modelRecord(){
-   return {kind:$("model").value,v:num("velocity"),gradient:num("gradient"),layers:$("layers").value,datum:num("datum"),dz:num("dz")};
+   return {kind:$("model").value,v:num("velocity"),gradient:num("gradient"),layers:$("layers").value,
+     datumMode:$("datumMode").value,datum:num("datum"),datumSlope:num("datumSlope"),
+     datumTable:$("datumTable").value,datumHeader:$("datumHeader").value,dz:num("dz")};
  }
  $("points").onclick=()=>{
-   const m=velocity(),model=modelRecord();
+   const m=velocity(),dm=datumModel(),model=modelRecord();
    const points=data.points.map(p=>{
-     const d=m.depth(p.t),r=row(p.k);
-     if(!Number.isFinite(d+model.datum))throw Error("深度或基准面无效");
-     return {...p,trace:p.k+1,editedX:r.x,editedY:r.y,twtMs:p.t,depthM:d,elevationM:model.datum-d};
+     const d=m.depth(p.t),r=row(p.k),zRef=traceDatum(dm,p.k,r);
+     if(!Number.isFinite(d+zRef))throw Error("深度或基准面无效");
+     return {...p,trace:p.k+1,editedX:r.x,editedY:r.y,twtMs:p.t,depthM:d,datumM:zRef,elevationM:zRef-d};
    });
    textFile(JSON.stringify({sha256:idx.hash,model,points,versions:data.versions,chain:data.chain,changes:data.changes},null,2),"interpretation.json");
  };
@@ -357,22 +389,22 @@
    if(!(lo<=hi))throw Error("时窗范围无效");return {lo,hi};
  }
  $("depth").onclick=async()=>{
-   const {first,last}=range(),m=velocity(),model=modelRecord(),{lo,hi}=times(),dz=model.dz;
-   if(!(dz>0&&Number.isFinite(model.datum)))throw Error("请设置深度步长和基准高程");
+   const {first,last}=range(),m=velocity(),dm=datumModel(),model=modelRecord(),{lo,hi}=times(),dz=model.dz;
+   if(!(dz>0))throw Error("请设置正的深度步长");
    const rows=["trace,twt_ms,depth_m,elevation_m,amplitude"];
    for(let k=first-1;k<last;k++){
-     const r=row(k),x=processed(await raw(k),r);
+     const r=row(k),x=processed(await raw(k),r),zRef=traceDatum(dm,k,r);
      const a=Math.ceil(m.depth(Math.max(lo,r.delay))/dz),b=Math.floor(m.depth(Math.min(hi,ms(r,r.n-1)))/dz);
      if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||rows.length+b-a>1000000)throw Error("请缩小范围，单批最多一百万行");
      for(let i=a;i<=b;i++){
        const d=i*dz,t=m.time(d),j=sample(r,t);
        const v=GWTrace.at(x,Math.min(x.length-1,Math.max(0,j)));
        if(!Number.isFinite(v))throw Error("速度模型超出有效范围");
-       rows.push([k+1,t,d,model.datum-d,v].join(","));
+       rows.push([k+1,t,d,zRef-d,v].join(","));
      }
    }
    if(rows.length===1)throw Error("时窗内没有有效样点");
-   const meta=JSON.stringify({model,sha256:idx.hash,chain:data.chain,changes:data.changes,first,last});
+   const meta=JSON.stringify({model,datumDesc:dm.describe(),sha256:idx.hash,chain:data.chain,changes:data.changes,first,last});
    textFile("# "+meta+"\n"+rows.join("\n"),"depth.csv");
  };
  $("edit").onclick=async()=>{
