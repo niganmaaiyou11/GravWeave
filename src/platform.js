@@ -1149,7 +1149,8 @@ function resultReport(paper){
       reportElement(next,"p",seriesNames[k]+"　极小值 "+fmt(lo,5)+" "+units[k]+"（"+pos(lo)+"），极大值 "+fmt(hi,5)+" "+units[k]+"（"+pos(hi)+"）。","summary");
     }
     if(p.imaging?.couplingReview)renderCouplingReview(section("交叉梯度耦合对照"),p.imaging);
-    if(p.imaging?.jointScan)renderJointScan(section("联合反演选参诊断"),p.imaging,true);
+    if(p.imaging?.pairReview)pairDiagnostics(section("分场反演与留出验证"),p.imaging);
+     if(p.imaging?.jointScan)renderJointScan(section("联合反演选参诊断"),p.imaging,true);
     next=section("计算条件与分析依据");
     reportElement(next,"h3","数据来源与模型假设");
     reportElement(next,"p","地磁倾角 "+fmt(inc)+"°，偏角 "+fmt(dec)+"°，总场 "+fmt(f)+" nT，测线方位角 "+fmt(az)+"°。重力与磁力背景偏移分别为 "+(p.offset?.[0]||0)+" mGal、"+(p.offset?.[1]||0)+" nT。");

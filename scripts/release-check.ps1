@@ -3,8 +3,8 @@
 # workflow CLI, two-version differential upgrade -> simulated failure rollback -> upgrade ->
 # explicit rollback -> uninstall (verifying real file hashes at every step and leaving user data & shortcuts intact).
 param(
-    [string]$ZipPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.3.0-win-x64.zip'),
-    [string]$PreviousZip = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.2.9-win-x64.zip'),
+    [string]$ZipPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.3.1-win-x64.zip'),
+    [string]$PreviousZip = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave-beta-v0.3.0-win-x64.zip'),
     [string]$ExePath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\GravWeave.exe')
 )
 $ErrorActionPreference = 'Stop'
@@ -80,7 +80,7 @@ try {
 
     # 2. Verify dist/GravWeave.exe matches ZIP GravWeave.exe
     $versionInfo=(Get-Item -LiteralPath $ExePath).VersionInfo
-    if($versionInfo.ProductVersion -ne "beta v0.3.0" -or $versionInfo.FileVersion -ne "0.3.0.0"){throw "EXE product / file version mismatch"}
+    if($versionInfo.ProductVersion -ne "beta v0.3.1" -or $versionInfo.FileVersion -ne "0.3.1.0"){throw "EXE product / file version mismatch"}
     Write-Output "PASS: $($versionInfo.ProductVersion) / $($versionInfo.FileVersion)"
     $distHash = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToLowerInvariant()
     $zipExeHash = Get-ZipFileHash $ZipPath 'GravWeave.exe'
@@ -89,7 +89,7 @@ try {
 
     # 3. Clean-directory offline install (v1) + verify ALL 9 installed files' SHA-256
     $appDir = Join-Path $TempRoot 'app'
-    & $InstallScript -Mode install -ZipPath $PreviousZip -TargetDir $appDir -Version '0.2.9-beta' | Out-Host
+    & $InstallScript -Mode install -ZipPath $PreviousZip -TargetDir $appDir -Version '0.3.0-beta' | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'v1 install failed' }
     Assert-InstalledHashes $appDir $PreviousZip
     Write-Output 'PASS: all 9 installed v1 file hashes verified'
@@ -98,10 +98,10 @@ try {
     $cliJson = '{"action":"version"}' | & node (Join-Path $appDir 'sdk\workflow.cjs')
     if ($LASTEXITCODE -ne 0) { throw 'workflow.cjs version failed' }
     $cliVer = ($cliJson | ConvertFrom-Json).version
-    if ($cliVer -ne '0.2.9-beta') { throw "Unexpected workflow version: $cliVer" }
+    if ($cliVer -ne '0.3.0-beta') { throw "Unexpected workflow version: $cliVer" }
     Write-Output "PASS: isolated workflow.cjs version = $cliVer"
 
-    # 5. Upgrade from the retained, real v0.2.9 package to the candidate.
+    # 5. Upgrade from the retained, real v0.3.0 package to the candidate.
     $v2Zip = $ZipPath
     if ((Get-ZipFileHash $PreviousZip 'GravWeave.exe') -eq $zipExeHash) { throw 'Candidate must differ from previous build' }
 
@@ -110,26 +110,26 @@ try {
     [IO.File]::WriteAllText($userMarker, 'keep-me')
     $caughtExpected = $false
     try {
-        & $InstallScript -Mode install -ZipPath $v2Zip -TargetDir $appDir -Version '0.3.0-beta' -SimulateFailure | Out-Host
+        & $InstallScript -Mode install -ZipPath $v2Zip -TargetDir $appDir -Version '0.3.1-beta' -SimulateFailure | Out-Host
     } catch {
         if ($_.Exception.Message -match 'Simulated post-extract verification failure') { $caughtExpected = $true }
         else { throw }
     }
     if (-not $caughtExpected) { throw 'Expected exact simulated upgrade failure message' }
     $metaAfter = Get-Content -LiteralPath (Join-Path $appDir 'install-meta.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($metaAfter.version -ne '0.2.9-beta') { throw "Rollback did not restore version 0.2.9-beta (got $($metaAfter.version))" }
+    if ($metaAfter.version -ne '0.3.0-beta') { throw "Rollback did not restore version 0.3.0-beta (got $($metaAfter.version))" }
     Assert-InstalledHashes $appDir $PreviousZip
     if (-not (Test-Path -LiteralPath $userMarker)) { throw 'Rollback deleted user marker file' }
     Write-Output 'PASS: upgrade failure rolled back all 9 real v1 file hashes and preserved user marker'
 
     # 7. Normal upgrade v1 -> v2 verifies version AND real v2 hashes
-    & $InstallScript -Mode install -ZipPath $v2Zip -TargetDir $appDir -Version '0.3.0-beta' | Out-Host
+    & $InstallScript -Mode install -ZipPath $v2Zip -TargetDir $appDir -Version '0.3.1-beta' | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'v2 upgrade failed' }
     $metaUp = Get-Content -LiteralPath (Join-Path $appDir 'install-meta.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($metaUp.version -ne '0.3.0-beta') { throw "Upgrade version mismatch: $($metaUp.version)" }
+    if ($metaUp.version -ne '0.3.1-beta') { throw "Upgrade version mismatch: $($metaUp.version)" }
     Assert-InstalledHashes $appDir $v2Zip
     $newSdk = '{"action":"version"}' | & node (Join-Path $appDir 'sdk\workflow.cjs')
-    if ($LASTEXITCODE -or ($newSdk | ConvertFrom-Json).version -ne '0.3.0-beta') { throw 'Installed SDK did not upgrade' }
+    if ($LASTEXITCODE -or ($newSdk | ConvertFrom-Json).version -ne '0.3.1-beta') { throw 'Installed SDK did not upgrade' }
     if (-not (Test-Path -LiteralPath $userMarker)) { throw 'Upgrade deleted user marker' }
     Write-Output 'PASS: upgrade to v2 verified version and all 9 real v2 file hashes'
 
@@ -137,7 +137,7 @@ try {
     & $InstallScript -TargetDir $appDir -Rollback | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Explicit rollback failed' }
     $metaRb = Get-Content -LiteralPath (Join-Path $appDir 'install-meta.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($metaRb.version -ne '0.2.9-beta') { throw "Explicit rollback version mismatch: $($metaRb.version)" }
+    if ($metaRb.version -ne '0.3.0-beta') { throw "Explicit rollback version mismatch: $($metaRb.version)" }
     Assert-InstalledHashes $appDir $PreviousZip
     Write-Output 'PASS: explicit rollback restored version and all 9 real v1 file hashes'
 

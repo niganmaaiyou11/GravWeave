@@ -280,7 +280,7 @@ function inversionHistory(){
         const r=e.run,f=e.f,t=r.training,a=r.settings,dl=details.querySelector("dl");
         dl.replaceChildren();
         const pairs=[["求解方法",methodName(r)],["通道",cells[2]],["计算后端",r.backend??t?.device],
-          ["结果采纳",r.adopted==null?null:r.adopted?"已采纳":"未采纳"],["选参方式",({manual:"手动",auto:"L 曲线",joint:"联合偏差扫描",jointBalanced:"双场均衡扫描",couplingScan:"交叉梯度对照",gcv:"GCV",morozov:"偏差准则"})[r.selection]??r.selection],
+          ["结果采纳",r.adopted==null?null:r.adopted?"已采纳":"未采纳"],["选参方式",({pair:"分场正则化",manual:"手动",auto:"L 曲线",joint:"联合偏差扫描",jointBalanced:"双场均衡扫描",couplingScan:"交叉梯度对照",gcv:"GCV",morozov:"偏差准则"})[r.selection]??r.selection],
           ["参考模型",r.reference],["网格",Array.isArray(a?.grid)?a.grid.join(" × "):null],
           ["最大迭代步",a?.maxIterations],["交叉梯度权重",a?.coupling],["初始 RMSE",f.initialRmse],["相对残差",f.relative??a?.relative],["加权残差",f.weightedResidual],
           ["最终位移 / m",f.shift],["末次变化 / m",a?.update],["停止阈值",a?.tol??a?.tolerance],
@@ -350,11 +350,177 @@ function inversionFields(result){
 function recordInversion(result,requested){
   const {cfg}=result,fields=inversionFields(result);
   return {at:new Date().toISOString(),solver:cfg.componentBounds?"bounded":cfg.solver,mvi:!!cfg.mvi,backend:cfg.backend,
-    selection:result.couplingReview?"couplingScan":result.jointScan?.balanced?"jointBalanced":result.jointScan?"joint":cfg.choose,
+    selection:result.pairReview?"pair":result.couplingReview?"couplingScan":result.jointScan?.balanced?"jointBalanced":result.jointScan?"joint":cfg.choose,
     settings:{grid:[cfg.nx,cfg.ny,cfg.nz],tolerance:cfg.tolerance,maxIterations:cfg.iterations,
       depthWeight:cfg.depthWeight,coupling:cfg.coupling,bounds:cfg.bounds,componentBounds:cfg.componentBounds,
       densityBounds:cfg.densityBounds,refG:cfg.refG,refM:cfg.refM},
     requested,stationAudit:cfg.stationAudit,reference:cfg.reference,noise:cfg.noise,weights:[cfg.wx,cfg.wy,cfg.wz],fields,scan:result.jointScan??result.couplingReview};
+}
+// Separate regularization for co-located scalar profiles. Refit from the same
+// prior for each trial. No held-out field values enter a fold's fit or selection.
+function profileNoise(rows,key){
+  const median=v=>{const a=v.slice().sort((x,y)=>x-y),i=a.length>>1;return a.length%2?a[i]:(a[i-1]+a[i])/2;};
+  const diff=[];
+  for(let i=1;i+1<rows.length;i++){
+    const a=rows[i-1],b=rows[i],c=rows[i+1],t=(b.x-a.x)/(c.x-a.x);
+    if(!(t>0&&t<1))throw Error("测点里程须严格递增");
+    diff.push((b[key]-(1-t)*a[key]-t*c[key])/Math.hypot(1,1-t,t));
+  }
+  const mid=median(diff);
+  return median(diff.map(v=>Math.abs(v-mid)))/.6744897501960817;
+}
+function profileBlocks(rows){
+  const start=rows[0].x,span=rows.at(-1).x-start;
+  const groups=[[],[],[]];
+  for(const r of rows)groups[Math.min(2,Math.floor(3*(r.x-start)/span))].push(r);
+  if(groups.some(g=>g.length<3))throw Error("沿线三等分后每段至少需要 3 个测点");
+  return groups;
+}
+function pairTrials(g,m,scan){
+  const scales=scan?[1,.1,10]:[1];
+  return scales.flatMap(a=>scales.map(b=>[g*a,m*b]));
+}
+async function jointProfile(cfg,rows,kernel,progress,guard){
+  const keys=["grav","mag"],opt=cfg.pair,noise=cfg.noise;
+  const report={noise:{},trials:[],folds:[],checks:[],holdout:[]};
+  for(const k of keys)report.noise[k]=profileNoise(rows,k);
+  const geom=(c,points)=>{
+    const a=kernel.slice(0,52);
+    if(c.nx!==cfg.nx||c.nz!==cfg.nz){
+      const unit=edgesFor({points:[[0,-c.dz],[c.dx,-c.dz],[c.dx,0],[0,0]],rho:1,M:1,chi:1},p.field,c.kind);
+      a.splice(12,40,...unit.edges.flatMap(e=>Object.values(e)));
+    }
+    a[0]=c.nx;a[2]=c.nz;a[6]=c.dx;a[8]=c.dz;
+    for(const r of points)a.push(r.x,r.y,r.z);
+    return a;
+  };
+  let done=0;
+  const total=(opt.scan?13:1)*(opt.review?4:1)+(opt.review?6:0);
+  async function solve(c,points,ag,am,label){
+    guard();progress(done++,total,label);
+    const n=points.length,m=c.nx*c.nz;
+    const data=[n,3,c.iterations,ag,c.depthWeight,c.wx,c.wy,c.wz,c.tolerance,0,c.kind==="M"?.1:.005,c.refG,c.refM,4096+4+(c.air?2:0),...geom(c,points)];
+    for(const key of keys)for(const r of points)data.push(r[key]);
+    if(c.air)data.push(...c.air);
+    data.push(0);
+    for(const key of keys)for(const r of points)data.push(observationSigma(c,key,r[key]));
+    data.push(...c.bounds.grav,...c.bounds.mag,c.coupling,0,am);
+    const b=await send("pcg",{data,count:4+2*m+n+4*(c.iterations+1)+28});
+    try{
+      guard();
+      const result=readPcg({...c,smooth:ag,magAlpha:am,choose:"manual"},points,b);
+      const q=jointScore(result,ag);
+      return {result,row:{ag,am,ok:q.ok,qg:q.grav,qm:q.mag,score:jointGap(q,true),steps:result.history.length-1,...result.errors}};
+    }finally{b.release();}
+  }
+  const search=async(points,where)=>{
+    let best;
+    const queue=pairTrials(cfg.smooth,opt.center,opt.scan);
+    for(const [i,[ag,am]] of queue.entries()){
+      const trial=await solve(cfg,points,ag,am,where);
+      report.trials.push({where,...trial.row,selected:false});
+      if(trial.row.ok&&(!best||trial.row.score<best.row.score))best=trial;
+      if(i===8&&best){
+        const {ag:g,am:m}=best.row;
+        for(const f of [1/Math.sqrt(10),Math.sqrt(10)]){
+          if(g*f>=cfg.smooth/10&&g*f<=cfg.smooth*10)queue.push([g*f,m]);
+          if(m*f>=opt.center/10&&m*f<=opt.center*10)queue.push([g,m*f]);
+        }
+      }
+    }
+
+    return best;
+  };
+  const full=await search(rows,"full");
+  check(full,"全线没有双场收敛的参数组合，未覆盖旧结果。请提高迭代上限或调整扫描中心。");
+  const {result,row:{ag,am}}=full;
+  report.trials.find(r=>r.where==="full"&&r.ag===ag&&r.am===am).selected=true;
+  if(opt.review){
+    const groups=profileBlocks(rows),m=cfg.nx*cfg.nz;
+    const matrix=await send("sensitivity",{data:geom(cfg,rows),count:m*rows.length});
+    const kernels={};
+    try{for(const k of keys)kernels[k]=matrix[k].slice();}finally{matrix.release();}
+    function predict(r,k,i){
+      let v=0;
+      for(let j=0;j<m;j++)v+=kernels[k][i*m+j]*r.values[k][j];
+      return v;
+    }
+    for(const k of keys)for(let i=0;i<rows.length;i++)
+      check(Math.abs(predict(result,k,i)-result.predictions[k][i])<1e-6*(1+Math.abs(result.predictions[k][i])),"正演矩阵核对失败，请检查站位与单位");
+    const models=[];
+    for(const [index,held] of groups.entries()){
+      const set=new Set(held),where="fold"+(index+1);
+      const fit=await search(rows.filter(r=>!set.has(r)),where);
+      const fold={where,n:held.length,start:held[0].x,end:held.at(-1).x,ok:!!fit};
+      report.folds.push(fold);
+      if(!fit)continue;
+      models.push(fit.result.values);
+      fold.ag=fit.row.ag;fold.am=fit.row.am;
+      report.trials.find(r=>r.where===where&&r.ag===fold.ag&&r.am===fold.am).selected=true;
+      const sums={grav:0,mag:0};
+      rows.forEach((r,i)=>{
+        if(!set.has(r))return;
+        const rec={where,x:r.x,z:r.z};
+        for(const k of keys){
+          const y=predict(fit.result,k,i);
+          rec[k]=r[k];rec[k+"Pred"]=y;sums[k]+=(r[k]-y)**2;
+        }
+        report.holdout.push(rec);
+      });
+      for(const k of keys)fold[k]=Math.sqrt(sums[k]/held.length);
+    }
+    if(models.length===3){
+      report.spread={};
+      for(const k of keys)report.spread[k]=result.values[k].map((_,i)=>{
+        const mean=models.reduce((a,v)=>a+v[k][i],0)/models.length;
+        return Math.sqrt(models.reduce((a,v)=>a+(v[k][i]-mean)**2,0)/(models.length-1));
+      });
+    }
+    // One reference shift per field isolates the response under fixed coupling.
+    const doi={};
+    for(const k of keys){
+      const ref=k==="grav"?"refG":"refM",shift=opt[k];
+      const trial=await solve({...cfg,[ref]:cfg[ref]+shift},rows,ag,am,"reference-"+k);
+      report.checks.push({where:"reference-"+k,...trial.row});
+      const d=trial.result.diagnostics[k];
+      result.diagnostics[k].shifted={iterations:d.trace.length-1,relative:d.trace.at(-1)[3],rmse:d.trace.at(-1)[1]};
+      if(trial.row.ok)doi[k]=trial.result.values[k].map((v,i)=>Math.abs(v-result.values[k][i])/shift);
+    }
+    if(doi.grav&&doi.mag){
+      result.doi=doi;
+      result.cfg.doi={grav:opt.grav,mag:opt.mag,threshold:.2};
+    }
+    for(const scale of [.5,2]){
+      const c={...cfg,noise:{...noise,grav:noise.grav*scale,mag:noise.mag*scale}};
+      const where="floor-x"+scale;
+      const trial=await solve(c,rows,ag,am,where);
+      report.checks.push({where,...trial.row});
+    }
+    for(const scale of [.75,1.25]){
+      const nx=Math.round(cfg.nx*scale),nz=Math.round(cfg.nz*scale);
+      const c={...cfg,nx,nz,dx:cfg.dx*cfg.nx/nx,dz:cfg.dz*cfg.nz/nz};
+      if(c.air){
+        Object.assign(c,terrainMask(c,p.terrain,terrainAt));
+        check(c.air.some(a=>a<nz),"对照网格全为空气，请增加反演厚度");
+      }
+      const where="grid-"+nx+"x"+nz;
+      const trial=await solve(c,rows,ag,am,where);
+      const summary={where,...trial.row};
+      if(trial.row.ok){
+        for(const k of keys){
+          let diff=0,count=0;
+          result.values[k].forEach((v,i)=>{
+            const j=Math.floor((i%cfg.nx+.5)*nx/cfg.nx)+nx*Math.floor((Math.floor(i/cfg.nx)+.5)*nz/cfg.nz);
+            if(!excluded(cfg,i)&&!excluded(c,j)){count++;diff+=(v-trial.result.values[k][j])**2;}
+          });
+          if(count)summary[k+"Change"]=Math.sqrt(diff/count);
+        }
+      }
+      report.checks.push(summary);
+    }
+  }
+  result.pairReview=report;
+  return result;
 }
 async function startPcg(cfg,rows,kernel,external=null,ctx=null){
   const requestedAlpha=cfg.smooth;
@@ -409,6 +575,13 @@ async function startPcg(cfg,rows,kernel,external=null,ctx=null){
     }
     const count=4+2*size+rows.length+4*(iterations+1)+28+(cfg.doi?size+3:cfg.mvi?3*size:0);
     let scan=null,cachedResult=null,cachedComponents=null;
+    if(cfg.pair){
+      cachedResult=await jointProfile(cfg,corrected,kernel,(i,n,label)=>{
+        status.textContent="分场反演 "+(i+1)+" / "+n+"　"+label;
+        ctx?.progress(i*100/n,"分场反演");
+      },()=>check(marker===imageProcess&&source===p&&!ctx?.signal.aborted,"反演取消或工区已切换"));
+      cfg=cachedResult.cfg;
+    }
     if(cfg.couplingScan){
       check(cfg.solver==="bounded"&&cfg.choose==="manual"&&mask===3&&cfg.noise&&!cfg.pgi&&!cfg.doi&&
         cfg.coupling/10>0&&Number.isFinite(cfg.coupling*10),"交叉梯度对照参数无效");
@@ -732,6 +905,44 @@ function renderJointScan(parent,result,print=false){
   note("* 为采用值。重力、磁力 RMSE 分别用 mGal、nT。— 表示未记录或不适用。q 超出 0.5–2 或触界达到 10% 仅提示复核，不参与评分。");
   for(const r of rows)if(r.error)note("α "+num(r.alpha)+"　"+r.error);
 }
+function pairCsv(r,held=false){
+  const cols=held?["where","x","z","grav","gravPred","mag","magPred"]:
+    ["where","ag","am","ok","selected","steps","score","qg","qm","grav","mag","gravChange","magChange"];
+  const rows=held?r.holdout:[...r.trials,...r.checks];
+  const safe=v=>typeof v==="boolean"?+v:Number.isFinite(v)||typeof v==="string"&&/^[a-z][a-z0-9.-]*$/i.test(v)?v:"";
+  return [cols.join(","),...rows.map(row=>cols.map(k=>safe(row[k])).join(","))].join("\r\n");
+}
+function pairDiagnostics(parent,s){
+  const r=s.pairReview,box=reportElement(parent,"div","","jointReview");
+  const num=v=>Number.isFinite(v)?Number(v.toPrecision(4)):"—";
+  const note=(v,cls="")=>reportElement(box,"p",v,cls);
+  const table=(headers,rows)=>{
+    const t=reportElement(box,"table",""),head=t.createTHead().insertRow(),body=t.createTBody();
+    for(const title of headers)reportElement(head,"th",title).scope="col";
+    for(const values of rows){
+      const row=body.insertRow();
+      for(const v of values)row.insertCell().textContent=v;
+    }
+  };
+  note("分场正则化　重力 α "+num(s.cfg.smooth)+"　磁力 α "+num(s.cfg.magAlpha),"jointTitle");
+  note("相邻三点去线性趋势的 MAD 噪声估计　"+num(r.noise.grav)+" mGal / "+num(r.noise.mag)+" nT。曲率和噪声均有贡献，未替换输入底噪。");
+  note("仅双场收敛的组合参与评分，取两场 q 与 1 的偏差均方根最小值。q 为标准化残差平方均值，* 标记采用值。");
+  const main=r.trials.filter(v=>v.where==="full");
+  table(["重力 α","磁力 α","重力 q","磁力 q","评分","轮数","状态"],main.map(v=>
+    [num(v.ag),num(v.am),num(v.qg),num(v.qm),v.ok?num(v.score):"—",v.steps,v.selected?"* 采用":v.ok?"收敛":"未收敛"]));
+  const best=main.find(v=>v.selected);
+  if(best&&[best.qg,best.qm].some(q=>q<.5||q>2))note("分场 q 超出 0.5–2，请核实噪声与拟合程度。","jointWarning");
+  if(!r.folds.length)return;
+  note("空间留出验证　每段单独留出，训练段独立选参。两端为外推，中段为内插。","jointTitle");
+  table(["里程 / m","点数","重力 α","磁力 α","RMSE / mGal","RMSE / nT"],r.folds.map(v=>
+    [num(v.start)+" – "+num(v.end),v.n,num(v.ag),num(v.am),v.ok?num(v.grav):"无收敛解",num(v.mag)]));
+  if(!r.spread)note("部分折无收敛解，不计算三折模型标准差。","jointWarning");
+  note("固定入选参数的敏感性试验　模型差为共用区域内相对主解的均方根差。","jointTitle");
+  table(["试验","状态","重力 / mGal","磁力 / nT","密度差 / kg/m³","磁性差 / "+(s.cfg.kind==="M"?"A/m":"SI")],r.checks.map(v=>
+    [v.where,v.ok?"收敛":"未收敛",num(v.grav),num(v.mag),num(v.gravChange),num(v.magChange)]));
+  note("reference 分别改变两场参考值，floor 同比改变底噪，grid 改变网格。留出模型标准差表示数据覆盖敏感性，不是置信区间。");
+  if(!s.doi)note("参考试验未全部收敛，未生成 DOI。","jointWarning");
+}
 function imageDiagnostics(){
   const s=p.imaging;check(s,"请先完成网格成像");
   const {cfg,diagnostics}=s;
@@ -742,6 +953,11 @@ function imageDiagnostics(){
   }
   if(cfg.splitAt)note("各场独立站位：重力 "+cfg.splitAt+" 点，磁力 "+(s.rows.length-cfg.splitAt)+" 点。无插值。");
   if(p.inversionLog?.length)body.append(mkButton("本测线反演记录 · 最近 "+p.inversionLog.length+" 次",inversionHistory));
+  if(s.pairReview){
+    pairDiagnostics(body,s);
+    $("actions").prepend(mkButton("分场扫描 CSV",()=>exportText("pair-scan",pairCsv(s.pairReview)).catch(reportFailure)));
+    if(s.pairReview.holdout.length)$("actions").prepend(mkButton("留出预测 CSV",()=>exportText("profile-holdout",pairCsv(s.pairReview,true)).catch(reportFailure)));
+  }
   if(s.couplingReview){
     renderCouplingReview(body,s);
     $("actions").prepend(mkButton("耦合对照 CSV",()=>exportText("coupling",couplingCsv(s)).catch(reportFailure)));
@@ -900,7 +1116,7 @@ function exportDoi(){
   }
   return exportText("DOI试算分界","\uFEFF"+lines.join("\r\n"));
 }
-if(typeof module!=="undefined")module.exports={refineAlphas,jointScore,jointSummary,jointCsv,jointGap,fitPgi,boreholePins,parsePgi,pgiClass,parsePins,doiCrossing,sensitivityScale,terrainMask,excluded,observationSigma,gridSample,makeDem,volumeMask};
+if(typeof module!=="undefined")module.exports={profileNoise,profileBlocks,pairTrials,pairCsv,refineAlphas,jointScore,jointSummary,jointCsv,jointGap,fitPgi,boreholePins,parsePgi,pgiClass,parsePins,doiCrossing,sensitivityScale,terrainMask,excluded,observationSigma,gridSample,makeDem,volumeMask};
 
 function parsePins(text,cfg){
   const {nx,ny,nz,x0,y0,top,dx,dy,dz}=cfg;

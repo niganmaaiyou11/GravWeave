@@ -308,6 +308,19 @@ function validate(data) {
         cfg.channels.every(k=>Array.isArray(predictions[k])&&predictions[k].length===(k==="grav"?cfg.splitAt:rows.length-cfg.splitAt)&&predictions[k].every(Number.isFinite)),
         "独立站位成像记录无效");
     }
+    if(data.imaging.pairReview||cfg.pair){
+      const r=data.imaging.pairReview,keys=["grav","mag"];
+      const list=(a,n)=>Array.isArray(a)&&a.length<=n&&a.every(v=>v&&typeof v.where==="string"&&v.where.length<=40);
+      const trial=v=>[v.ag,v.am,v.grav,v.mag,v.qg,v.qm,v.score,v.steps].every(Number.isFinite)&&v.ag>0&&v.am>0&&typeof v.ok==="boolean";
+      check(cfg.ny===1&&cfg.solver==="bounded"&&cfg.channels.join()==="grav,mag"&&cfg.pair&&r&&
+        keys.every(k=>Number.isFinite(r.noise?.[k]))&&list(r.trials,52)&&r.trials.every(trial)&&
+        r.trials.some(v=>v.where==="full"&&v.selected&&v.ok&&v.ag===cfg.smooth&&v.am===cfg.magAlpha)&&
+        list(r.folds,3)&&r.folds.every(v=>[v.n,v.start,v.end].every(Number.isFinite)&&(!v.ok||[v.ag,v.am,v.grav,v.mag].every(Number.isFinite)))&&
+        list(r.checks,6)&&r.checks.every(trial)&&list(r.holdout,data.imaging.rows.length)&&
+        r.holdout.every(v=>[v.x,v.z,v.grav,v.mag,v.gravPred,v.magPred].every(Number.isFinite))&&
+        (!r.spread||keys.every(k=>Array.isArray(r.spread[k])&&r.spread[k].length===cfg.nx*cfg.nz&&r.spread[k].every(v=>Number.isFinite(v)&&v>=0))),
+        "分场反演或留出验证记录无效");
+    }
     if(data.imaging.jointScan||data.imaging.couplingReview){
       const scan=data.imaging.jointScan;
       const validFields=list=>list===undefined||(Array.isArray(list)&&list.length===2&&
@@ -1347,7 +1360,7 @@ function draw(canvas=$("chart"),requested=view,options={}){
     const [I,D,F,A]=p.field;
     caption(ctx,p.name,16,h-36,"#1b354b",16,"left",true);
     if(mode!=="g")caption(ctx,"I = "+fmt(I)+"°    D = "+fmt(D)+"°    F = "+fmt(F)+" nT    测线方位 "+A+"°",w-20,h-36,"#374d64",16,"right");
-    caption(ctx,(typeof OPS_VERSION!=="undefined"?"GravWeave beta v0.3.0 ("+OPS_VERSION+")":"GravWeave beta v0.3.0")+"　高程向上为正　Δg 向下为正",16,h-14,"#53667d",16);
+    caption(ctx,(typeof OPS_VERSION!=="undefined"?"GravWeave beta v0.3.1 ("+OPS_VERSION+")":"GravWeave beta v0.3.1")+"　高程向上为正　Δg 向下为正",16,h-14,"#53667d",16);
   } else {
     panels=list;
     placeSashes();

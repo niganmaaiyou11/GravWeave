@@ -32,11 +32,13 @@ fn spatial(
     eps: f64,
     pairs: &[(usize, usize, usize, f64)],
     ratio: f64,
+    mag_ratio: f64,
 ) -> [f64; 2] {
     let mut penalty = [0.; 2];
     let focus = eps > 0.;
     for &(i, j, w) in edges {
         for k in 0..u.len() / m {
+            let w = if k == 0 { w } else { w * mag_ratio };
             let a = k * m + i;
             let b = k * m + j;
             let d = u[b] - u[a];
@@ -106,6 +108,7 @@ pub(crate) fn joint(
     mixture: &[f64],
     cells: &[usize],
     alpha: f64,
+    mag_alpha: f64,
     steps: usize,
     tol: f64,
 ) -> Result<Vec<Solution>, i32> {
@@ -113,7 +116,10 @@ pub(crate) fn joint(
     let m = p.reference.len();
     let n = p.observed.len();
     let size = fields.iter().map(|(_, f)| f.reference.len()).sum::<usize>();
+    // Scale only the magnetic depth and edge terms. Cross gradients retain their own weight.
     let mu = alpha * n as f64 / m as f64;
+    let mag_ratio = mag_alpha / alpha;
+    if !mag_ratio.is_finite() || mag_ratio <= 0. { return Err(-1); }
     let mut scales = Vec::new();
     let mut lo = Vec::new();
     let mut hi = Vec::new();
@@ -131,6 +137,7 @@ pub(crate) fn joint(
             rms
         };
         norms.push(norm);
+        let mu = if *k == 1 { mu * mag_ratio } else { mu };
         let mut diag = f.apply(2, &[])?;
         let peak = diag.iter().copied().fold(0., f64::max);
         let coverage = diag
@@ -194,6 +201,7 @@ pub(crate) fn joint(
             options[5],
             &pairs,
             options[4] / alpha,
+            mag_ratio,
         );
         if !mixture.is_empty() {
             let weight = mixture[mixture.len() - 2] / alpha;
@@ -225,9 +233,10 @@ pub(crate) fn joint(
             let balance = n as f64 / f.observed.len() as f64;
             for i in 0..f.reference.len() {
                 let j = start + i;
-                reg[k] += f.depth[i] * u[j] * u[j];
+                let depth = if k == 0 { f.depth[i] } else { mag_ratio * f.depth[i] };
+                reg[k] += depth * u[j] * u[j];
                 grad[j] =
-                    scales[j] * (mu * (grad[j] + f.depth[i] * u[j]) + balance * adj[i] * f.scale / norms[k]);
+                    scales[j] * (mu * (grad[j] + depth * u[j]) + balance * adj[i] * f.scale / norms[k]);
             }
             err[k] = dot(&r, &r) / f.observed.len() as f64;
             reg[k] /= m as f64;
@@ -377,10 +386,10 @@ mod tests {
             for ratio in [0., 0.1, 10.] {
                 for eps in [0., 0.03] {
                     let mut grad = vec![0.; n];
-                    spatial(&x, &mut grad, &edges, cells.len(), eps, &pairs, ratio);
+                    spatial(&x, &mut grad, &edges, cells.len(), eps, &pairs, ratio, 1.);
                     let energy = |h: f64| {
                         let y: Vec<_> = x.iter().zip(&d).map(|(a, b)| a + h * b).collect();
-                        spatial(&y, &mut vec![0.; n], &edges, cells.len(), eps, &pairs, ratio)
+                        spatial(&y, &mut vec![0.; n], &edges, cells.len(), eps, &pairs, ratio, 1.)
                             .iter().sum::<f64>() / 2.
                     };
                     let fd = (energy(1e-6) - energy(-1e-6)) / 2e-6;
@@ -397,7 +406,7 @@ mod tests {
         let pairs = stencils(&edges, &[0, 1, 2, 3]);
         assert_eq!(pairs.len(), 4);
         let score = |v: &[f64]| {
-            spatial(v, &mut [0.; 8], &edges, 4, 0.03, &pairs, 1.)
+            spatial(v, &mut [0.; 8], &edges, 4, 0.03, &pairs, 1., 1.)
                 .iter()
                 .sum::<f64>()
         };
@@ -419,6 +428,7 @@ mod tests {
                 0.01,
                 &[(0, 1, 2, 0.7), (0, 1, 3, 2.), (0, 2, 3, 1.4)],
                 3.,
+                0.23,
             )
             .iter()
             .sum::<f64>()

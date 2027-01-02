@@ -52,6 +52,11 @@ const GWInversionDat=(()=>{
       cells("joint-cells",t("联合体元 / 密度差与磁性差","Joint cells / density and magnetics"),
         [values.grav,values.mag],[t("密度差","Density contrast")+" kg/m³",cfg.kind==="M"?t("磁化强度差","Magnetization contrast")+" A/m":t("磁化率差","Susceptibility contrast")+" SI"]);
     }
+    if(s.pairReview){
+      const spread=s.pairReview.spread;
+      if(spread)cells("fold-std",t("三折模型标准差","Fold standard deviation"),[spread.grav,spread.mag],["SD kg/m³",cfg.kind==="M"?"SD A/m":"SD SI"]);
+      if(s.doi)cells("joint-doi",t("联合参考模型依赖性","Joint reference sensitivity"),[s.doi.grav,s.doi.mag],["DOI G","DOI M"]);
+    }
     if(s.interfaceElevation)add("interface",t("界面坐标","Interface coordinates"),[],function*(){
       for(let i=0;i<nx*ny;i++)yield [...horizontal(i),s.interfaceElevation[i]];
     });

@@ -335,9 +335,17 @@ fn run(
     let m = nx * ny * nz;
     let end = 52 + 3 * n;
     let flags = a[13] as usize;
-    if flags & !(2016 | 2048) > 23 || flags & 192 == 192 || a[13] != flags as f64 {
+    if flags & !(2016 | 2048 | 4096) > 23 || flags & 192 == 192 || a[13] != flags as f64 {
         return Err(-1);
     }
+    // Flag 4096 appends a second regularization parameter for coupled scalar profiles.
+    let (g, mag_alpha) = if flags & 4096 != 0 {
+        let (&value, body) = g.split_last().ok_or(-1)?;
+        if value <= 0. || ny != 1 || mask != 3 || flags & !(4096 | 4 | 2) != 0 || a[9] != 0. {
+            return Err(-1);
+        }
+        (body, value)
+    } else { (g, a[3]) };
     // A split profile packs gravity stations first and magnetics second.
     // The final scalar is the split index. Each operator sees only its own rows.
     let split = flags & 2048 != 0;
@@ -440,6 +448,7 @@ fn run(
         return Err(-1);
     }
     let nonlinear = g.len() >= base + 6 && (g.len() - base - 6) % 3 == 0;
+    if flags & 4096 != 0 && (!nonlinear || g.len() != base + 6) { return Err(-1); }
     if !mixture.is_empty() && !nonlinear {
         return Err(-1);
     }
@@ -710,6 +719,7 @@ fn run(
                 &[],
                 &active,
                 alpha,
+                alpha,
                 steps,
                 a[8],
             )?;
@@ -891,7 +901,7 @@ fn run(
         }
     }
     let mut joint = if nonlinear {
-        bounded::joint(&problems, &options, mixture, &active, a[3], steps, a[8])?.into_iter()
+        bounded::joint(&problems, &options, mixture, &active, a[3], mag_alpha, steps, a[8])?.into_iter()
     } else {
         Vec::new().into_iter()
     };
@@ -939,7 +949,7 @@ fn run(
                 problem.gcv(a[3])?
             };
         }
-        let alpha = selected.map_or(a[3], |i| samples[i][0]);
+        let alpha = selected.map_or(if k == 1 { mag_alpha } else { a[3] }, |i| samples[i][0]);
         let s = if nonlinear {
             joint.next().ok_or(-3)?
         } else if factor.is_empty() {
@@ -1075,8 +1085,13 @@ mod tests {
         for (a, b) in [(4, 8), (8, 4)] {
             let fields = [(0, make(a)), (1, make(b))];
             let result = bounded::joint(
-                &fields, &[-5., 5., -5., 5., 0., 0.], &[], &[0], 1., 50, 1e-9,
+                &fields, &[-5., 5., -5., 5., 0., 0.], &[], &[0], 1., 1., 50, 1e-9,
             ).unwrap();
+            let pair = bounded::joint(
+                &fields, &[-5., 5., -5., 5., 0., 0.], &[], &[0], 1., 3., 50, 1e-9,
+            ).unwrap();
+            assert!((pair[0].model[0] - 1.).abs() < 1e-9);
+            assert!((pair[1].model[0] - 0.5).abs() < 1e-9);
             for (solution, count) in result.iter().zip([a, b]) {
                 assert_eq!(solution.reason, 1);
                 assert_eq!(solution.predicted.len(), count);
