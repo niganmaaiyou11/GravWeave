@@ -7,7 +7,7 @@ const {polyForward}=require("./polyhedron");
 const {validateLayout}=require("./composer");
 const {qcFlightTrack,TemplateLibrary,compareAdjustmentBatches}=require("./qc");
 const {SpatialGridIndex,PagedTileStore}=require("./streaming");
-const WORKFLOW_VERSION="0.3.1-beta";
+const WORKFLOW_VERSION="0.3.0-beta";
 Object.assign(globalThis,{
   units:{grav:"mGal",mag:"nT"},libs:{FFT:require("fft.js")},Continuation:require("./continuation"),
   parseFormula:require("./channels").parseFormula,

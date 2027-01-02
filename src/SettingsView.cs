@@ -35,9 +35,9 @@ partial class Desktop {
         if (patch.ContainsKey("lang")) {
             uiEnglish = Convert.ToString(patch["lang"]) == "en-US";
             if (settingsForm != null && !settingsForm.IsDisposed)
-                settingsForm.Text = uiEnglish ? "Settings　GravWeave beta v0.3.1" : "设置　GravWeave beta v0.3.1";
+                settingsForm.Text = uiEnglish ? "Settings　GravWeave beta v0.3.0" : "设置　GravWeave beta v0.3.0";
             if (learning != null && !learning.IsDisposed)
-                learning.Text = uiEnglish ? "Deep Learning Inversion　GravWeave beta v0.3.1" : "深度学习反演　GravWeave beta v0.3.1";
+                learning.Text = uiEnglish ? "Deep Learning Inversion　GravWeave beta v0.3.0" : "深度学习反演　GravWeave beta v0.3.0";
         }
     }
 
@@ -56,7 +56,7 @@ partial class Desktop {
             int w = Math.Min((int)(960 * scale), work.Width - (int)(60 * scale));
             int h = Math.Min((int)(660 * scale), work.Height - (int)(60 * scale));
             var win = settingsForm = new Form {
-                Text = uiEnglish ? "Settings　GravWeave beta v0.3.1" : "设置　GravWeave beta v0.3.1",
+                Text = uiEnglish ? "Settings　GravWeave beta v0.3.0" : "设置　GravWeave beta v0.3.0",
                 Icon = Icon,
                 AutoScaleMode = AutoScaleMode.None,
                 Width = Math.Min(Math.Max((int)(720 * scale), w), work.Width),

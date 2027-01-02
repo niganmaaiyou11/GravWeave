@@ -2249,7 +2249,7 @@ def run(job,root,dll):
     elif job["action"] in ("infer","export"):
         training_seed = state.get("training", {}).get("seed", 2718) if "training" in state else None
     model_meta=dict(trainingSeed=training_seed,
-        schemaVersion=2, engineVersion="0.3.1-beta-dl",
+        schemaVersion=2, engineVersion="0.3.0-beta-dl",
         createdAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         action=job["action"], outputMode=output_mode, outputChannels=active_channels,
         ftgInput=ftg_in, heteroscedastic=hetero, normalization=plan["norm"],

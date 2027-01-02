@@ -69,7 +69,7 @@
   function applyThemeAndMeta() {
     document.body.classList.toggle("night", state.theme === "dark");
     document.documentElement.lang = isEn() ? "en" : "zh-CN";
-    document.title = t("设置　GravWeave beta v0.3.1", "Settings　GravWeave beta v0.3.1");
+    document.title = t("设置　GravWeave beta v0.3.0", "Settings　GravWeave beta v0.3.0");
     $("backLabel").textContent = t("返回应用", "Back to app");
     $("searchInput").placeholder = t("搜索设置", "Search settings");
   }
@@ -636,7 +636,7 @@
   function renderAbout(parent) {
     const card = document.createElement("div");
     card.className = "about-card";
-    card.innerHTML = `<img src="app.png" alt="GravWeave"><div class="about-meta"><h2>GravWeave beta v0.3.1</h2><p>${t("Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2", "Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2")}</p></div>`;
+    card.innerHTML = `<img src="app.png" alt="GravWeave"><div class="about-meta"><h2>GravWeave beta v0.3.0</h2><p>${t("Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2", "Windows 10 / 11 x64 · .NET Framework 4.8 · WebView2")}</p></div>`;
     const mode=document.createElement("p");
     mode.textContent=(deployment==="install"?t("安装版","Installed"):deployment==="portable"?t("便携版","Portable"):t("未识别安装方式","Unknown installation type"))
       +(safeMode?t(" / 安全模式，外部插件已停用"," / Safe mode, external plugins disabled"):"");

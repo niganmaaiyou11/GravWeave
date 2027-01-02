@@ -1,14 +1,14 @@
 # GravWeave
 
-**beta v0.3.1 预发布 · Windows x64**　重力、磁法与二维地震桌面工作台
+**beta v0.3.0 预发布 · Windows x64**　重力、磁法与二维地震桌面工作台
 
 GravWeave 在本地工区中管理测线、测网和地质模型。可以从实测数据开始做改正、延拓、反演和制图，也可以先搭建合成模型，对照原场、预测场与残差。
 
-下载 Windows x64 便携包后，解压并运行 GravWeave.exe。下方链接中的 PDF 手册对应 beta v0.2.9，新功能请参阅本页操作指南。
+本次修订沿用 beta v0.3.0 版本号。可通过二维物性反演中的「分场 α」选项识别修订版。下载 Windows x64 便携包后，解压并运行 GravWeave.exe。下方链接中的 PDF 手册对应 beta v0.2.9，新功能请参阅本页操作指南。
 
-[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.3.1-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.3.1-beta/GravWeave-beta-v0.3.1-win-x64.zip)　[v0.2.9 用户手册 PDF](https://github.com/niganmaaiyou11/GravWeave/blob/main/docs/GravWeave_User_Manual_beta_v0.2.9.pdf)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
+[全部版本发布](https://github.com/niganmaaiyou11/GravWeave/releases)　[v0.3.0-beta 便携包](https://github.com/niganmaaiyou11/GravWeave/releases/download/v0.3.0-beta/GravWeave-beta-v0.3.0-win-x64.zip)　[v0.2.9 用户手册 PDF](https://github.com/niganmaaiyou11/GravWeave/blob/main/docs/GravWeave_User_Manual_beta_v0.2.9.pdf)　[反馈问题](https://github.com/niganmaaiyou11/GravWeave/issues)
 
-## beta v0.3.1 分场反演与空间验证
+## beta v0.3.0 修订更新 · 分场反演与空间验证
 
 打开二维同站重磁剖面，在「二维物性反演」选择 L-BFGS-B、自动 CPU、均匀参考、二次平滑和底噪加相对误差。选参方式选「分场 α · 二维参数扫描与验证」，分别填写重力与磁力中心值。保留原有的单 α 模式。保存前请检查两场单位、误差尺度和物性边界。
 
@@ -49,7 +49,7 @@ GravWeave 在本地工区中管理测线、测网和地质模型。可以从实�
 
 可选「联合偏差扫描　局部加密」会在首轮最佳收敛档和相邻档之间取几何平均值补算，最多共九档，边界只向内加密。若首轮没有合格解则不加密。保持原评分与耦合权重，首轮结果仍参与比较。
 
-v0.3.1 新增「双场均衡扫描」。标量重磁有界反演先扫描七档，再围绕最佳收敛档最多加密三轮，共不超过 13 档。评分为两场 q 与 1 的偏差的均方根。仅双场收敛结果参与评分，无合格候选时保留手动中心值并提示风险。比较 q 前请先核实两场底噪和相对误差。任何单一 α 都可能无法让两场同时达到预期噪声水平。选择此模式时默认至少 5000 轮，标量原生求解上限为 10000 轮。重新打开超过旧版迭代或候选数量上限的工区时请使用v0.3.1。
+本次修订新增「双场均衡扫描」。标量重磁有界反演先扫描七档，再围绕最佳收敛档最多加密三轮，共不超过 13 档。评分为两场 q 与 1 的偏差的均方根。仅双场收敛结果参与评分，无合格候选时保留手动中心值并提示风险。比较 q 前请先核实两场底噪和相对误差。任何单一 α 都可能无法让两场同时达到预期噪声水平。选择此模式时默认至少 5000 轮，标量原生求解上限为 10000 轮。重新打开超过旧版迭代或候选数量上限的工区时请使用本修订版。
 
 表格按 α 从小到大排列，星号标记采用值，加号标记加密档。分场 q 超出 0.5–2 或触界比例达到 10% 时提示复核。这两个经验阈值不改变评分，也不代表统计置信区间。可导出联合扫描 CSV 或在技术报告中查看选参页。旧工区未保存的分场细节显示为「—」。
 
@@ -61,7 +61,7 @@ v0.3.1 新增「双场均衡扫描」。标量重磁有界反演先扫描七档�
 
 ### 导出反演结果 DAT
 
-v0.3.1 可在「物性成像 → 导出」保存二维拟合曲线与物性组合图 PNG，使用反演时的目标数据、预测值和原始网格。标量重磁结果新增「联合体元」DAT，按同一网格输出坐标、密度差和磁化强度差或磁化率差。
+本次修订可在「物性成像 → 导出」保存二维拟合曲线与物性组合图 PNG，使用反演时的目标数据、预测值和原始网格。标量重磁结果新增「联合体元」DAT，按同一网格输出坐标、密度差和磁化强度差或磁化率差。
 
 在「反演 → 结果诊断 → 导出反演结果 DAT」或 Ctrl + E 的「正反演结果」中选择来源与数据。物性成像窗口的「导出」也可直接进入。保存前可预览列顺序、单位和前四行。每次保存一个无表头、制表符分隔的数值文件。默认垂向坐标为 d = −高程，向下为正（文件名以 -d 结尾），可改为向上为正的高程（-z）。只转换坐标，场值和磁化矢量方向保持不变。
 
@@ -361,7 +361,7 @@ npm run build
 
 使用 `scripts/validate-survey.py` 时，`peakShiftMetres` 表示同一组网格范围内的留出测点中，实测与预测最大值所在位置的平面距离。邻域扩大可能改变预测峰的排名。结合 `predictedPeakMargin`（前两名预测差值）和 `predictedAtObservedMax`（实测最大值位置的预测值）判断局部平滑程度。
 
-程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明、`notices/SBOM.json` 及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.3.1-win-x64.zip`。
+程序输出至 `dist/GravWeave.exe`。便携包包含桌面程序、说明、可选 Python 依赖清单、SDK、第三方声明、`notices/SBOM.json` 及 `SHA256SUMS.txt`。源码目录中的安装脚本默认读取 `dist/GravWeave-beta-v0.3.0-win-x64.zip`。
 
 ~~~powershell
 .\scripts\install.ps1 -VerifyOnly
@@ -388,6 +388,6 @@ npm run build
 
 ## 产品声明
 
-GravWeave beta v0.3.1 为 Windows 测试版本，适用于教学、科研原型和勘探数据初步分析。位场反演具有多解性，正式成果应结合独立观测、地质资料和专业复核。建议保留原始数据及可追溯的工区备份。
+GravWeave beta v0.3.0 为 Windows 测试版本，适用于教学、科研原型和勘探数据初步分析。位场反演具有多解性，正式成果应结合独立观测、地质资料和专业复核。建议保留原始数据及可追溯的工区备份。
 
 第三方组件依各自许可使用，详见 notices/。本仓库供公开查阅，未另行授予本项目代码的商业分发许可。产品名称与版本不代表第三方机构对结果的认可或认证。
