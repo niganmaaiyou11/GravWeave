@@ -260,4 +260,4 @@ function formatProcessed(key,{rows,unit,heights,knownSurface},steps,ext,line,ver
   return header+output.map(row=>row.join(sep)).join("\r\n");
 }
 
-if(typeof module!=="undefined")module.exports={processData};
+if(typeof module!=="undefined")module.exports={processData,operations,formatProcessed};

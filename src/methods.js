@@ -662,7 +662,7 @@ function replayMacro(){
     }catch(e){$("dialogError").textContent=e.message;}finally{file.disabled=false;}
   };
 }
-if(typeof module!=="undefined")module.exports={macroSteps,solveCrossings};
+if(typeof module!=="undefined")module.exports={macroSteps,solveCrossings,removeTrend};
 
 function networkBatches(){
   const batches=new Map();

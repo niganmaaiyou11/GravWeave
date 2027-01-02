@@ -29,6 +29,7 @@ try {
         foreach($pair in @(
             @('src/workbench.js','src/workbench.tsx'),
             @('src/plane.bundle.js','src/plane-worker.js'),
+            @('src/replay.bundle.js','src/replay-worker.js'),
             @('sdk/workflow.cjs','src/sdk-bridge.js')
         )){
             if(!(Test-Path $pair[0])){throw "$($pair[0]) missing; run build.ps1 first."}

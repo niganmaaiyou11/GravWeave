@@ -85,7 +85,7 @@ const GWDelivery=(()=>{
    line.profileView={version:1,source:"data",mode:channels.length===2?"both":channels[0]==="grav"?"g":"m",linesOnly,curves:{}};
    for(const f of fields)line.profileView.curves[f.key]=GWWorkspaceView.snapshotSelection(again[f.key],f.main,f.overlays);
    files["profile.gmp2"]=JSON.stringify({version:2,surveys:{activeLineId:line.id,lines:[line]},scenarios:[]});
-   files["README.txt"]="GravWeave "+OPS_VERSION+"\r\n解压后先查看 SVG 与 manifest.json。DAT 无表头，列顺序见清单，距离与高程均为米。原场为导入映射后的数值。步骤号从 1 开始，清单索引从 0 开始，-1 代表原场。打开 profile.gmp2 复算本测线处理结果。无模型、外部插件和原文件路径。此包不复现反演或训练。\r\n";
+   files["README.txt"]="GravWeave "+OPS_VERSION+"\r\n可在「成果 → 交付检查 → 打开复现 ZIP」中核对后点击「只读复算」。也可解压后查看 SVG 与 manifest.json。DAT 无表头，列顺序见清单，距离与高程均为米。原场为导入映射后的数值。步骤号从 1 开始，清单索引从 0 开始，-1 代表原场。打开 profile.gmp2 复算本测线处理结果。无模型、外部插件和原文件路径。此包不复现反演或训练。\r\n";
    return {files,fields};
  }
  function imageRecord(image){
@@ -150,6 +150,8 @@ const GWDelivery=(()=>{
    printing=true;
    try{
    const {files,fields}=lineSnapshot();
+   check(p.pipeline.length<=1024&&Object.keys(files).length+3+Number(includeImage&&!!p.imaging)<=1024,
+     "复现包最多支持 1024 个步骤及 1024 份文件，请精简处理链。");
    const review=includeImage&&p.imaging?imageRecord(p.imaging):null;
    if(review){
      files["imaging-review.json"]=JSON.stringify(review);
@@ -157,7 +159,7 @@ const GWDelivery=(()=>{
    }
    const pdf=await printSnapshot(files,fields,review);
    files["profile-report.pdf"]=pdf;
-   const manifest={schema:"gravweave-profile/1",version:OPS_VERSION,created:new Date().toISOString(),fields,sha256:{}};
+   const manifest={schema:"gravweave-profile/1",version:OPS_VERSION,buildId:await send("buildId",{}),created:new Date().toISOString(),fields,sha256:{}};
    let size=0;
    for(const [name,content] of Object.entries(files)){
      size+=JSON.stringify(content).length;
@@ -169,32 +171,84 @@ const GWDelivery=(()=>{
    await exportText("profile-reproduction",files,"zip");
    }finally{printing=false}
  }
- function verifyPackage(){
-   const picker=document.createElement("input");picker.multiple=true;picker.type="file";
-   picker.onchange=async()=>{
-     try{
-       const files=new Map(Array.from(picker.files,f=>[f.name,f])),manifest=files.get("manifest.json");
-       check(manifest&&manifest.size<4000000,"请选择解压后的 manifest.json 和全部成果文件");
-       const m=JSON.parse(await manifest.text());
-       check(m.schema==="gravweave-profile/1"&&Array.isArray(m.fields)&&m.sha256&&Object.keys(m.sha256).length>0,"不支持的清单格式");
-       check(Object.hasOwn(m.sha256,"profile.gmp2")&&m.fields.length>=1&&m.fields.length<=2,"清单缺少工区或有效通道");
-       const rows=[m.version===OPS_VERSION?"版本一致":"版本不同 · "+String(m.version)];
-       for(const [name,sum] of Object.entries(m.sha256)){
-         const f=files.get(name);
-         const state=!f?"缺文件":f.size>268435456?"超出校验上限":await digest(await f.arrayBuffer())===sum?"一致":"内容不符";
-         rows.push(name+"　"+state);
-       }
-       for(const field of m.fields){
-         if(!["grav","mag"].includes(field?.key))continue;
-         const current=processed[field.key]?.original;
-         const same=current&&await digest(formatProcessed(field.key,current,[],"dat","L01",current.knownSurface?"up":"none"))===m.sha256[field.key+".dat"];
-         rows.push(seriesNames[field.key]+"　"+(!current?"当前无输入":same?"当前输入一致":"当前输入不同"));
-       }
-       dialog("复现包只读核对","",null,null,true);
-       reportElement($("dialogBody"),"pre",rows.join("\n"),"sourcePreview");
-     }catch(error){reportFailure(error)}
-   };
+ function verifyPackage(zip=false){
+   const picker=document.createElement("input");picker.multiple=!zip;picker.type="file";
+   if(zip)picker.accept=".zip";
+   picker.onchange=()=>{if(picker.files.length)openReplay(Array.from(picker.files));};
    picker.click();
+ }
+ function openReplay(files){
+   dialog("复现包只读核对",'<div id="replayReview"><p role="status">正在核对文件清单与 SHA-256…</p></div>',null,null,true);
+   const dlg=$("dialog"),root=$("replayReview"),status=root.firstChild;
+   dlg.style.width="min(940px,94vw)";
+   const worker=new Worker("replay.bundle.js",{name:"profile-replay"});
+   const local=send("buildId",{}).catch(()=>null);
+   const current={};
+   for(const key of ["grav","mag"]){
+     const c=processed[key]?.original;
+     if(c)current[key]=digest(formatProcessed(key,c,[],"dat","L01",c.knownSurface?"up":"none"));
+   }
+   let report=null;
+   const active=()=>dlg.open&&root.isConnected;
+   function dispose(){worker.terminate();dlg.removeEventListener("close",onClose);}
+   function onClose(){if(!active())dispose();}
+   dlg.addEventListener("close",onClose);
+   function fail(reason){
+     dispose();
+     if(!active())return;
+     status.textContent="核对未完成　"+reason;
+     status.className="analysisWarnings";
+   }
+   worker.onerror=e=>fail(e.message||"无法启动复算线程");
+   worker.onmessage=async({data})=>{
+     if(!active()){dispose();return;}
+     if(data.error){fail(data.error);return;}
+     if(data.preview){
+       const preview=data.preview,buildId=await local;
+       const inputs=await Promise.all(preview.channels.map(async c=>({...c,
+         match:current[c.key]?await current[c.key]===c.hash:null})));
+       if(!active()){dispose();return;}
+       report={schema:"gravweave-profile-check/1",source:preview,localVersion:OPS_VERSION,localBuildId:buildId,inputs};
+       status.textContent=preview.count+" 个文件核对通过　摘要一致仅说明包内文件相互匹配，请自行确认来源。";
+       const sameVersion=preview.version===OPS_VERSION;
+       const sameBuild=!!preview.buildId&&buildId===preview.buildId;
+       const message=!preview.buildId||!buildId?"构建标识缺失":sameBuild?"构建一致":"构建不同";
+       reportElement(root,"p","来源版本 "+preview.version+"　当前版本 "+OPS_VERSION+"　"+message+
+         (sameVersion?"":"，不同版本的处理结果可能存在差异"),sameBuild&&sameVersion?"":"analysisWarnings");
+       reportElement(root,"p","清单 SHA-256　"+preview.manifestSHA256,"replayDigest");
+       for(const c of inputs)reportElement(root,"p",seriesNames[c.key]+"　"+c.stations+" 个测点　"+c.steps+
+         " 个处理步骤　"+(c.match==null?"当前无该通道":c.match?"当前原场一致":"当前原场不同，将使用包内观测"));
+       reportElement(root,"p","复算使用包内归一化原场、观测高程和处理参数，仅在后台内存中运行。关闭可取消，当前工区保持不变。"+
+         (preview.imaging?"附带的成像快照仅核对文件摘要，不执行反演或训练。":""));
+       const run=mkButton("只读复算",()=>{
+         run.remove();status.textContent="正在重新计算测线处理链…";
+         worker.postMessage({run:true});
+       });
+       run.className="primary";$("actions").prepend(run);
+       return;
+     }
+     dispose();
+     const rows=data.rows,changed=rows.filter(r=>r.changed>0).length;
+     const nonconverged=rows.filter(r=>r.converged===false).length;
+     status.textContent=rows.length+" 份 DAT 已复算　"+(changed?changed+" 份存在数值差异":"全部数值一致")+
+       (nonconverged?"　"+nonconverged+" 个步骤未收敛，需复核":"");
+     if(changed||nonconverged)status.className="analysisWarnings";
+     const table=reportElement(root,"table","");
+     const head=table.createTHead().insertRow(),body=table.createTBody();
+     for(const label of ["输出文件","样点","差异点","首个差异行","最大里程差 / m","最大高程差 / m","最大场差","场差 RMS","单位","状态"])
+       reportElement(head,"th",label).scope="col";
+     const fmt=v=>v?v.toExponential(3):"0";
+     for(const r of rows){
+       const row=body.insertRow();
+       const state=r.changed?"数值不同":r.exact?"一致":"仅格式不同";
+       for(const value of [r.file,r.n,r.changed,r.firstDifference?.line??"—",fmt(r.maxX),r.hasZ?fmt(r.maxZ):"—",fmt(r.maxValue),fmt(r.rms),r.unit,state+(r.converged===false?"　未收敛":"")])
+         row.insertCell().textContent=value;
+     }
+     reportElement(root,"p","按行比较，不进行插值或舍入。差异点计入里程、高程或场值任一变化。两列文件不比较高程。");
+     report.rows=rows;report.checked=new Date().toISOString();
+     $("actions").prepend(mkButton("导出复算记录 JSON",()=>exportText("profile-check",JSON.stringify(report,null,2),"json").catch(reportFailure)));
+   };
+   worker.postMessage({files});
  }
  function review(){
    check(p,"请打开工区");
@@ -215,13 +269,13 @@ const GWDelivery=(()=>{
        unloaded:pendingDbLines().length,layoutConfigured:!!p.layout,lines:list},null,2),"json");
    },true);
    const docs=$("dialogBody");
-   reportElement(docs,"p","测线复现包仅包含当前测线的归一化观测、处理参数、每步 DAT、曲线 SVG、PDF 与校验清单。请检查图中名称及数据分享权限。解压后可多选文件只读核对。");
+   reportElement(docs,"p","测线复现包仅包含当前测线的归一化观测、处理参数、每步 DAT、曲线 SVG、PDF 与校验清单。请检查图中名称及数据分享权限。接收方可直接打开 ZIP 核对并只读复算，也可选择解压后的全部文件。");
    const include=document.createElement("input");include.type="checkbox";include.id="includeImageReview";
    if(p.imaging){
      const label=document.createElement("label");
      label.append(include," 附带成像复核快照（含测点坐标和物性值，不含模型权重）");docs.append(label);
    }
-   docs.append(mkButton("核对解压文件",verifyPackage),mkButton("导出测线复现包",()=>{
+   docs.append(mkButton("打开复现 ZIP",()=>verifyPackage(true)),mkButton("核对解压文件",()=>verifyPackage(false)),mkButton("导出测线复现包",()=>{
      check($("reviewRights").value.trim()&&$("reviewUnits").checked&&$("reviewOverwrite").checked,"请先完成交付检查");
      $("dialog").close();reproduce(include.checked).catch(reportFailure);
    }));
@@ -248,5 +302,5 @@ const GWDelivery=(()=>{
      finally{verify.disabled=button.disabled=false}
    };
  }
- return {layouts,review,updates,lineSnapshot};
+ return {layouts,review,updates,lineSnapshot,openProfileZip:()=>verifyPackage(true)};
 })();

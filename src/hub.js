@@ -74,6 +74,7 @@ async function startHub(){
   add(actions,"打开工区库　.gmproj",()=>readDatabase(),"table");
   add(actions,"导入剖面地形与异常",async()=>{const f=await send("open",{ext:"terrain"});if(f&&!p)await openData("terrain",f);},"wave");
   add(actions,"导入平面测网",async()=>{const f=await send("open",{ext:"xyz"});if(f&&!p)await importSpatial(f);},"map");
+  add(actions,document.documentElement.lang==="en"?"Verify profile ZIP":"核对测线复现 ZIP",()=>GWDelivery.openProfileZip(),"folder");
   const list=$("hubRecent"),banner=$("hubRecovery");
   if(!native)return;
   const [recent,recovery]=await Promise.all([send("recentList",{}),send("recoveries",{})]);
