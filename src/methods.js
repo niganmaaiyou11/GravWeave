@@ -211,7 +211,7 @@ function euler(){
         const a=samples[Math.max(i-1,0)],b=samples[Math.min(i+1,n-1)];
         return(b[1]-a[1])/(b[0]-a[0]);
       });
-      const output=[];
+      const output=[],rej={singular:0,outside:0};
       for(let start=0;start+width<=n;start++){
         const stop=start+width,center=xs[start+(width-1)/2];
         const target=samples.slice(start,stop).map(([x,v],j)=>(x-center)*dx[start+j]+N*v);
@@ -219,12 +219,18 @@ function euler(){
           const [shift,depth,base]=leastSquares([dx.slice(start,stop),dz.slice(start,stop),Array(width).fill(1)],target);
           if(depth>0&&center+shift>=xs[start]&&center+shift<=xs[stop-1])
             output.push([center,center+shift,height-depth,depth,base/N]);
+          else rej.outside++;
         }catch(err){
           if(!err.message.includes("秩不足"))throw err;
+          rej.singular++;
         }
       }
-      check(output.length>0,"没有落在窗口内且深度为正的有效解");
-      change(q=>q.euler=output,"欧拉解 "+output.length+" 个，显示于剖面");
+      check(output.length>0,"没有落在窗口内且深度为正的有效解（秩不足 "+rej.singular+"，越界 "+rej.outside+"）");
+      const dAvg=output.reduce((s,r)=>s+r[3],0)/output.length;
+      const dStd=Math.sqrt(output.reduce((s,r)=>s+(r[3]-dAvg)**2,0)/output.length);
+      const xAvg=output.reduce((s,r)=>s+r[1],0)/output.length;
+      const xStd=Math.sqrt(output.reduce((s,r)=>s+(r[1]-xAvg)**2,0)/output.length);
+      change(q=>q.euler=output,"欧拉解 "+output.length+" 个（拒绝：秩不足 "+rej.singular+" / 越界 "+rej.outside+"；深度 "+fmt(dAvg,1)+"±"+fmt(dStd,1)+" m，位置 σ="+fmt(xStd,1)+" m）");
       setStage(2);
       exportText("欧拉解","\uFEFF窗口中心,距离,高程,深度,背景值\r\n"+output.map(row=>row.join(",")).join("\r\n"));
     },"计算并导出");

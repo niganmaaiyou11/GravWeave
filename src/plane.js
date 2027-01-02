@@ -396,7 +396,35 @@ function planeEuler(){
   },"定位并聚类");
   const note=document.createElement("p");
   note.textContent="深度从当前水平观测面向下计。默认指数仅供试算，须按目标体和输入场选择。十字标记为解簇均值，成果菜单可导出全部解簇。";
-  $("dialogBody").append(note);
+  $("dialogBody").append(note,mkButton("多窗口与指数稳定性扫描",()=>{
+    const index=Number($("arg0").value),width=Number($("arg1").value),stride=Number($("arg2").value);
+    const radius=Number($("arg3").value),minCount=Number($("arg4").value),maxError=Number($("arg5").value);
+    setTimeout(()=>{
+      dialog("Euler 多窗口与构造指数扫描",'<p id="esStatus" role="status">正在计算多组窗宽与构造指数…</p><div id="esOut"></div>',null,null,true);
+      const w=new Worker("plane.bundle.js");
+      const dlg=$("dialog"),stop=()=>{w.terminate();dlg.removeEventListener("close",stop);};
+      dlg.addEventListener("close",stop);
+      w.onerror=e=>{stop();if($("esStatus"))$("esStatus").textContent="扫描失败："+(e.message||"worker error");};
+      w.onmessage=({data:{result,error}})=>{
+        stop();
+        if(!$("esStatus"))return;
+        if(error){$("esStatus").textContent="扫描失败："+error;return;}
+        $("esStatus").textContent=`有效组合 ${result.okCount}/${result.total} · 主簇深度跨度 ${result.depthSpread.toPrecision(4)} m（仅供参考，不给出单一确定深度）`;
+        const tbl=document.createElement("table");
+        tbl.innerHTML="<tr><th>N</th><th>窗宽</th><th>状态</th><th>通过/总窗</th><th>解簇数</th><th>主簇深 / m</th><th>深度 σ / m</th><th>水平 σ / m</th><th>投票</th></tr>"+
+          result.cases.map(c=>c.ok
+            ?`<tr><td>${c.index}</td><td>${c.width}</td><td>稳定</td><td>${c.accepted}/${c.windows}</td><td>${c.clusters}</td><td>${c.topZ.toPrecision(4)}</td><td>${c.stdZ.toPrecision(3)}</td><td>${c.stdH.toPrecision(3)}</td><td>${c.topCount}</td></tr>`
+            :`<tr><td>${c.index}</td><td>${c.width}</td><td>无解</td><td colspan="6" style="text-align:left">${textEscape(c.reason||"")}</td></tr>`).join("");
+        $("esOut").replaceChildren(tbl);
+        $("actions").prepend(mkButton("导出扫描 CSV",()=>{
+          const csv="index,width,ok,accepted,windows,clusters,topZ_m,stdZ_m,stdH_m,topCount,reason\r\n"+
+            result.cases.map(c=>[c.index,c.width,c.ok?1:0,c.accepted,c.windows,c.clusters,c.topZ??"",c.stdZ??"",c.stdH??"",c.topCount??"",JSON.stringify(c.reason||"")].join(",")).join("\r\n");
+          exportText("euler-stability",csv,"csv").catch(reportFailure);
+        }));
+      };
+      w.postMessage({grid:g,cfg:{op:"eulerStability",index,width,stride,radius,minCount,maxError}});
+    },0);
+  }));
 }
 function planeCVDialog(){
   const input=planeInput();
@@ -419,6 +447,7 @@ function planeCVDialog(){
     w.onmessage=({data:{result,error}})=>{
       stop();
       if(!$("cvStatus"))return;
+      if($("dialogTitle"))$("dialogTitle").textContent="留线交叉验证结果";
       if(error){$("cvStatus").textContent="验证失败："+error;return;}
       const unit=input.unit||units[input.key]||"";
       $("cvStatus").textContent="方向 "+result.axis.toUpperCase()+"　评估 "+result.linesTested+"/"+result.linesTotal+" 条测线　有效点 "+result.evaluated+"（边缘跳过 "+result.skipped+"）　总体 RMSE "+result.rmse.toPrecision(4)+" "+unit+"　MAE "+result.mae.toPrecision(4)+"　偏差 "+result.bias.toPrecision(4);

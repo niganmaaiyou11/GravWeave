@@ -642,6 +642,7 @@ function eulerWindows(g,east,north,down,{index,width,stride,radius,minCount,maxE
   const count=(1+Math.floor((nx-width)/stride))*(1+Math.floor((ny-width)/stride));
   requireValid(count<=30000&&count*n<=25000000,"窗口过多，请增加步长");
   const candidates=[];
+  const rejected={flat:0,singular:0,bounds:0,error:0,smallCluster:0};
   const a=Array.from({length:4},()=>new Float64Array(n));
   const dot=(u,v)=>{let s=0;for(let i=0;i<n;i++)s+=u[i]*v[i];return s;};
   for(let y=half;y<ny-half;y+=stride)for(let x=half;x<nx-half;x+=stride){
@@ -656,16 +657,17 @@ function eulerWindows(g,east,north,down,{index,width,stride,radius,minCount,maxE
     }
     for(let h=0;h<4;h++)for(let k=0;k<n;k++)a[h][k]-=avg[h];
     const scale=a.map(v=>Math.sqrt(dot(v,v)));
-    if(scale.some(v=>!Number.isFinite(v)||v===0))continue;
+    if(scale.some(v=>!Number.isFinite(v)||v===0)){rejected.flat++;continue;}
     const normal=[0,1,2].map(i=>a.map((v,j)=>dot(a[i],v)/scale[i]/scale[j]));
     const [ab,ac,bc]=[normal[0][1],normal[0][2],normal[1][2]];
-    if(1+2*ab*ac*bc-ab*ab-ac*ac-bc*bc<1e-6)continue;
+    if(1+2*ab*ac*bc-ab*ab-ac*ac-bc*bc<1e-6){rejected.singular++;continue;}
     const [u,v,z]=solve(normal).map((q,i)=>q*scale[3]/scale[i]);
-    if(!(z>0&&z<=width*Math.max(dx,dy)&&Math.abs(u)<=half*dx&&Math.abs(v)<=half*dy))continue;
+    if(!(z>0&&z<=width*Math.max(dx,dy)&&Math.abs(u)<=half*dx&&Math.abs(v)<=half*dy)){rejected.bounds++;continue;}
     let ss=0;
     for(let k=0;k<n;k++)ss+=(a[3][k]-u*a[0][k]-v*a[1][k]-z*a[2][k])**2;
     const error=Math.sqrt(ss)/scale[3];
     if(error<=maxError)candidates.push([x0+x*dx+u,y0+y*dy+v,z,(avg[3]-u*avg[0]-v*avg[1]-z*avg[2])/index,error]);
+    else rejected.error++;
   }
   // Greedy seed-radius clustering in E,N,depth; each estimate votes once.
   const bins=new Map(),groups=[];
@@ -679,15 +681,21 @@ function eulerWindows(g,east,north,down,{index,width,stride,radius,minCount,maxE
       }
     }
     if(!group){
-      group={seed:r,sum:[0,0,0,0,0],count:0};groups.push(group);
+      group={seed:r,sum:[0,0,0,0,0],sq:[0,0,0],count:0};groups.push(group);
       const id=[x,y,z].join();if(!bins.has(id))bins.set(id,[]);bins.get(id).push(group);
     }
-    group.count++;r.forEach((v,i)=>group.sum[i]+=v);
+    group.count++;r.forEach((v,i)=>{group.sum[i]+=v;if(i<3)group.sq[i]+=v*v;});
   }
-  const clusters=groups.filter(g=>g.count>=minCount).sort((a,b)=>b.count-a.count)
-    .map(g=>[...g.sum.map(v=>v/g.count),g.count]);
-  requireValid(clusters.length,"没有稳定解簇，请复核构造指数、窗宽、误差和聚类半径");
-  return {clusters,count,accepted:candidates.length,index,width,stride,radius,minCount,maxError};
+  const kept=groups.filter(g=>g.count>=minCount).sort((a,b)=>b.count-a.count);
+  rejected.smallCluster=groups.length-kept.length;
+  const clusters=kept.map(g=>[...g.sum.map(v=>v/g.count),g.count]);
+  const clusterStats=kept.map(g=>{
+    const mean=g.sum.slice(0,3).map(v=>v/g.count);
+    const std=mean.map((m,i)=>Math.sqrt(Math.max(0,g.sq[i]/g.count-m*m)));
+    return {e:mean[0],n:mean[1],z:mean[2],stdE:std[0],stdN:std[1],stdZ:std[2],count:g.count};
+  });
+  requireValid(clusters.length,"没有稳定解簇（弱场 "+rejected.flat+"，病态 "+rejected.singular+"，越界 "+rejected.bounds+"，高残差 "+rejected.error+"，小簇 "+rejected.smallCluster+"）");
+  return {clusters,clusterStats,rejected,count,accepted:candidates.length,index,width,stride,radius,minCount,maxError};
 }
 // Vertical contact on a pole-reduced horizontal grid. Distances are metres.
 function contactDepth({nx,ny,x0,y0,dx,dy},tilt,strength,{threshold,spacing,range}){
@@ -823,4 +831,28 @@ function leaveLineOutCV(rows,cfg){
   return {axis,method,linesTested:perLine.length,linesTotal:lines.length,evaluated,skipped,
     rmse:Math.sqrt(totalSq/evaluated),mae:totalAbs/evaluated,bias:totalBias/evaluated,perLine};
 }
-module.exports={coverageMask,convexHull,pointInConvexHull,gridRows,spectral,levelGrid,eulerWindows,contactDepth,leaveLineOutCV};
+// Multi-window and structural-index stability sweep for 3D Euler deconvolution.
+function eulerStability(g,opts){
+  requireValid(!g.blankMask,"网格含空白节点，请先截取完整区域再进行频域处理");
+  const east=spectral(g,{op:"east"}),north=spectral(g,{op:"north"}),down=spectral(g,{op:"vdr"});
+  const maxW=Math.min(81,g.nx,g.ny);
+  const rawWidths=Array.isArray(opts.widths)&&opts.widths.length?opts.widths:[opts.width-4,opts.width,opts.width+4];
+  const widths=[...new Set(rawWidths.map(w=>Math.max(5,Math.min(maxW,w%2?w:w+1))).filter(w=>w>=5&&w<=maxW))];
+  const rawIdx=Array.isArray(opts.indices)&&opts.indices.length?opts.indices:[Math.max(0.5,opts.index-0.5),opts.index,Math.min(5,opts.index+0.5)];
+  const indices=[...new Set(rawIdx.filter(v=>Number.isFinite(v)&&v>0&&v<=5))];
+  const cases=[];
+  for(const index of indices)for(const width of widths){
+    try{
+      const r=eulerWindows(g,east,north,down,{index,width,stride:opts.stride,radius:opts.radius,minCount:opts.minCount,maxError:opts.maxError});
+      const top=r.clusters[0],st=r.clusterStats[0];
+      cases.push({index,width,ok:true,windows:r.count,accepted:r.accepted,clusters:r.clusters.length,
+        topE:top[0],topN:top[1],topZ:top[2],stdZ:st.stdZ,stdH:Math.hypot(st.stdE,st.stdN),topCount:top[5],rejected:r.rejected});
+    }catch(e){
+      cases.push({index,width,ok:false,windows:0,accepted:0,clusters:0,reason:e.message});
+    }
+  }
+  const okZ=cases.filter(c=>c.ok).map(c=>c.topZ);
+  const depthSpread=okZ.length>=2?Math.max(...okZ)-Math.min(...okZ):0;
+  return {cases,okCount:okZ.length,total:cases.length,depthSpread};
+}
+module.exports={coverageMask,convexHull,pointInConvexHull,gridRows,spectral,levelGrid,eulerWindows,eulerStability,contactDepth,leaveLineOutCV};

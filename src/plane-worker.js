@@ -1,5 +1,5 @@
 "use strict";
-const {coverageMask,gridRows,spectral,levelGrid,leaveLineOutCV}=require("./plane-core");
+const {coverageMask,gridRows,spectral,levelGrid,leaveLineOutCV,eulerStability}=require("./plane-core");
 self.onmessage=({data:{rows,cfg,grid,maskGeometry}})=>{
   try{
     if(maskGeometry){
@@ -8,6 +8,10 @@ self.onmessage=({data:{rows,cfg,grid,maskGeometry}})=>{
     }
     if(cfg?.op==="leaveLineOutCV"){
       self.postMessage({result:leaveLineOutCV(rows,cfg)});
+      return;
+    }
+    if(cfg?.op==="eulerStability"){
+      self.postMessage({result:eulerStability(grid,cfg)});
       return;
     }
     cfg.diagnostic={};
