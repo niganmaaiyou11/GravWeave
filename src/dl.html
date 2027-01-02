@@ -27,7 +27,7 @@
 <dialog id="groupDialog"><div class="envHead"><h2>打包为子图</h2><button id="grpCancel">取消</button></div><label>子图名称 <input id="grpName" value="自定义子图"></label><label>输入端口名（逗号分隔）<input id="grpIn" value="特征输入"></label><label>输出端口名 <input id="grpOut" value="特征输出"></label><label><input id="grpSave" type="checkbox" checked> 同时保存到「我的模块」</label><div class="envActions"><button id="grpOk" class="primary">确认打包</button></div></dialog>
 <dialog id="lineDialog">
 <div class="envHead"><h2>跨测线训练划分</h2><button id="lineCancel">取消</button></div>
-<p>适用于同地形、同测点的二维标量反演。应用后启用无标签物理训练。主线固定参与训练，同一测区的相邻测线请填相同来源组。</p>
+<p>二维标量反演可使用不同地形和观测高度，测点里程与垂向基准须一致。各线独立计算网格顶面和观测高程。应用后启用无标签物理训练。主线固定参与训练，同一测区的相邻测线请填相同来源组。</p>
 <div class="lineScroll"><table class="cmpTable"><thead><tr><th>测线</th><th>用途</th><th>来源组</th></tr></thead><tbody id="lineRows"></tbody></table></div>
 <p id="lineSummary" role="status"></p>
 <small>验证线参与早停和调度，测试线仅用于最终评估。验证损失按主线各通道均方根归一化。来源组由你声明，软件无法仅凭里程判断测区是否重叠。</small>

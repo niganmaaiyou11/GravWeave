@@ -1448,7 +1448,7 @@ def run_multi_survey(job, root, dll):
          **({ "generalization": report } if action == "generalize" else { "heteroReport": report }))
 
 
-def line_partition(lines, observations, mask):
+def line_partition(lines, observations, mask, geometries=None):
     if not isinstance(lines, list) or len(lines) != len(observations):
         raise ValueError("测线划分与输入数量不一致")
     groups, seen, hashes, audit = {}, set(), set(), []
@@ -1466,10 +1466,13 @@ def line_partition(lines, observations, mask):
         group = group.strip().casefold()
         if groups.setdefault(group, role) != role:
             raise ValueError("同一来源组不能跨训练、验证或测试集")
-        digest = hashlib.sha256((values + 0.).tobytes() + mask.tobytes()).hexdigest()
-        if digest in hashes:
+        raw = (values + 0.).tobytes()
+        signature = hashlib.sha256(raw).digest()
+        if signature in hashes:
             raise ValueError("测线观测重复，请排除重复或复制的测线")
-        hashes.add(digest)
+        hashes.add(signature)
+        local_mask = geometries[len(audit)][1] if geometries else mask
+        digest = hashlib.sha256(raw + local_mask.tobytes()).hexdigest()
         audit.append(dict(id=key, name=row.get("name", key), split=role, groupId=group, obsHash=digest))
     roles = [r["split"] for r in audit]
     if roles[0] != "train" or roles.count("train") < 2 or "val" not in roles:
@@ -1543,7 +1546,7 @@ def run(job,root,dll):
     if multi and (job["action"] not in ("train","trial","resume","infer","export")
                   or not plan.get("pinn") or len(shape)!=2 or output_mode!="scalar" or hetero
                   or plan.get("prior") or job.get("fixedCells") or plan.get("fixedCells") or ftg_in or plan.get("seismicInput")):
-        raise ValueError("跨线训练仅支持同几何二维无标签标量反演，不支持先验或钻孔约束")
+        raise ValueError("跨线训练仅支持同里程二维无标签标量反演，不支持先验或钻孔约束")
     if not 1<=count<=32 or (count>1 and not multi and job["action"]!="infer"):
         raise ValueError("批量推理数量无效")
     if ftg_in and count>1:
@@ -1561,6 +1564,24 @@ def run(job,root,dll):
         raise ValueError("快照长度或数值无效")
     obs=raw[52+3*n:52+5*n].reshape(2,n)[ids]
     mask=raw[52+5*n:52+5*n+m]
+    # Each secondary profile shares horizontal stations and cell dimensions only.
+    geometries=[(kernel,mask)]*count
+    if "lineGeometry" in job:
+        nx,nz=cfg["nx"],cfg["nz"]
+        if not multi or count<3 or job["lineGeometry"]!=1 or len(tail)!=(count-1)*(1+nx+n) or not np.isfinite(tail).all():
+            raise ValueError("跨线地形数据段无效")
+        for i,block in enumerate(tail.reshape(count-1,-1),1):
+            top,air,z=block[0],block[1:1+nx],block[1+nx:]
+            if (np.any(air!=np.floor(air)) or np.any(air<0) or np.any(air>nz)
+                    or not np.any(air<nz) or (not plan.get("mask") and (air.any() or top>=z.min()))):
+                raise ValueError("跨线网格顶面或空气掩膜无效")
+            local=kernel.copy()
+            local[5]=top
+            local[54::3]=z
+            active_mask=(np.arange(nz)[:,None]>=air).astype(np.float64).ravel()
+            if not np.array_equal(local,kernel) or not np.array_equal(active_mask,mask):
+                geometries[i]=(local,active_mask)
+        tail=tail[len(tail):]
     prior=raw[-2*m:].reshape(2,m)[ids] if output_mode!="mvi" else np.zeros((0,m),dtype=np.float64)
     ftg_obs=ftg_G=ftg_sigma=ftg_scale=ftg_col_norm=None
     if ftg_in:
@@ -1650,7 +1671,7 @@ def run(job,root,dll):
             mu=np.tanh(raw_out[:,:out_ch].reshape(raw_out.shape[0],out_ch,m))
             lv=np.clip(raw_out[:,out_ch:].reshape(raw_out.shape[0],out_ch,m),-8.0,2.0) if hetero else None
         return mu,lv
-    def decode_np(raw_out):
+    def decode_np(raw_out,line=0):
         mu,lv=split_head_np(raw_out)
         if output_mode=="interface":
             z_rel=mu[0]
@@ -1658,7 +1679,7 @@ def run(job,root,dll):
             z_surf=top_val-z_rel*depth
             alea=(np.exp(0.5*lv[0])*depth) if hetero else None
             return phys,z_surf,alea
-        phys=apply_fix_np((mu[0]*scale+center)*mask)
+        phys=apply_fix_np((mu[0]*scale+center)*geometries[line][1])
         alea=(np.exp(0.5*lv[0])*scale*mask*(1.0-fix_mask)) if hetero else None
         return phys,None,alea
     scale_y=np.maximum(np.sqrt(np.mean(obs**2,axis=1,keepdims=True)),1e-10)
@@ -1680,14 +1701,25 @@ def run(job,root,dll):
                 or (seismic[1:]<0).any() or (seismic[1:]>1).any() or not np.isin(seismic[3],[0,1]).all()
                 or not seismic[3].any() or np.any(seismic[:3, seismic[3]==0])):
             raise ValueError("地震特征尺寸、数值或掩膜无效")
-    def feature(y,y_ftg=None):
-        b=norm_feat(adj_np(y/scale_y)/col_norm)
+    def line_forward(model,line):
+        grid,keep=geometries[line]
+        if grid is kernel:
+            return fwd_np(model[None])[0]
+        return matrix_free_op(dll,grid,0,ch_mode,model*keep,n,m)[0]
+
+    def feature(y,y_ftg=None,line=0):
+        grid,keep=geometries[line]
+        if grid is kernel:
+            b=norm_feat(adj_np(y/scale_y)/col_norm)
+        else:
+            norm=np.sqrt(matrix_free_op(dll,grid,2,ch_mode,None,n,m)*keep+1e-28)
+            b=norm_feat(matrix_free_op(dll,grid,1,ch_mode,y/scale_y,n,m)*keep/norm)
         parts=[b]
         if ftg_in:
             if y_ftg is None:raise ValueError("FTG 特征输入缺失")
             bf=np.einsum("bkn,knm->bkm",y_ftg/ftg_scale,ftg_G,optimize=True)*mask/ftg_col_norm
             parts.append(norm_feat(bf))
-        constant=np.concatenate((coords,np.sin(np.pi*coords),mask[None]),0)
+        constant=np.concatenate((coords,np.sin(np.pi*coords),keep[None]),0)
         if seismic is not None:constant=np.concatenate((constant,seismic),0)
         if plan.get("prior"):constant=np.concatenate((constant,(prior-center)/scale),0)
         parts.append(np.repeat(constant[None],len(b),0))
@@ -1699,7 +1731,12 @@ def run(job,root,dll):
               units=job["units"],crs=job["crs"],maskHash=hashlib.sha256(mask.tobytes()).hexdigest())
     if multi:
         observations = [obs, *extra]
-        audit = line_partition(plan["lineSplit"], observations, mask)
+        audit = line_partition(plan["lineSplit"], observations, mask, geometries)
+        if job.get("lineGeometry"):
+            for row,(grid,keep) in zip(audit,geometries):
+                row.update(geometryHash=hashlib.sha256(grid.tobytes()+keep.tobytes()).hexdigest(),
+                           top=float(grid[5]),activeCells=int(keep.sum()),
+                           elevationRange=[float(grid[54::3].min()),float(grid[54::3].max())])
         meta["lineSplit"] = audit
         training = [i for i,r in enumerate(audit) if r["split"]=="train"]
         validation = [i for i,r in enumerate(audit) if r["split"]=="val"]
@@ -1756,7 +1793,7 @@ def run(job,root,dll):
         budget=memory_budget(plan,len(shape),m,n,len(channels),sample_count,
                              ram_info["freeMiB"] if ram_info else None,dev_free_mib,device.type=="cuda",matrix_free=use_mf)
         emit("budget",**budget)
-        NativeForward=make_native_forward_fn(torch) if (use_mf and output_mode!="mvi") else None
+        NativeForward=make_native_forward_fn(torch) if (use_mf or job.get("lineGeometry")) and output_mode!="mvi" else None
         NativeMviForward=make_native_mvi_forward_fn(torch) if (use_mf and output_mode=="mvi") else None
         use_amp=(device.type=="cuda" and bool(plan.get("amp",False)))
         scaler=None
@@ -1887,7 +1924,7 @@ def run(job,root,dll):
         real_t=tensor(real)
         if multi:
             # Test lines enter the network only after checkpoint selection.
-            line_features = {i: feature(observations[i][None]) for i in training + validation}
+            line_features = {i: feature(observations[i][None],line=i) for i in training + validation}
             line_steps = len(training) * accumulation
         else:
             line_steps = accumulation
@@ -1960,8 +1997,13 @@ def run(job,root,dll):
                 batch_rng=torch.cuda.get_rng_state()
             totals=torch.zeros(5,dtype=torch.float64,device=device)
             for micro in range(line_steps):
+                grid,keep=kernel,mask
+                active_line=active
                 if multi:
                     line_idx = training[micro % len(training)]
+                    grid,keep=geometries[line_idx]
+                    if grid is not kernel:
+                        active_line=tensor(keep)
                     input_t = tensor(line_features[line_idx])
                     target_t = tensor(observations[line_idx])
                 else:
@@ -1978,14 +2020,14 @@ def run(job,root,dll):
                         reg_field=mu_r.reshape(1,*col_shape)
                     else:
                         model=mu_r.reshape(out_ch,m)
-                        result=(model*scale_t+center_t)*active
+                        result=(model*scale_t+center_t)*active_line
                         if has_fix:result=result*(1.0-fix_mask_t)+fix_vals_t*fix_mask_t
-                        reg_field=((result-center_t)/scale_t*active).reshape(out_ch,*shape)
+                        reg_field=((result-center_t)/scale_t*active_line).reshape(out_ch,*shape)
                     if output_mode=="mvi":
                         if use_mf:forward=NativeMviForward.apply(result,mvi_kernels,mask,dll,n,m)
                         else:forward=torch.einsum("cm,cnm->n",result,matrices_mvi).unsqueeze(0)
-                    elif use_mf:
-                        forward=NativeForward.apply(result,kernel,mask,dll,ch_mode,n,m)
+                    elif use_mf or grid is not kernel:
+                        forward=NativeForward.apply(result,grid,keep,dll,ch_mode,n,m)
                     else:
                         forward=torch.einsum("cm,cnm->cn",result,matrices)
                     physics=(((forward-target_t)/scale_y_t)**2).mean()
@@ -2050,8 +2092,8 @@ def run(job,root,dll):
                     val_n = len(validation)
                     losses = []
                     for i in validation:
-                        model = decode_np(net(tensor(line_features[i])).cpu().numpy())[0]
-                        residual = fwd_np(model[None])[0] - observations[i]
+                        model = decode_np(net(tensor(line_features[i])).cpu().numpy(),line=i)[0]
+                        residual = line_forward(model,i) - observations[i]
                         losses.append(float(np.mean((residual / scale_y)**2)))
                     val_f = sum(losses) / val_n
                     if not math.isfinite(val_f):
@@ -2169,10 +2211,10 @@ def run(job,root,dll):
     if ftg_pred is not None:
         ftg_offset=offset;blocks.append(ftg_pred.flatten());offset+=ftg_pred.size
     with_batch=[]
-    for sample in extra:
+    for i,sample in enumerate(extra,1):
         with torch.no_grad(), prediction_precision(torch, device):
-            model=decode_np(net(tensor(feature(sample[None]))).cpu().numpy())[0]
-        response=fwd_np(model[None])[0]
+            model=decode_np(net(tensor(feature(sample[None],line=i))).cpu().numpy(),line=i)[0]
+        response=line_forward(model,i)
         if not np.isfinite(response).all():raise ValueError("批量预测异常")
         blocks.extend((model.flatten(),response.flatten()))
         offset+=model.size+response.size

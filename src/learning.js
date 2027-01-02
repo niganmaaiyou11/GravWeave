@@ -134,23 +134,34 @@ async function learningRequest({type,plan,slot,task,ticket,expected,expectedJob,
       check(candidates.length&&candidates.length<=31,"请先载入 1–31 条其他原始测线");
       for(const line of candidates){
         const values=processData(line),fail=line.lineName+" 与主测线几何、通道或单位不匹配";
-        check(line.kind===p.kind&&line.crs===p.crs&&JSON.stringify(line.field)===JSON.stringify(p.field)&&
-          JSON.stringify(line.terrain)===JSON.stringify(p.terrain)&&(line.height||0)===(p.height||0),fail);
-        const sub=rows.map(r=>({x:r.x,y:r.y,z:r.z}));
+        check(line.kind===p.kind&&line.crs===p.crs&&JSON.stringify(line.field)===JSON.stringify(p.field),fail);
+        if(!split)check(JSON.stringify(line.terrain)===JSON.stringify(p.terrain)&&(line.height||0)===(p.height||0),fail);
+        const ground=x=>interpolate(line.terrain,x);
+        const sub=rows.map(r=>({x:r.x,y:r.y,z:split?ground(r.x)+(line.height||0):r.z}));
         for(const k of ["grav","mag"]){
           if(channels.includes(k)){
             const s=values[k];
             check(s?.compatible&&s.rows[0][0]<=rows[0].x&&s.rows.at(-1)[0]>=rows.at(-1).x,fail);
             if(split){
               check(s.knownSurface&&line.verticalDatum===p.verticalDatum&&s.rows.length===n&&
-                s.rows.every(([x],i)=>x===rows[i].x),line.lineName+" 的观测面、垂向基准或测点与主线不同");
+                s.rows.every(([x],i)=>x===rows[i].x&&Math.abs(s.heights[i]-sub[i].z)<1e-6),
+                line.lineName+" 的测点里程或垂向基准不匹配，或观测高程与本线地形不符");
               for(const prop of ["crs","datum"])check((line.obs[k].source?.mapping?.[prop]||"")===(p.obs[k].source?.mapping?.[prop]||""),fail);
             }
             for(const r of sub)r[k]=interpolate(s.rows,r.x);
           }
           for(const r of sub)data.push(r[k]??0);
         }
-        batch.push({line,rows:sub});
+        let local=cfg;
+        if(split){
+          const [bottom,highest]=limits(sub.map(r=>r.z));
+          local={...cfg,top:plan.mask?highest:bottom-1};
+          if(plan.mask){
+            Object.assign(local,terrainMask(local,line.terrain,ground));
+            check(local.air.some(a=>a<nz),line.lineName+" 的网格全为空气，请增加厚度");
+          }
+        }
+        batch.push({line,rows:sub,cfg:local});
       }
     }
     const fixedCells=[];
@@ -172,6 +183,14 @@ async function learningRequest({type,plan,slot,task,ticket,expected,expectedJob,
     }
     const job={slot,action:task==="batch"?"infer":task,batchCount:batch.length,plan,cfg,n,field,fixedCells,units:channels.map(k=>k==="grav"?"mGal → kg/m³":p.kind==="M"?"nT → A/m":"nT → SI"),crs:p.crs||"本地直角坐标"};
     if(split)job.plan={...plan,lineSplit:split.map((r,i)=>({...r,name:batch[i].line.lineName}))};
+    if(split&&batch.slice(1).some(item=>item.cfg.top!==top||
+        JSON.stringify(item.cfg.air)!==JSON.stringify(cfg.air)||item.rows.some((r,i)=>r.z!==rows[i].z))){
+      job.lineGeometry=1;
+      for(const item of batch.slice(1)){
+        data.push(item.cfg.top,...(item.cfg.air||Array(nx).fill(0)));
+        for(const r of item.rows)data.push(r.z);
+      }
+    }
     if(plan.seismicInput){
       check(!volume&&plan.pinn&&!["batch","samples","generalize","hetero_batch"].includes(task),"地震输入仅用于单剖面无标签反演，禁止复用于盲测数据");
       job.seismic=await GWJoint.features(cfg);
@@ -247,6 +266,7 @@ function learningResult(meta,data){
       result.ftgPredictions=slice(meta.ftgOffset,6*n);
       result.ftgObserved=input.ftgObserved;
     }
+    if(item.cfg)result.cfg=item.cfg;
     Object.assign(result,extra);
     item.result=result;
   }

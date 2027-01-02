@@ -877,14 +877,19 @@ function monitor(){
     if(meta.modelMeta?.lineMetrics){
       const table=el(area,"table");table.className="cmpTable";
       const header=el(table,"tr");
+      const terrain=meta.modelMeta.lineMetrics.some(r=>r.elevationRange);
+      if(terrain)el(area,"small","各线独立计算地形。观测高程向上为正，异地形副线使用 CPU 无矩阵正演与伴随计算。");
       for(const title of ["测线","用途","来源组",...t.grid.channels.map(k=>k==="grav"?"重力 RMSE / mGal":"磁力 RMSE / nT")])el(header,"th",title);
+      if(terrain)for(const title of ["观测高程 / m","网格顶面 / m","有效体元"])el(header,"th",title);
       for(const r of meta.modelMeta.lineMetrics){
         const row=el(table,"tr");
         for(const v of [r.name,splitNames[r.split],r.groupId,...r.rmse.map(y=>y.toPrecision(5))])el(row,"td",v);
+        if(terrain)for(const v of [r.elevationRange.map(z=>z.toFixed(2)).join(" – "),r.top.toFixed(2),r.activeCells])el(row,"td",v);
       }
       for(const r of meta.modelMeta.groupMetrics||[]){
         const row=el(table,"tr");row.className="seedSummary";
         for(const v of ["合计 "+r.count+" 条",splitNames[r.split],r.groupId,...r.rmse.map(y=>y.toPrecision(5))])el(row,"td",v);
+        if(terrain)el(row,"td","—").colSpan=3;
       }
       el(area,"small","分线误差为观测回代 RMSE，仅评价数据拟合，不能据此判断地下物性精度。");
     }
