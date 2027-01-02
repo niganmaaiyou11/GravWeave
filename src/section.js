@@ -60,7 +60,7 @@
    mappingMode();note("参数已读取，核对道范围并点击预览区间修改后才会应用");
  };
  $("last").value=Math.min(120,total);
- const persistent=[...document.querySelectorAll("input,select")].filter(n=>!["tool","compare","value","step","match"].includes(n.id));
+ const persistent=[...document.querySelectorAll("input,select")].filter(n=>!["datumFile","tool","compare","value","step","match"].includes(n.id));
  function sync(confirm=false){
    data.provenance={source:idx.hash,scope:range(),boundary:"mirror",phase:"zero",processing:"full trace before crop",updated:new Date().toISOString()};
    data.options=Object.fromEntries(persistent.map(n=>[n.id,n.type==="checkbox"?n.checked:n.value]));
@@ -104,9 +104,19 @@
    $("datum").parentElement.hidden=m==="table"||m==="header";
    $("datumSlope").parentElement.hidden=m!=="linear";
    $("datumTable").parentElement.hidden=m!=="table";
+   $("datumFile").parentElement.hidden=m!=="table";
    $("datumHeader").parentElement.hidden=m!=="header";
  }
- $("datumMode").onchange=()=>{datumToggle();draw()};
+ $("datumMode").onchange=()=>{datumToggle();zoom=null;draw()};
+ $("datumFile").onchange=async e=>{
+   const file=e.target.files[0];
+   e.target.value="";
+   if(!file)return;
+   if(file.size>1024*1024)throw Error("基准表请限制在 1 MiB 以内");
+   const points=GWTrace.parseDatumTable(await file.text());
+   $("datumTable").value=points.map(pair=>pair.join(":")).join(",");
+   zoom=null;draw();
+ };
  function datumModel(){
    return GWTrace.datumSurface($("datumMode").value,num("datum"),{
      slope:num("datumSlope"),origin:Number($("origin").value)||0,
@@ -163,13 +173,17 @@
    const count=Math.min(keys.length,Math.max(1,Math.floor(width*dpi)),512,
       Math.max(1,Math.floor(8388608/idx.max)));
    const columns=[],dz=sel("vertical"),model=dz?velocity():null;
-   const vertical=t=>dz?model.depth(t):t,time=z=>dz?model.time(z):z;
+   // Use negative elevation as the downward screen coordinate on each trace.
+   const dm=dz===2?datumModel():null,datums=new Map();
+   const vertical=(t,k)=>dz?model.depth(t)-(dm?datums.get(k):0):t;
+   const time=(z,k)=>dz?model.time(z+(dm?datums.get(k):0)):z;
    let low=Infinity,high=-Infinity,energy=0,n=0;
    const stride=Math.max(1,Math.ceil(count/80));
    // Preview decimation must not drop the earliest or latest trace.
    for(const k of keys){
      const r=data.changes.length?row(k):idx.traces[k];
-     low=Math.min(low,vertical(r.delay));high=Math.max(high,vertical(ms(r,r.n-1)));
+     if(dm)datums.set(k,traceDatum(dm,k,r));
+     low=Math.min(low,vertical(r.delay,k));high=Math.max(high,vertical(ms(r,r.n-1),k));
    }
    for(let i=0;i<count;i++){
      const k=keys[count===1?0:Math.round(i*(keys.length-1)/(count-1))],r=row(k),v=await raw(k);
@@ -183,8 +197,8 @@
    if(low===high)high++;
    const dx=width/count,scale=($("flip").checked?-1:1)*num("gain")/(num("clip")*(Math.sqrt(energy/n)||1));
    if(!Number.isFinite(low+high+scale)||!(num("gain")>0&&num("clip")>0))throw Error("检查速度模型与增益");
-   const start=j=>margin+j*(width+12),tAt=y=>time(low+(y-top)/h*(high-low)),yAt=t=>top+(vertical(t)-low)*h/(high-low);
-   frame={columns,keys,start,h,top,width,dx,side,tAt,yAt,low,high};
+   const start=j=>margin+j*(width+12),zAt=y=>low+(y-top)/h*(high-low),tAt=(y,k)=>time(zAt(y),k),yAt=(t,k)=>top+(vertical(t,k)-low)*h/(high-low);
+   frame={columns,keys,start,h,top,width,dx,side,tAt,yAt,zAt,low,high};
    plot.width=Math.round(W*dpi);plot.height=Math.round(H*dpi);
    const ink=theme("ink"),line=theme("line"),font=getComputedStyle(document.body);
    ctx.scale(dpi,dpi);ctx.fillStyle=theme("canvas");ctx.fillRect(0,0,W,H);
@@ -196,12 +210,10 @@
    const limit=(1/Math.abs(scale)).toPrecision(3);
    legend.firstElementChild.textContent="−"+limit;
    legend.lastElementChild.textContent="+"+limit;
-   const dmDisplay=dz===2?datumModel():null;
-   const firstDatum=dmDisplay?traceDatum(dmDisplay,columns[0].k,columns[0].r):0;
-   ctx.fillStyle=ink;ctx.fillText($("vertical").value+(dmDisplay&&dmDisplay.mode!=="constant"?" (首道基准)":""),5,18);
+   ctx.fillStyle=ink;ctx.fillText($("vertical").value,5,18);
    for(let i=0;i<=8;i++){
      const z=low+(high-low)*i/8;
-     ctx.fillText((dz===2?firstDatum-z:z).toFixed(1),4,top+i*h/8+4);
+     ctx.fillText((dm?-z:z).toFixed(1),4,top+i*h/8+4);
    }
    for(let j=0;j<side;j++){
      const left=start(j),lines=Math.ceil(h*dpi),image=document.createElement("canvas");
@@ -209,11 +221,11 @@
      const c=image.getContext("2d"),raster=c.createImageData(count,lines),color=sel("palette"),wiggle=sel("wiggle");
      ctx.fillStyle=ink;ctx.fillText((side===2?["原始","处理后"][j]:$("source").value)+"　"+$("axis").value,left,18);
      for(let i=0;i<count;i+=Math.max(1,Math.ceil(64/dx)))ctx.fillText(axis(columns[i].k),left+i*dx,42);
-     const times=Array.from({length:lines},(_,l)=>tAt(top+h*(l+.5)/lines));
+     const times=dm?null:Array.from({length:lines},(_,l)=>tAt(top+h*(l+.5)/lines));
      for(let i=0;i<count;i++){
        const {r,series}=columns[i];
        for(let l=0;l<lines;l++){
-         const a=GWTrace.at(series[j],sample(r,times[l]));
+         const a=GWTrace.at(series[j],sample(r,times?times[l]:tAt(top+h*(l+.5)/lines,columns[i].k)));
          if(!Number.isFinite(a)||color===2)continue;
          const u=Math.min(1,Math.max(-1,scale*a)),p=(l*count+i)*4;
          const v=128-126*u,m=Math.abs(u);
@@ -231,7 +243,7 @@
        const {r,series}=columns[i],x=left+(i+.5)*dx;
        ctx.strokeStyle=color===2?ink:"#122b39";ctx.lineWidth=.8;ctx.beginPath();
        for(let l=0;l<h;l++){
-         const a=GWTrace.at(series[j],sample(r,tAt(top+l)));
+         const a=GWTrace.at(series[j],sample(r,tAt(top+l,columns[i].k)));
          if(!Number.isFinite(a))continue;
          const v=Math.max(-1,Math.min(1,scale*a))*stride*dx;
          ctx.lineTo(x+v,top+l);
@@ -247,7 +259,7 @@
          const i=keyIndex.get(p.k);if(i===undefined)continue;
          const x=left+(keys.length===1?.5:(.5+i*(count-1)/(keys.length-1)))*dx;
          ctx.fillStyle=muted?"#8792a2":p.kind==="断层"?"#dd4212":"#00a481";
-         const y=yAt(p.t);
+         const y=yAt(p.t,p.k);
          if(p.kind==="断层"){
            const prev=previous.get(p.segment);
            if(prev){
@@ -270,7 +282,7 @@
    const j=side===2&&e.offsetX>=start(1)?1:0,i=Math.floor((e.offsetX-start(j))/dx);
    const col=columns[i];
    if(!col||e.offsetY<top||e.offsetY>top+h)return;
-   const t=tAt(e.offsetY),s=sample(col.r,t),x=col.series[j],a=GWTrace.at(x,s);
+   const t=tAt(e.offsetY,col.k),s=sample(col.r,t),x=col.series[j],a=GWTrace.at(x,s);
    return {...col,t,s,x,a,px:e.offsetX,py:e.offsetY};
  }
  function setRange(first,last){
@@ -314,7 +326,7 @@
    $("single").value=k+1;$("head").textContent=JSON.stringify(r);
    switch(sel("tool")){
      case 1:
-       if(Math.abs(a.t-t)>.0001)zoom=[Math.min(a.t,t),Math.max(a.t,t)].map(v=>sel("vertical")?velocity().depth(v):v);
+       if(Math.abs(a.py-b.py)>1)zoom=[frame.zAt(Math.min(a.py,b.py)),frame.zAt(Math.max(a.py,b.py))];
        return setRange(Math.min(k,a.k)+1,Math.max(k,a.k)+1);
      case 2:return shift(a.k-k);
      case 3:
@@ -326,7 +338,7 @@
    if(!Number.isFinite(b.a))return note("当前道在此处没有样点",true);
    if(sel("tool")===6||sel("tool")===5&&!moving){
      const p=data.points.filter(p=>p.k===k).sort((u,v)=>Math.abs(u.t-t)-Math.abs(v.t-t))[0];
-     if(!p||Math.abs(frame.yAt(p.t)-frame.yAt(t))>16)return note("请点击已有拾取点",true);
+     if(!p||Math.abs(frame.yAt(p.t,k)-frame.yAt(t,k))>16)return note("请点击已有拾取点",true);
      if(sel("tool")===6)return mutate(()=>data.points.splice(data.points.indexOf(p),1));
      moving=p;note("请点击目标位置");return;
    }
@@ -372,7 +384,7 @@
  });
  function modelRecord(){
    return {kind:$("model").value,v:num("velocity"),gradient:num("gradient"),layers:$("layers").value,
-     datumMode:$("datumMode").value,datum:num("datum"),datumSlope:num("datumSlope"),
+     origin:num("origin"),spacing:num("spacing"),datumMode:$("datumMode").value,datum:num("datum"),datumSlope:num("datumSlope"),
      datumTable:$("datumTable").value,datumHeader:$("datumHeader").value,dz:num("dz")};
  }
  $("points").onclick=()=>{
@@ -492,8 +504,8 @@
  $("undo").onclick=()=>restore(undo,redo);$("redo").onclick=()=>restore(redo,undo);
  $("draw").onclick=draw;$("fit").onclick=fit;$("left").onclick=()=>shift(-10);$("right").onclick=()=>shift(10);
  $("save").onclick=()=>sync(true);
- for(const id of ["source","palette","wiggle","vertical","axis","gain","pitch","clip","flip","compare","match","field","spacing","origin","model","gradient","velocity","layers","datum"]){
-   $(id).onchange=()=>{if(id==="vertical"||id==="model")zoom=null;draw()};
+ for(const id of ["source","palette","wiggle","vertical","axis","gain","pitch","clip","flip","compare","match","field","spacing","origin","model","gradient","velocity","layers","datum","datumSlope","datumTable","datumHeader"]){
+   $(id).onchange=()=>{if(["vertical","model","velocity","gradient","layers","spacing","origin"].includes(id)||id.startsWith("datum"))zoom=null;draw()};
  }
  new ResizeObserver(draw).observe($("paper"));
  $("cube").onclick=()=>GWCubeView({idx,row,raw,velocity,modelRecord,download,theme});

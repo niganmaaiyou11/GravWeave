@@ -193,7 +193,7 @@ function localGrid(rows,nx,ny,k,power,radius=0,aniso=null){
         if(j<k){distances[j]=d2;ids[j]=id;if(count<k)count++;}
       }
       if(delta<0)visitAniso(lo,mid,1-axis,qx,qy,rx,ry);else visitAniso(mid+1,hi,1-axis,qx,qy,rx,ry);
-      const prune=radius?(count<k||delta*delta<=Math.max(distances[k-1],r2Max)):(count<k||delta*delta<=distances[k-1]);
+      const prune=delta*delta<=(count===k?distances[k-1]:radius?r2Max:Infinity);
       if(prune){
         if(delta<0)visitAniso(mid+1,hi,1-axis,qx,qy,rx,ry);else visitAniso(lo,mid,1-axis,qx,qy,rx,ry);
       }
@@ -324,7 +324,7 @@ function gridRows(rows,cfg,geometryOnly=false){
   const g=interpolateGrid(rows,cfg,geometryOnly);
   if(geometryOnly)return g;
   if(cfg.method==="local"){
-    if(!cfg.clipHull)return g;
+    if(!cfg.clipHull)return cfg.radius?Object.assign(g,{gapBlanks:g.blanks||0,extrapolated:0,maskMode:"radius"}):g;
     const extra=coverageMask(rows,g,0,true);
     let blanks=0,gapBlanks=0;
     const total=g.values.length,merged=new Uint8Array(total);
@@ -673,6 +673,7 @@ function eulerWindows(g,east,north,down,{index,width,stride,radius,minCount,maxE
   const bins=new Map(),groups=[];
   for(const r of candidates.sort((a,b)=>a[4]-b[4])){
     const [x,y,z]=r.slice(0,3).map(t=>Math.floor(t/radius));
+    requireValid([x,y,z].every(Number.isSafeInteger),"聚类半径过小，请增大半径");
     let group=null,best=radius;
     for(let i=x-1;i<=x+1;i++)for(let j=y-1;j<=y+1;j++)for(let k=z-1;k<=z+1;k++){
       for(const g of bins.get([i,j,k].join())||[]){
@@ -768,7 +769,7 @@ function leaveLineOutCV(rows,cfg){
     let cur=null;
     for(const r of sorted){
       const c=r[keyIdx];
-      const tol=Math.max(1e-6,Math.abs(c)*1e-7);
+      const tol=Math.max(1e-8,Math.abs(c)*Number.EPSILON*16);
       if(!cur||Math.abs(c-cur.coord)>tol){
         cur={coord:c,rows:[]};groups.push(cur);
       }
@@ -786,14 +787,13 @@ function leaveLineOutCV(rows,cfg){
     const okEW=gEW.length>=3&&gEW.every(g=>g.rows.length>=2);
     if(okNS&&(!okEW||gNS.length<=gEW.length)){axis="ns";lines=gNS;}
     else if(okEW){axis="ew";lines=gEW;}
-    else{
-      lines=gNS.length>=gEW.length?gNS:gEW;
-      axis=gNS.length>=gEW.length?"ns":"ew";
-    }
+    else throw Error("无法识别平行测线，请检查方向及每条线的测点数");
   }
-  requireValid(lines.length>=3,"留线交叉验证至少需要 3 条平行测线");
+  requireValid(lines.length>=3&&lines.every(g=>g.rows.length>=2),"留线交叉验证至少需要 3 条平行测线，每线至少两个点");
+  requireValid(rows.every(r=>r.length<4||r[3]===rows[0][3]),"留线验证需要等高测点，请先核对观测高程");
   const method=cfg.method||"local";
   requireValid(["local","tps","kriging","curvature","bidirN","bidirE"].includes(method),"留线验证暂支持 local / tps / kriging / curvature / bidirN / bidirE");
+  requireValid(cfg.maxLines==null||Number.isInteger(cfg.maxLines)&&cfg.maxLines>=3,"留线抽样至少需要 3 条线");
   const maxLines=Math.min(lines.length,cfg.maxLines||32);
   const sampleIdx=lines.length<=maxLines?lines.map((_,i)=>i):Array.from({length:maxLines},(_,k)=>Math.round(k*(lines.length-1)/(maxLines-1)));
   const evalCfg={
@@ -805,10 +805,11 @@ function leaveLineOutCV(rows,cfg){
   let totalSq=0,totalAbs=0,totalBias=0,evaluated=0,skipped=0;
   for(const idx of sampleIdx){
     const held=lines[idx];
+    if(idx===0||idx===lines.length-1){skipped+=held.rows.length;continue;}
     const heldSet=new Set(held.rows);
     const train=rows.filter(r=>!heldSet.has(r));
     let g;
-    try{g=gridRows(train,evalCfg);}catch{skipped+=held.rows.length;continue;}
+    try{g=gridRows(train,evalCfg);}catch(e){throw Error("留出第 "+(idx+1)+" 线后网格化失败："+e.message);}
     let sq=0,abs=0,bias=0,cnt=0,mx=0;
     for(const [x,y,obs] of held.rows){
       const fx=(x-g.x0)/g.dx,fy=(y-g.y0)/g.dy;
@@ -816,7 +817,7 @@ function leaveLineOutCV(rows,cfg){
       const i0=Math.min(g.nx-2,Math.floor(fx)),j0=Math.min(g.ny-2,Math.floor(fy));
       const u=fx-i0,v=fy-j0,k0=j0*g.nx+i0;
       const mask=g.blankMask;
-      if(mask&&(mask[k0]==="1"||mask[k0+1]==="1"||mask[k0+g.nx]==="1"||mask[k0+g.nx+1]==="1")){skipped++;continue;}
+      if(mask&&((1-u)*(1-v)>0&&mask[k0]==="1"||u*(1-v)>0&&mask[k0+1]==="1"||(1-u)*v>0&&mask[k0+g.nx]==="1"||u*v>0&&mask[k0+g.nx+1]==="1")){skipped++;continue;}
       const pred=(g.values[k0]*(1-u)+g.values[k0+1]*u)*(1-v)+(g.values[k0+g.nx]*(1-u)+g.values[k0+g.nx+1]*u)*v;
       if(!Number.isFinite(pred)){skipped++;continue;}
       const err=pred-obs,ae=Math.abs(err);
@@ -828,14 +829,17 @@ function leaveLineOutCV(rows,cfg){
     }
   }
   requireValid(evaluated>0,"留线验证无有效内部测点可评估（边缘线在训练凸包外）");
-  return {axis,method,linesTested:perLine.length,linesTotal:lines.length,evaluated,skipped,
+  return {axis,method,linesTested:perLine.length,linesTotal:lines.length,evaluated,skipped,unsampled:rows.length-evaluated-skipped,
     rmse:Math.sqrt(totalSq/evaluated),mae:totalAbs/evaluated,bias:totalBias/evaluated,perLine};
 }
 // Multi-window and structural-index stability sweep for 3D Euler deconvolution.
 function eulerStability(g,opts){
+  requireValid(g.nx<2048&&g.ny<2048,"Euler 扫描请先缩小网格到每轴 2048 节点以下");
+  requireValid(opts.indices?.length||opts.index>0&&opts.index<=5,"构造指数须在 (0,5]");
+  requireValid(opts.widths?.length||Number.isInteger(opts.width)&&opts.width%2===1&&opts.width>=5&&opts.width<=Math.min(81,g.nx,g.ny),"中心窗宽必须为不超过网格的 5–81 奇数");
   requireValid(!g.blankMask,"网格含空白节点，请先截取完整区域再进行频域处理");
   const east=spectral(g,{op:"east"}),north=spectral(g,{op:"north"}),down=spectral(g,{op:"vdr"});
-  const maxW=Math.min(81,g.nx,g.ny);
+  const limit=Math.min(81,g.nx,g.ny),maxW=limit-(limit%2===0?1:0);
   const rawWidths=Array.isArray(opts.widths)&&opts.widths.length?opts.widths:[opts.width-4,opts.width,opts.width+4];
   const widths=[...new Set(rawWidths.map(w=>Math.max(5,Math.min(maxW,w%2?w:w+1))).filter(w=>w>=5&&w<=maxW))];
   const rawIdx=Array.isArray(opts.indices)&&opts.indices.length?opts.indices:[Math.max(0.5,opts.index-0.5),opts.index,Math.min(5,opts.index+0.5)];
@@ -852,7 +856,7 @@ function eulerStability(g,opts){
     }
   }
   const okZ=cases.filter(c=>c.ok).map(c=>c.topZ);
-  const depthSpread=okZ.length>=2?Math.max(...okZ)-Math.min(...okZ):0;
+  const depthSpread=okZ.length>=2?Math.max(...okZ)-Math.min(...okZ):null;
   return {cases,okCount:okZ.length,total:cases.length,depthSpread};
 }
 module.exports={coverageMask,convexHull,pointInConvexHull,gridRows,spectral,levelGrid,eulerWindows,eulerStability,contactDepth,leaveLineOutCV};

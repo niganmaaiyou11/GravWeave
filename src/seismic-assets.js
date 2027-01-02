@@ -59,8 +59,8 @@ const GWAssets=(()=>{
          const a=JSON.parse(data);
          a.traces=unpackIndex(a.traces);
          let pos=a.start;
-         if(a.hash===hash&&a.le===le&&Number.isInteger(a.measurement)&&a.traces.length&&a.traces.every(r=>{
-           if(pos!==r.pos||!Number.isInteger(r.n)||r.n<1||r.n>65535||!(r.interval>0))return false;
+         if(a.indexVersion===2&&a.hash===hash&&a.le===le&&Number.isInteger(a.measurement)&&a.traces.length&&a.traces.every(r=>{
+           if(pos!==r.pos||!Number.isInteger(r.n)||r.n<1||r.n>8388608||!(r.interval>0))return false;
            pos+=240+r.n*a.size;return true;
          })&&pos===file.size){index={...a,file};warning="已复用磁盘索引";}
        }

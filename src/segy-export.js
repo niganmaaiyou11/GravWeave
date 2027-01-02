@@ -38,6 +38,8 @@ const GWTraceIO=(()=>{
      for(const key of Object.keys(fields))if(r[key]!==traces[k][key]||((key==="x"||key==="y")&&r.scalar!==traces[k].scalar))
        encode(d,r,key,r[key],le,rev);
      if(i)encode(d,r,"delay",r.delay+i*r.interval/1000,le,rev);
+     if(!Number.isInteger(r.interval)||r.interval<1||r.interval>65535||n>65535)
+       throw Error("Rev 1 无法无损表示该采样间隔或样点数，请保留原始 SEG-Y");
      d.setUint16(114,n,le);d.setUint16(116,r.interval,le);
      const raw=await source.samples(index,k),v=transform?transform(raw,r):raw;
      const samples=new DataView(new ArrayBuffer(n*4));
@@ -53,8 +55,12 @@ const GWTraceIO=(()=>{
    }
    signal?.throwIfAborted();
    base.setUint16(3216,interval,le);base.setUint16(3220,max,le);base.setUint16(3224,5,le);
-   if(rev>=512)base.setFloat64(3280,0,le);
-   base.setUint16(3500,256,le);base.setUint16(3502,+(max===min),le);
+   if(rev>=512){
+     if(index.extraText>32767)throw Error("Rev 1 无法表示该扩展文本头数量");
+     base.setInt16(3504,index.extraText,le);
+     new Uint8Array(base.buffer).fill(0,3260,3300).fill(0,3506,3532);
+   }
+   base.setUint16(3500,256);base.setUint16(3502,+(max===min),le);
    return new Blob([base.buffer,file.slice(3600,start),...chunks]);
  }
  return {fields,edited,write};

@@ -333,10 +333,24 @@ async function importSurveyFile(type){
    pixels.data.set(rgba);ctx.putImageData(pixels,0,0);
    summary=nBands+" 波段"+(Number.isFinite(ndRaw)?"，NoData="+ndRaw+" 已置透明":"")+"，请核对投影和范围。";
  }else if(/\.(sgy|segy)$/i.test(f.name)){
-   const a=seismicSection(await f.arrayBuffer());canvas.width=a.width;canvas.height=a.height;
-   const pixels=ctx.createImageData(a.width,a.height);
-   a.pixels.forEach((v,i)=>pixels.data.set([v,v,v,255],4*i));ctx.putImageData(pixels,0,0);
-   summary=a.n+" 道 × "+a.ns+" 样点。请按已知深度配准，未进行时深转换。";
+   const index=await GWSegy.scan(f),n=index.traces.length,first=index.traces[0];
+   check(index.traces.every(r=>r.n===first.n&&r.interval===first.interval&&r.delay===first.delay),
+     "底图需要共同的时间轴。变长道或不同采样间隔请使用「导入 SEG-Y」。");
+   const width=canvas.width=Math.min(2048,n),height=canvas.height=Math.min(2048,first.n);
+   const image=ctx.createImageData(width,height),values=new Float64Array(width*height);
+   let norm=0;
+   for(let i=0;i<width;i++){
+     guard();
+     const samples=await GWSegy.samples(index,Math.round(i*(n-1)/Math.max(1,width-1)));
+     for(let j=0;j<height;j++){
+       const v=samples[Math.round(j*(first.n-1)/Math.max(1,height-1))];
+       values[j*width+i]=v;norm=Math.hypot(norm,v);
+     }
+   }
+   const rms=norm/Math.sqrt(values.length)||1;
+   values.forEach((v,i)=>{const gray=128+42*(v/rms);image.data.set([gray,gray,gray,255],4*i);});
+   ctx.putImageData(image,0,0);
+   summary=n+" 道 × "+first.n+" 样点。请按已知深度配准，未进行时深转换。";
  }else{
    const bitmap=await createImageBitmap(f);
    const factor=Math.max(1,bitmap.width/2048,bitmap.height/2048);

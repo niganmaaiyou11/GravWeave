@@ -71,7 +71,7 @@ const GWSeismic=(()=>{
      const a=index;
      status.textContent=[a.warning,a.file.name,a.le?"LE":"BE","Rev "+((a.rev>>8)+((a.rev&255)?"."+(a.rev&255):"")),"Format "+a.format+(GWSegy.formatNames?.[a.format]?" ("+GWSegy.formatNames[a.format]+")":""),
        a.traces.length+t(" 道"," traces"),"ns "+a.ns+" → "+a.min+"–"+a.max,"Δt "+a.dt+" µs",
-       t("道头冲突 ","Header conflicts ")+a.conflicts].join("　");
+       t("扩展文本头 ","Extended text headers ")+a.extraText,t("道头冲突 ","Header conflicts ")+a.conflicts].join("　");
      for(const input of [trace,first,last])input.max=a.traces.length;
      trace.value=first.value=1;last.value=a.traces.length;
      q("pre").textContent=(a.isEBCDIC?"EBCDIC CP037":"ASCII / Latin-1")+"\n"+a.text;

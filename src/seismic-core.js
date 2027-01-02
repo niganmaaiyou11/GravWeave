@@ -74,6 +74,14 @@ const GWTrace=(()=>{
  // Supports: constant, linear (slope wrt origin), table ("x1:z1, x2:z2, ..."), and SEG-Y trace header fields.
  function parseDatumTable(text){
    if(typeof text!=="string"||!text.trim())throw Error("分段基准表不能为空，格式：里程:高程, ...");
+   const rows=text.trim().split(/\r?\n/);
+   if(/^x_m\s*,\s*datum_m$/i.test(rows[0])){
+     text=rows.slice(1).map(row=>{
+       const fields=row.split(",").map(s=>s.trim());
+       if(fields.length!==2||!fields.every(v=>v&&Number.isFinite(Number(v))))throw Error("基准 CSV 每行应有里程、高程两个数值");
+       return fields.join(":");
+     }).join(",");
+   }
    const pts=text.split(/[,;，；\n]+/).map(s=>s.trim()).filter(Boolean).map(pair=>{
      const parts=pair.split(/[:\s]+/).filter(Boolean);
      if(parts.length!==2)throw Error("分段基准表格式无效，请使用 里程:高程");

@@ -23,16 +23,27 @@ const GWSegy=(()=>{
  async function scan(file,endian="auto",signal,progress=()=>{},checkpoint={}){
    const h=await read(file,0,3600);
    const le=endian==="little"||(endian==="auto"&&!widths[h.getUint16(3224)]);
-   const format=h.getUint16(3224,le),size=widths[format],ns=h.getUint16(3220,le),dtRaw=h.getUint16(3216,le);
-   const rev=h.getUint16(3500,le),extra=h.getInt16(3504,le),fixed=h.getUint16(3502,le);
-   const dtExt=rev>=512?h.getFloat64(3280,le):0;
-   const dt=dtRaw||(Number.isFinite(dtExt)&&dtExt>0?dtExt:0);
+   const format=h.getUint16(3224,le),size=widths[format],nsRaw=h.getUint16(3220,le),dtRaw=h.getUint16(3216,le);
+   const rev=le&&!h.getUint8(3500)?h.getUint16(3500,true):h.getUint16(3500),extra=h.getInt16(3504,le),fixed=h.getUint16(3502,le);
+   const rev2=rev>=512;
+   if(rev2&&h.getUint32(3296)===0x02010403)throw Error("暂不支持成对交换字节序的 SEG-Y");
+   if(rev2&&((rev===512?h.getUint32(3506,le):h.getUint16(3506,le))||h.getInt32(3528,le)))
+     throw Error("暂不支持附加道头或数据尾记录，请先转换为常规道布局");
+   // SEG-Y rev 2.1, bytes 3269–3280. Bytes 3281–3288 describe the original acquisition.
+   const ns=rev2?h.getUint32(3268,le)||nsRaw:nsRaw;
+   const dtExt=rev2?h.getFloat64(3272,le):0;
+   if(!Number.isFinite(dtExt)||dtExt<0)throw Error("扩展采样间隔无效 @ 3272");
+   const dt=dtExt||dtRaw;
+   const offset=rev2?Number(h.getBigUint64(3520,le)):0;
    if(!size)throw Error("不支持的编码或字节序 @ 3224");
-   if(rev>=768||extra<-1||fixed>1)throw Error("仅支持常规 Rev 0/1/2.0/2.1 和已知扩展文本头数 @ 3500");
+   if(rev>513||extra<-1||fixed>1)throw Error("仅支持常规 Rev 0/1/2.0/2.1 和已知扩展文本头数 @ 3500");
    const textBytes=new Uint8Array(h.buffer,0,3200);
    const {isEBCDIC,raw:firstText}=decodeText(textBytes);
    let start=3600,extraCount=0;
-   if(extra>=0){
+   if(offset){
+     if(offset<3600||offset>file.size||(offset-3600)%3200)throw Error("首道偏移无效 @ 3520");
+     start=offset;extraCount=(start-3600)/3200;
+   }else if(extra>=0){
      extraCount=extra;
      start=3600+3200*extraCount;
      if(start>file.size)throw Error("扩展文本头截断 @ 3600");
@@ -65,12 +76,13 @@ const GWSegy=(()=>{
        block=await read(file,pos,Math.min(1024*1024,file.size-pos));
      }
      const off=pos-base,u=k=>block.getUint16(off+k,le),s=k=>block.getInt16(off+k,le),i=k=>block.getInt32(off+k,le);
-     const n=u(114)||ns,interval=u(116)||dt,scalar=s(70),scale=scalar<0?-1/scalar:scalar||1;
+     const n=(fixed&&rev2&&ns)||u(114)||ns,interval=(fixed&&rev2&&dt)||u(116)||dt,scalar=s(70),scale=scalar<0?-1/scalar:scalar||1;
      const elevScalar=s(68),eScale=elevScalar<0?-1/elevScalar:elevScalar||1;
      const timeScale=rev>=256?s(214):0;
+     if(n>8388608)throw Error("单道超过 8388608 样点，请先分段 @ "+pos);
      if(!n||!interval)throw Error("缺少样点数或采样间隔 @ "+pos);
      if(pos+240+n*size>file.size)throw Error("振幅截断 @ "+pos);
-     if((dt&&dt!==interval)||(fixed&&ns!==n))conflicts++;
+     if((dt&&u(116)&&dt!==u(116))||(fixed&&u(114)&&ns!==u(114)))conflicts++;
      traces.push({pos,n,interval,id:i(0),shot:i(8),channel:i(12),cdp:i(20),offset:i(36),scalar,
        x:i(72)*scale,y:i(76)*scale,units:u(88),delay:s(108)*(timeScale<0?-1/timeScale:timeScale||1),
        cdpX:i(180)*scale,cdpY:i(184)*scale,inline:i(188),crossline:i(192),
@@ -82,7 +94,7 @@ const GWSegy=(()=>{
    signal?.throwIfAborted();
    if(!traces.length)throw Error("没有地震道 @ "+start);
    const text=firstText.match(/[\s\S]{80}/g).join("\n");
-   return {file,le,format,size,ns,dt,rev,fixed,extraText:extraCount,measurement:h.getUint16(3254,le),start,traces,min,max,conflicts,text,isEBCDIC};
+   return {indexVersion:2,file,le,format,size,ns,dt,rev,fixed,extraText:extraCount,measurement:h.getUint16(3254,le),start,traces,min,max,conflicts,text,isEBCDIC};
  }
  async function samples(index,k){
    const {file,le,size,format,traces}=index,{pos,n}=traces[k];
@@ -115,9 +127,16 @@ const GWSegy=(()=>{
    }
    return values;
  }
- function subset({file,start,traces},first,last){
+ function subset(index,first,last){
+   const {file,start,traces}=index;
    if(!Number.isInteger(first)||!Number.isInteger(last)||first<1||last>traces.length||last<first)throw Error("道范围无效");
-   return new Blob([file.slice(0,start),file.slice(traces[first-1].pos,traces[last]?.pos??file.size)]);
+   const body=file.slice(traces[first-1].pos,traces[last]?.pos??file.size);
+   if(index.rev>=512&&(first!==1||last!==traces.length)){
+     const count=new DataView(new ArrayBuffer(8));
+     count.setBigUint64(0,BigInt(last-first+1),index.le);
+     return new Blob([file.slice(0,3512),count.buffer,file.slice(3520,start),body]);
+   }
+   return new Blob([file.slice(0,start),body]);
  }
  return {scan,samples,subset,widths,formatNames};
 })();

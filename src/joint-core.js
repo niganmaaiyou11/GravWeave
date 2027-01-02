@@ -55,14 +55,17 @@ const GWJointCore=(()=>{
      datum=datumMode==="constant"?dMin:(dMin+dMax)/2;
    }
    const points=(state.points||[]).map(a=>{
-     const x=km[a.k],z=model?datumAt(x,a.k)-model.depth(a.t):null;
+     const x=km[a.k];
+     if(Number.isFinite(x)&&(x<lo||x>hi))return null;
+     const z=model?datumAt(x,a.k)-model.depth(a.t):null;
      if(!Number.isFinite(x)||!Number.isFinite(a.t)||model&&!Number.isFinite(z)||!(a.confidence>=0&&a.confidence<=1))
        throw Error("解释点无效，请检查道号、时间和置信度");
      return {...a,x,z};
-   }).filter(a=>a.x>=lo&&a.x<=hi);
-   const order=Array.from({length:n},(_,k)=>reg.reverse?n-1-k:k);
+   }).filter(Boolean);
+   const order=Array.from({length:n},(_,k)=>reg.reverse?n-1-k:k).filter(k=>km[k]>=lo&&km[k]<=hi);
+   if(!order.length)throw Error("共同覆盖区间内没有地震道");
    const nearest=x=>{
-     let i=0,j=n-1;
+     let i=0,j=order.length-1;
      while(j-i>1){const m=(i+j)>>1;if(km[order[m]]<=x)i=m;else j=m}
      return order[Math.abs(x-km[order[i]])<=Math.abs(x-km[order[j]])?i:j];
    };

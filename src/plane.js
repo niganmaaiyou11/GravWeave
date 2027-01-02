@@ -185,7 +185,7 @@ function planeWizard(example=false,supplied=null){
     const aniso=method==="local"&&anisoRatio>1?{azimuth:anisoAz,ratio:anisoRatio}:null;
     check(!varying||method==="level"||method==="iterative","测点高程不同，请选择等效源曲化平");
     check(Number.isFinite(radius)&&radius>=0,"覆盖半径必须为非负数");
-    check(!aniso||(anisoRatio<=20&&anisoAz>=0&&anisoAz<=180),"各向异性比须在 1–20，优势方位 0–180°");
+    check(method!=="local"||(anisoRatio>=1&&anisoRatio<=20&&anisoAz>=0&&anisoAz<=180),"各向异性比须在 1–20，优势方位 0–180°");
     const cfg={method,nx,ny,range,height,depth,damping,neighbors,power,radius,clipHull,aniso,tiles,iterations,tolerance};
     if(example&&!p)blankWorkspace();
     runPlane({rows,cfg},g=>({...g,key,unit:input.unit||units[key]||"原单位",name:input.name,crs:example?"本地坐标":p.mapData.crs||p.crs||"本地坐标",
@@ -409,16 +409,16 @@ function planeEuler(){
         stop();
         if(!$("esStatus"))return;
         if(error){$("esStatus").textContent="扫描失败："+error;return;}
-        $("esStatus").textContent=`有效组合 ${result.okCount}/${result.total} · 主簇深度跨度 ${result.depthSpread.toPrecision(4)} m（仅供参考，不给出单一确定深度）`;
+        $("esStatus").textContent=`有效组合 ${result.okCount}/${result.total} · 主簇深度跨度 ${result.depthSpread==null?"无法计算":result.depthSpread.toPrecision(4)+" m"}（仅供参考，不给出单一确定深度）`;
         const tbl=document.createElement("table");
-        tbl.innerHTML="<tr><th>N</th><th>窗宽</th><th>状态</th><th>通过/总窗</th><th>解簇数</th><th>主簇深 / m</th><th>深度 σ / m</th><th>水平 σ / m</th><th>投票</th></tr>"+
+        tbl.innerHTML="<tr><th>N</th><th>窗宽</th><th>状态</th><th>通过/总窗</th><th>解簇数</th><th>主簇深 / m</th><th>深度 σ / m</th><th>水平 σ / m</th><th>投票</th><th>弱场 / 病态 / 越界 / 高残差 / 小簇</th></tr>"+
           result.cases.map(c=>c.ok
-            ?`<tr><td>${c.index}</td><td>${c.width}</td><td>稳定</td><td>${c.accepted}/${c.windows}</td><td>${c.clusters}</td><td>${c.topZ.toPrecision(4)}</td><td>${c.stdZ.toPrecision(3)}</td><td>${c.stdH.toPrecision(3)}</td><td>${c.topCount}</td></tr>`
-            :`<tr><td>${c.index}</td><td>${c.width}</td><td>无解</td><td colspan="6" style="text-align:left">${textEscape(c.reason||"")}</td></tr>`).join("");
+            ?`<tr><td>${c.index}</td><td>${c.width}</td><td>有解</td><td>${c.accepted}/${c.windows}</td><td>${c.clusters}</td><td>${c.topZ.toPrecision(4)}</td><td>${c.stdZ.toPrecision(3)}</td><td>${c.stdH.toPrecision(3)}</td><td>${c.topCount}</td><td>${Object.values(c.rejected).join(" / ")}</td></tr>`
+            :`<tr><td>${c.index}</td><td>${c.width}</td><td>无解</td><td colspan="7" style="text-align:left">${textEscape(c.reason||"")}</td></tr>`).join("");
         $("esOut").replaceChildren(tbl);
         $("actions").prepend(mkButton("导出扫描 CSV",()=>{
-          const csv="index,width,ok,accepted,windows,clusters,topZ_m,stdZ_m,stdH_m,topCount,reason\r\n"+
-            result.cases.map(c=>[c.index,c.width,c.ok?1:0,c.accepted,c.windows,c.clusters,c.topZ??"",c.stdZ??"",c.stdH??"",c.topCount??"",JSON.stringify(c.reason||"")].join(",")).join("\r\n");
+          const csv="index,width,ok,accepted,windows,clusters,topZ_m,stdZ_m,stdH_m,topCount,flat,singular,bounds,error,smallCluster,reason\r\n"+
+            result.cases.map(c=>[c.index,c.width,c.ok?1:0,c.accepted,c.windows,c.clusters,c.topZ??"",c.stdZ??"",c.stdH??"",c.topCount??"",...(c.rejected?Object.values(c.rejected):["","","","",""]),JSON.stringify(c.reason||"")].join(",")).join("\r\n");
           exportText("euler-stability",csv,"csv").catch(reportFailure);
         }));
       };
@@ -437,8 +437,9 @@ function planeCVDialog(){
     ["各向异性比（local，1=同性）",1],["优势方位 / °",0],["克里金变程 / m",+((span/3).toPrecision(5))]
   ],([method,axis,anisoRatio,anisoAz,range])=>{
     const aniso=method==="local"&&anisoRatio>1?{ratio:anisoRatio,azimuth:anisoAz}:null;
+    check(method!=="local"||(anisoRatio>=1&&anisoRatio<=20&&anisoAz>=0&&anisoAz<=180),"各向异性比须在 1–20，优势方位 0–180°");
     const cfg={op:"leaveLineOutCV",method,axis,range,aniso};
-    setTimeout(()=>{
+    $("dialog").addEventListener("close",()=>{
     dialog("留线交叉验证计算中",'<p id="cvStatus" role="status">正在逐线留出并插值评估…</p><div id="cvOut"></div>',null,null,true);
     const w=new Worker("plane.bundle.js");
     const dlg=$("dialog"),stop=()=>{w.terminate();dlg.removeEventListener("close",stop);};
@@ -450,7 +451,7 @@ function planeCVDialog(){
       if($("dialogTitle"))$("dialogTitle").textContent="留线交叉验证结果";
       if(error){$("cvStatus").textContent="验证失败："+error;return;}
       const unit=input.unit||units[input.key]||"";
-      $("cvStatus").textContent="方向 "+result.axis.toUpperCase()+"　评估 "+result.linesTested+"/"+result.linesTotal+" 条测线　有效点 "+result.evaluated+"（边缘跳过 "+result.skipped+"）　总体 RMSE "+result.rmse.toPrecision(4)+" "+unit+"　MAE "+result.mae.toPrecision(4)+"　偏差 "+result.bias.toPrecision(4);
+      $("cvStatus").textContent="方向 "+result.axis.toUpperCase()+"　评估 "+result.linesTested+"/"+result.linesTotal+" 条测线　有效点 "+result.evaluated+"（跳过 "+result.skipped+"，未抽取 "+result.unsampled+"）　总体 RMSE "+result.rmse.toPrecision(4)+" "+unit+"　MAE "+result.mae.toPrecision(4)+"　偏差 "+result.bias.toPrecision(4);
       const table=document.createElement("table");
       table.innerHTML="<tr><th>线序</th><th>线坐标 / m</th><th>点数</th><th>RMSE</th><th>MAE</th><th>偏差</th><th>最大 |Δ|</th></tr>"+
         result.perLine.map(r=>`<tr><td>${r.line}</td><td>${fmt(r.coord,2)}</td><td>${r.n}</td><td>${r.rmse.toPrecision(4)}</td><td>${r.mae.toPrecision(4)}</td><td>${r.bias.toPrecision(4)}</td><td>${r.maxAbs.toPrecision(4)}</td></tr>`).join("");
@@ -461,7 +462,7 @@ function planeCVDialog(){
       }));
     };
     w.postMessage({rows,cfg});
-    },0);
+    },{once:true});
   },"开始验证");
 }
 function planeControls(node,row){

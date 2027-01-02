@@ -103,7 +103,7 @@ const GWJoint=(()=>{
          if(cache.size>=256)cache.delete(cache.keys().next().value);
          cache.set(k,v);
        }
-       const v=cache.get(k);columns.push({k,x:r.km[k],v,a});
+       const v=cache.get(k);columns.push({k,x:r.km[k],v,a,datum:r.model?datumFor(r.km[k],k):null});
        start=Math.min(start,a.delay);end=Math.max(end,finish(a));
        for(const y of v)scale=Math.max(scale,Math.abs(y));
      }
@@ -135,8 +135,8 @@ const GWJoint=(()=>{
      const Y=z=>top+(z-z0)*H/(z1-z0),image=ctx.createImageData(count,H);
      for(let j=0;j<H;j++){
        const z=z0+(z1-z0)*j/(H-1);
-       columns.forEach(({k,x:cx,a,v},i)=>{
-         const t=r.model?r.model.time(datumFor(cx,k)-z):z;
+       columns.forEach(({a,v,datum},i)=>{
+         const t=r.model?r.model.time(datum-z):z;
          const y=GWTrace.at(v,(t-a.delay)*1000/a.interval)/(scale||1);
          if(!Number.isFinite(y))return;
          const m=Math.abs(y),q=(j*count+i)*4;
