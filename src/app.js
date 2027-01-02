@@ -321,7 +321,7 @@ function validate(data) {
           [r.grav,r.mag,r.chi].every(Number.isFinite)&&typeof r.ok==="boolean"&&r.fields&&validFields(r.fields)&&
           r.fields.every(f=>Number.isFinite(f.modelChange)&&f.modelChange>=0)),"交叉梯度对照记录损坏");
       }else check(Array.isArray(scan.candidates)&&(scan.refined===true?
-        scan.candidates.length>=7&&scan.candidates.length<=9&&scan.candidates.every((r,i)=>!!r.refined===(i>=7))&&
+        scan.candidates.length>=7&&scan.candidates.length<=(scan.balanced===true?13:9)&&scan.candidates.every((r,i)=>!!r.refined===(i>=7))&&
         (scan.coarseAlpha===null||Number.isFinite(scan.coarseAlpha)):scan.candidates.length===7)&&Number.isFinite(scan.manual)&&
         (!scan.retry||scan.fallback&&scan.retry.alpha===scan.manual)&&
         (scan.retry?[...scan.candidates,scan.retry]:scan.candidates).every(r=>Number.isFinite(r.alpha)&&typeof r.ok==="boolean"&&validFields(r.fields)&&
@@ -374,7 +374,7 @@ function validate(data) {
       const validRecord=r=>Array.isArray(r)&&r.length===4&&r.every(Number.isFinite);
       check(cfg.channels.every(k=>{
         const d=diagnostics?.[k],a=coverage?.[k];
-        return d&&Number.isFinite(d.alpha)&&Array.isArray(d.trace)&&d.trace.length>0&&d.trace.length<=1001&&
+        return d&&Number.isFinite(d.alpha)&&Array.isArray(d.trace)&&d.trace.length>0&&d.trace.length<=10001&&
           d.trace.every(validRecord)&&Array.isArray(d.samples)&&d.samples.length===(["gcv","auto","morozov"].includes(cfg.choose)?7:0)&&d.samples.every(validRecord)&&
           Array.isArray(a)&&a.length===cfg.nx*cfg.ny*cfg.nz&&a.every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&
           (!data.imaging.prior||(data.imaging.prior[k]?.length===a.length&&data.imaging.prior[k].every(Number.isFinite)));

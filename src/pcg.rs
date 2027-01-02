@@ -315,7 +315,8 @@ fn run(
     let g = &input[14..];
     let (nx, ny, nz) = (g[0] as usize, g[1] as usize, g[2] as usize);
     if !(4..=20000).contains(&n)
-        || !(1..=1000).contains(&steps)
+        || !(1..=10_000).contains(&steps)
+        || a[2] != steps as f64
         || !(1..=3).contains(&mask)
         || [nx, ny, nz].iter().any(|v| !(1..=256).contains(v))
         || a[3] <= 0.

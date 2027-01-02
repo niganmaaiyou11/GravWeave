@@ -48,6 +48,10 @@ const GWInversionDat=(()=>{
         for(const [i,r] of stations.entries())yield [location(r),r[k],pred[i],r[k]-pred[i]];
       });
     }
+    if(!cfg.mvi&&cfg.channels.includes("grav")&&cfg.channels.includes("mag")){
+      cells("joint-cells",t("联合体元 / 密度差与磁性差","Joint cells / density and magnetics"),
+        [values.grav,values.mag],[t("密度差","Density contrast")+" kg/m³",cfg.kind==="M"?t("磁化强度差","Magnetization contrast")+" A/m":t("磁化率差","Susceptibility contrast")+" SI"]);
+    }
     if(s.interfaceElevation)add("interface",t("界面坐标","Interface coordinates"),[],function*(){
       for(let i=0;i<nx*ny;i++)yield [...horizontal(i),s.interfaceElevation[i]];
     });
