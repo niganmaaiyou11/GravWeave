@@ -175,16 +175,21 @@ function planeWizard(example=false,supplied=null){
   if(z)fields.push(["每轴分块数",16],["迭代上限",150],["相对正规残差阈值",1e-6]);
   const hullIndex=fields.length;
   fields.push(["外推遮罩","none",[["none","允许外推"],["hull","裁切至测点凸包"]]]);
+  const anisoIndex=fields.length;
+  fields.push(["优势方位 / °",0],["各向异性比（1 各向同性）",1]);
   fieldsDialog("平面网格化　"+rows.length+" 点",fields,values=>{
     const [key,method,nx,ny,range,height,depth,damping]=values;
     const [neighbors,power,radius,tiles,iterations,tolerance]=values.slice(localStart,hullIndex);
     const clipHull=values[hullIndex]==="hull";
+    const anisoAz=Number(values[anisoIndex]??0),anisoRatio=Number(values[anisoIndex+1]??1);
+    const aniso=method==="local"&&anisoRatio>1?{azimuth:anisoAz,ratio:anisoRatio}:null;
     check(!varying||method==="level"||method==="iterative","测点高程不同，请选择等效源曲化平");
     check(Number.isFinite(radius)&&radius>=0,"覆盖半径必须为非负数");
-    const cfg={method,nx,ny,range,height,depth,damping,neighbors,power,radius,clipHull,tiles,iterations,tolerance};
+    check(!aniso||(anisoRatio<=20&&anisoAz>=0&&anisoAz<=180),"各向异性比须在 1–20，优势方位 0–180°");
+    const cfg={method,nx,ny,range,height,depth,damping,neighbors,power,radius,clipHull,aniso,tiles,iterations,tolerance};
     if(example&&!p)blankWorkspace();
     runPlane({rows,cfg},g=>({...g,key,unit:input.unit||units[key]||"原单位",name:input.name,crs:example?"本地坐标":p.mapData.crs||p.crs||"本地坐标",
-      steps:[planeMethods[method]+(g.relax?"　"+g.relax.iter+" 轮，"+(g.relax.converged?"已收敛":"未收敛"):method==="local"?"　k="+Math.min(neighbors,rows.length)+"，p="+power:method==="kriging"?"　变程 "+range+" m":method==="iterative"?
+      steps:[planeMethods[method]+(g.relax?"　"+g.relax.iter+" 轮，"+(g.relax.converged?"已收敛":"未收敛"):method==="local"?"　k="+Math.min(neighbors,rows.length)+"，p="+power+(aniso?"，各向异性 "+anisoRatio+"× @"+anisoAz+"°":""):method==="kriging"?"　变程 "+range+" m":method==="iterative"?
         (g.iterative.matrixFree?"　无矩阵 ":"　")+g.iterative.count+" 源，"+g.iterative.step+" 轮，"+(g.iterative.converged?"已收敛":"未收敛")+"，RMSE "+g.fit.toPrecision(4):method==="level"?
         "　z="+height+" m，源深 "+depth+" m，阻尼 "+damping+"，RMSE "+g.fit.toPrecision(4):"")+(radius?"　覆盖半径 "+radius+" m，空白 "+(g.blanks||0):"")+(clipHull?"　凸包遮罩（外推 "+(g.extrapolated||0)+"，内空 "+(g.gapBlanks||0)+"）":"")]}));
   },"生成网格");
@@ -202,7 +207,7 @@ function planeWizard(example=false,supplied=null){
     const method=$("arg1").value;
     localHint.hidden=method!=="local";coverageHint.hidden=!localHint.hidden;
     for(let i=4;i<fields.length;i++){
-      const visible=i===hullIndex?true:i===4?method==="kriging":i<localStart?["level","iterative"].includes(method):
+      const visible=i===hullIndex?true:i>=anisoIndex?method==="local":i===4?method==="kriging":i<localStart?["level","iterative"].includes(method):
         i===localStart+2?true:i<localStart+2?method==="local":method==="iterative";
       $("arg"+i).parentElement.hidden=!visible;
     }
@@ -393,6 +398,43 @@ function planeEuler(){
   note.textContent="深度从当前水平观测面向下计。默认指数仅供试算，须按目标体和输入场选择。十字标记为解簇均值，成果菜单可导出全部解簇。";
   $("dialogBody").append(note);
 }
+function planeCVDialog(){
+  const input=planeInput();
+  const {rows}=input;
+  const [e0,e1]=limits(rows.map(r=>r[0])),[n0,n1]=limits(rows.map(r=>r[1]));
+  const span=Math.max(e1-e0,n1-n0);
+  fieldsDialog("测网沿线留出验证（Leave-Line-Out CV）",[
+    ["插值算法","local",[["local","局部反距离加权"],["tps","薄板样条"],["kriging","普通克里金"],["curvature","最小曲率"],["bidirN","Bi-dir 南北线"],["bidirE","Bi-dir 东西线"]]],
+    ["测线方向","auto",[["auto","自动识别平行线"],["ns","南北测线（按东坐标分组）"],["ew","东西测线（按北坐标分组）"]]],
+    ["各向异性比（local，1=同性）",1],["优势方位 / °",0],["克里金变程 / m",+((span/3).toPrecision(5))]
+  ],([method,axis,anisoRatio,anisoAz,range])=>{
+    const aniso=method==="local"&&anisoRatio>1?{ratio:anisoRatio,azimuth:anisoAz}:null;
+    const cfg={op:"leaveLineOutCV",method,axis,range,aniso};
+    setTimeout(()=>{
+    dialog("留线交叉验证计算中",'<p id="cvStatus" role="status">正在逐线留出并插值评估…</p><div id="cvOut"></div>',null,null,true);
+    const w=new Worker("plane.bundle.js");
+    const dlg=$("dialog"),stop=()=>{w.terminate();dlg.removeEventListener("close",stop);};
+    dlg.addEventListener("close",stop);
+    w.onerror=e=>{stop();if($("cvStatus"))$("cvStatus").textContent="验证失败："+(e.message||"worker error");};
+    w.onmessage=({data:{result,error}})=>{
+      stop();
+      if(!$("cvStatus"))return;
+      if(error){$("cvStatus").textContent="验证失败："+error;return;}
+      const unit=input.unit||units[input.key]||"";
+      $("cvStatus").textContent="方向 "+result.axis.toUpperCase()+"　评估 "+result.linesTested+"/"+result.linesTotal+" 条测线　有效点 "+result.evaluated+"（边缘跳过 "+result.skipped+"）　总体 RMSE "+result.rmse.toPrecision(4)+" "+unit+"　MAE "+result.mae.toPrecision(4)+"　偏差 "+result.bias.toPrecision(4);
+      const table=document.createElement("table");
+      table.innerHTML="<tr><th>线序</th><th>线坐标 / m</th><th>点数</th><th>RMSE</th><th>MAE</th><th>偏差</th><th>最大 |Δ|</th></tr>"+
+        result.perLine.map(r=>`<tr><td>${r.line}</td><td>${fmt(r.coord,2)}</td><td>${r.n}</td><td>${r.rmse.toPrecision(4)}</td><td>${r.mae.toPrecision(4)}</td><td>${r.bias.toPrecision(4)}</td><td>${r.maxAbs.toPrecision(4)}</td></tr>`).join("");
+      $("cvOut").replaceChildren(table);
+      $("actions").prepend(mkButton("导出 CV CSV",()=>{
+        const csv="line,coord_m,n,rmse,mae,bias,max_abs\r\n"+result.perLine.map(r=>[r.line,r.coord,r.n,r.rmse,r.mae,r.bias,r.maxAbs].join(",")).join("\r\n");
+        exportText("plane-line-cv",csv,"csv").catch(reportFailure);
+      }));
+    };
+    w.postMessage({rows,cfg});
+    },0);
+  },"开始验证");
+}
 function planeControls(node,row){
   row.classList.add("planeControls");
   const select=document.createElement("select");select.id="planeDisplay";select.title="平面显示内容";
@@ -408,7 +450,7 @@ function planeControls(node,row){
   reset.id="planeReset";reset.title="滚轮缩放，拖动平移，双击恢复全图";
   node.insertAdjacentHTML("beforeend",'<div class="frequencyBand" hidden></div>');
   node.cross=document.createElement("div");node.cross.className="planeCross";node.cross.hidden=true;node.append(node.cross);
-  row.append(select,reset,mkButton("网格化",()=>planeWizard()),mkButton("二维 FFT",planeProcess),mkButton("Euler",planeEuler),mkButton("SPI",planeContact),style,mkButton("成果",planeExport),stop);
+  row.append(select,reset,mkButton("网格化",()=>planeWizard()),mkButton("留线验证",planeCVDialog),mkButton("二维 FFT",planeProcess),mkButton("Euler",planeEuler),mkButton("SPI",planeContact),style,mkButton("成果",planeExport),stop);
   const status=document.createElement("div");status.id="planeReadout";node.append(status);
 }
 async function planeVector(g,type){

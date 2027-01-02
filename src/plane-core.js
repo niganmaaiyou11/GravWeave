@@ -138,8 +138,12 @@ function clipCoverage(rows,g,radius=0,clipHull=false){
   if(g.blankMask)for(let i=0;i<g.values.length;i++)if(g.blankMask[i]==="1")g.values[i]=0;
   return g;
 }
-function localGrid(rows,nx,ny,k,power,radius=0){
+function localGrid(rows,nx,ny,k,power,radius=0,aniso=null){
   requireValid(Number.isFinite(radius)&&radius>=0,"搜索半径必须为非负数");
+  const ratio=Number(aniso?.ratio??1),azimuth=Number(aniso?.azimuth??0);
+  requireValid(Number.isFinite(ratio)&&ratio>=1&&ratio<=20&&Number.isFinite(azimuth)&&azimuth>=0&&azimuth<=180,"各向异性比须为 1–20，方位角须为 0–180°");
+  const useAniso=ratio>1;
+  const rad=azimuth*Math.PI/180,sinA=Math.sin(rad),cosA=Math.cos(rad);
   const missing=radius?new Uint8Array(nx*ny):null;
   let blanks=0;
   const n=rows.length;
@@ -160,6 +164,56 @@ function localGrid(rows,nx,ny,k,power,radius=0){
   const [x0,b]=rows[order[0]],[x1,d]=rows[order[n-1]];
   const dx=(x1-x0)/(nx-1),dy=(y1-y0)/(ny-1);
   requireValid(dx>0&&dy>0&&rows.some(([x,y])=>Math.abs((x-x0)/(x1-x0)*(d-b)/(y1-y0)-(y-b)/(y1-y0))>1e-12),"共线测点不能形成平面网格");
+  const values=new Array(nx*ny);
+  if(useAniso){
+    // Project coordinates into strike-aligned metric space so IDW stretches along azimuth by ratio.
+    // Coverage radius masking still checks true Euclidean distance.
+    const sx=new Float64Array(n),sy=new Float64Array(n);
+    for(let i=0;i<n;i++){
+      const ex=rows[i][0]-x0,ey=rows[i][1]-y0;
+      sx[i]=(ex*sinA+ey*cosA)/ratio;
+      sy[i]=ex*cosA-ey*sinA;
+    }
+    const aOrder=Uint32Array.from(rows,(_,i)=>i);
+    const aCmp=[(a,b)=>sx[a]-sx[b]||sy[a]-sy[b],(a,b)=>sy[a]-sy[b]||sx[a]-sx[b]];
+    aOrder.sort(aCmp[0]);
+    partitionStations(aOrder,aCmp);
+    const distances=new Float64Array(k),ids=new Uint32Array(k),r2Max=radius*radius;
+    let count=0;
+    const visitAniso=(lo,hi,axis,qx,qy,rx,ry)=>{
+      if(lo>=hi)return;
+      const mid=(lo+hi)>>1,id=aOrder[mid];
+      const ux=qx-sx[id],uy=qy-sy[id],delta=axis?uy:ux,d2=ux*ux+uy*uy;
+      if(!radius||(rx-rows[id][0])**2+(ry-rows[id][1])**2<=r2Max){
+        let j=count;
+        while(j&&(distances[j-1]>d2||distances[j-1]===d2&&compare[0](ids[j-1],id)>0)){
+          if(j<k){distances[j]=distances[j-1];ids[j]=ids[j-1];}
+          j--;
+        }
+        if(j<k){distances[j]=d2;ids[j]=id;if(count<k)count++;}
+      }
+      if(delta<0)visitAniso(lo,mid,1-axis,qx,qy,rx,ry);else visitAniso(mid+1,hi,1-axis,qx,qy,rx,ry);
+      const prune=radius?(count<k||delta*delta<=Math.max(distances[k-1],r2Max)):(count<k||delta*delta<=distances[k-1]);
+      if(prune){
+        if(delta<0)visitAniso(mid+1,hi,1-axis,qx,qy,rx,ry);else visitAniso(lo,mid,1-axis,qx,qy,rx,ry);
+      }
+    };
+    for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+      const rx=i===nx-1?x1:x0+i*dx,ry=j===ny-1?y1:y0+j*dy;
+      const ex=rx-x0,ey=ry-y0,qx=(ex*sinA+ey*cosA)/ratio,qy=ex*cosA-ey*sinA;
+      count=0;visitAniso(0,n,0,qx,qy,rx,ry);
+      if(!count){missing[j*nx+i]=1;values[j*nx+i]=0;blanks++;continue;}
+      if(distances[0]===0){values[j*nx+i]=rows[ids[0]][2];continue;}
+      let sum=0,total=0;
+      for(let a=0;a<count;a++){
+        const weight=(distances[0]/distances[a])**(power/2);
+        sum+=rows[ids[a]][2]*weight;total+=weight;
+      }
+      values[j*nx+i]=sum/total;
+    }
+    requireValid(blanks<values.length,"搜索半径内没有可用网格节点");
+    return {x0,y0,nx,ny,dx,dy,values,aniso:{azimuth,ratio},...(blanks?{blankMask:missing.join(""),blanks}:{}),...(radius?{radius}:{})};
+  }
   partitionStations(order,compare);
   const distances=new Float64Array(k),ids=new Uint32Array(k);
   let count=0;
@@ -178,7 +232,6 @@ function localGrid(rows,nx,ny,k,power,radius=0){
       if(delta<0)visit(mid+1,hi,1-axis,x,y);else visit(lo,mid,1-axis,x,y);
     }
   }
-  const values=new Array(nx*ny);
   for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
     count=0;
     visit(0,n,0,i===nx-1?x1:x0+i*dx,j===ny-1?y1:y0+j*dy);
@@ -286,11 +339,11 @@ function gridRows(rows,cfg,geometryOnly=false){
   }
   return clipCoverage(rows,g,cfg.radius,Boolean(cfg.clipHull));
 }
-function interpolateGrid(rows,{nx,ny,method,range,neighbors=12,power=2,radius=0,clipHull=false},geometryOnly){
+function interpolateGrid(rows,{nx,ny,method,range,neighbors=12,power=2,radius=0,clipHull=false,aniso=null},geometryOnly){
   requireValid([nx,ny].every(n=>Number.isInteger(n)&&n>=4&&n<=4096),"网格每轴需 4–4096 个节点");
   if(method==="bidirN"||method==="bidirE")return bidirectional(rows,nx,ny,method==="bidirN");
   if(method==="curvature")return curvature(rows,nx,ny);
-  if(method==="local")return localGrid(rows,nx,ny,neighbors,power,radius);
+  if(method==="local")return localGrid(rows,nx,ny,neighbors,power,radius,aniso);
   const lookup=new Map();
   for(const [x,y,v] of rows){
     requireValid([x,y,v].every(Number.isFinite),"存在无效观测值");
@@ -696,4 +749,78 @@ function contactDepth({nx,ny,x0,y0,dx,dy},tilt,strength,{threshold,spacing,range
   requireValid(rows.length,"没有找到完整的 ±45° 配对，请检查化极、信号强度和搜索范围");
   return {threshold,spacing,range,rows};
 }
-module.exports={coverageMask,convexHull,pointInConvexHull,gridRows,spectral,levelGrid,eulerWindows,contactDepth};
+// Leave-line-out cross-validation: holds out each parallel survey line and evaluates predictions at interior points.
+function leaveLineOutCV(rows,cfg){
+  requireValid(Array.isArray(rows)&&rows.length>=6,"留线交叉验证至少需要 6 个平面测点");
+  const mode=cfg.axis||"auto";
+  const groupAxis=axis=>{
+    const keyIdx=axis==="ns"?0:1;
+    const sorted=rows.slice().sort((a,b)=>a[keyIdx]-b[keyIdx]);
+    const groups=[];
+    let cur=null;
+    for(const r of sorted){
+      const c=r[keyIdx];
+      const tol=Math.max(1e-6,Math.abs(c)*1e-7);
+      if(!cur||Math.abs(c-cur.coord)>tol){
+        cur={coord:c,rows:[]};groups.push(cur);
+      }
+      cur.rows.push(r);
+    }
+    return groups;
+  };
+  const gNS=groupAxis("ns"),gEW=groupAxis("ew");
+  let axis=mode,lines;
+  if(mode==="ns")lines=gNS;
+  else if(mode==="ew")lines=gEW;
+  else{
+    // Pick the axis representing parallel flight lines (fewer distinct lines >= 3, preferring >= 2 pts per line).
+    const okNS=gNS.length>=3&&gNS.every(g=>g.rows.length>=2);
+    const okEW=gEW.length>=3&&gEW.every(g=>g.rows.length>=2);
+    if(okNS&&(!okEW||gNS.length<=gEW.length)){axis="ns";lines=gNS;}
+    else if(okEW){axis="ew";lines=gEW;}
+    else{
+      lines=gNS.length>=gEW.length?gNS:gEW;
+      axis=gNS.length>=gEW.length?"ns":"ew";
+    }
+  }
+  requireValid(lines.length>=3,"留线交叉验证至少需要 3 条平行测线");
+  const method=cfg.method||"local";
+  requireValid(["local","tps","kriging","curvature","bidirN","bidirE"].includes(method),"留线验证暂支持 local / tps / kriging / curvature / bidirN / bidirE");
+  const maxLines=Math.min(lines.length,cfg.maxLines||32);
+  const sampleIdx=lines.length<=maxLines?lines.map((_,i)=>i):Array.from({length:maxLines},(_,k)=>Math.round(k*(lines.length-1)/(maxLines-1)));
+  const evalCfg={
+    method,nx:Math.min(65,Math.max(17,cfg.nx||41)),ny:Math.min(65,Math.max(17,cfg.ny||41)),
+    range:cfg.range,neighbors:cfg.neighbors??12,power:cfg.power??2,
+    radius:cfg.radius??0,clipHull:true,aniso:cfg.aniso||null
+  };
+  const perLine=[];
+  let totalSq=0,totalAbs=0,totalBias=0,evaluated=0,skipped=0;
+  for(const idx of sampleIdx){
+    const held=lines[idx];
+    const heldSet=new Set(held.rows);
+    const train=rows.filter(r=>!heldSet.has(r));
+    let g;
+    try{g=gridRows(train,evalCfg);}catch{skipped+=held.rows.length;continue;}
+    let sq=0,abs=0,bias=0,cnt=0,mx=0;
+    for(const [x,y,obs] of held.rows){
+      const fx=(x-g.x0)/g.dx,fy=(y-g.y0)/g.dy;
+      if(fx<0||fx>g.nx-1||fy<0||fy>g.ny-1){skipped++;continue;}
+      const i0=Math.min(g.nx-2,Math.floor(fx)),j0=Math.min(g.ny-2,Math.floor(fy));
+      const u=fx-i0,v=fy-j0,k0=j0*g.nx+i0;
+      const mask=g.blankMask;
+      if(mask&&(mask[k0]==="1"||mask[k0+1]==="1"||mask[k0+g.nx]==="1"||mask[k0+g.nx+1]==="1")){skipped++;continue;}
+      const pred=(g.values[k0]*(1-u)+g.values[k0+1]*u)*(1-v)+(g.values[k0+g.nx]*(1-u)+g.values[k0+g.nx+1]*u)*v;
+      if(!Number.isFinite(pred)){skipped++;continue;}
+      const err=pred-obs,ae=Math.abs(err);
+      sq+=err*err;abs+=ae;bias+=err;if(ae>mx)mx=ae;cnt++;
+    }
+    if(cnt){
+      perLine.push({line:idx+1,coord:held.coord,n:cnt,rmse:Math.sqrt(sq/cnt),mae:abs/cnt,bias:bias/cnt,maxAbs:mx});
+      totalSq+=sq;totalAbs+=abs;totalBias+=bias;evaluated+=cnt;
+    }
+  }
+  requireValid(evaluated>0,"留线验证无有效内部测点可评估（边缘线在训练凸包外）");
+  return {axis,method,linesTested:perLine.length,linesTotal:lines.length,evaluated,skipped,
+    rmse:Math.sqrt(totalSq/evaluated),mae:totalAbs/evaluated,bias:totalBias/evaluated,perLine};
+}
+module.exports={coverageMask,convexHull,pointInConvexHull,gridRows,spectral,levelGrid,eulerWindows,contactDepth,leaveLineOutCV};

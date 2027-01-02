@@ -1247,7 +1247,7 @@ function previewReorder(key,fromIndex,toIndex){
   const show=()=>{
     check(p===origin,tr("测线已变化，请重新打开","Line changed. Reopen preview."));
     const before=processed[key],after=afterAll[key];
-    const orderText=pipe=>pipe.map((s,idx)=>s.key===key?("#"+(idx+1)+" "+curveLabel({index:idx,step:s})+(s.enabled?"":" ["+tr("已旁路","off")+"]")):null).filter(Boolean).join(" → ");
+    const orderText=pipe=>pipe.map((s,idx)=>s.key===key?(curveLabel({index:idx,step:s})+(s.enabled?"":" ["+tr("已旁路","off")+"]")):null).filter(Boolean).join(" → ");
     const stats=curveDiffStats(before,after);
     const same=before.unit===after.unit;
     dialog(tr("重排步骤 · 前后差异预览","Reorder step · Diff preview"),

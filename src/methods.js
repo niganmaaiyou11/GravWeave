@@ -144,10 +144,36 @@ function terrainCorrection(){
   });
   $("dialogBody").append("此处只计算地形质量引力。测点高程保持不变，起伏面归算和上下延拓需另行执行。");
 }
+function robustShift(values,mode="median"){
+  const sorted=values.slice().sort((a,b)=>a-b),n=sorted.length;
+  const med=n%2?sorted[(n-1)>>1]:0.5*(sorted[(n>>1)-1]+sorted[n>>1]);
+  const mean=values.reduce((a,b)=>a+b,0)/n;
+  const devs=values.map(v=>Math.abs(v-med)).sort((a,b)=>a-b);
+  const mad=1.4826*(n%2?devs[(n-1)>>1]:0.5*(devs[(n>>1)-1]+devs[n>>1]));
+  const outliers=mad>0?values.filter(v=>Math.abs(v-med)>3*mad).length:0;
+  let value=mean;
+  if(mode==="median")value=med;
+  else if(mode==="huber"){
+    const scale=mad>1e-12?mad:Math.max(1e-12,Math.sqrt(values.reduce((s,v)=>s+(v-med)**2,0)/n));
+    const delta=1.345*scale;
+    value=med;
+    for(let it=0;it<25;it++){
+      let num=0,den=0;
+      for(const v of values){
+        const r=Math.abs(v-value),w=r<=delta?1:delta/r;
+        num+=w*v;den+=w;
+      }
+      const next=den>0?num/den:value;
+      if(Math.abs(next-value)<=1e-12*(1+Math.abs(value)))break;
+      value=next;
+    }
+  }
+  return {value,mean,median:med,mad,outliers};
+}
 function levelCrossings(){
   const choices=sourceChoices();
   check(p.lines.length,"请先添加切割线，并设置各线的起点和方位");
-  fieldsDialog("交叉点调平　常量偏移",[choices],([key])=>{
+  fieldsDialog("交叉点调平　常量偏移",[choices,["估计方法","median",[["median","中位数（稳健）"],["huber","Huber 稳健均值"],["mean","算术均值"]]]],([key,estimator])=>{
     const values=processed[key].rows;
     const corrections=[];
     for(const line of p.lines){
@@ -164,8 +190,10 @@ function levelCrossings(){
       corrections.push(interpolate(ref.rows,s)-interpolate(values,t));
     }
     check(corrections.length>0,"没有具有同类数据的有效交点");
-    const mean=corrections.reduce((a,b)=>a+b)/corrections.length;
-    change(q=>q.pipeline.push({op:"tie",key,name:corrections.length+" 个交点调平",enabled:true,value:mean,corrections:extent.map(x=>[x,mean])}),"已按交点均差调平");
+    const est=robustShift(corrections,estimator);
+    const label={median:"中位数",huber:"Huber 稳健均值",mean:"算术均值"}[estimator]||estimator;
+    change(q=>q.pipeline.push({op:"tie",key,name:corrections.length+" 个交点调平（"+label+"）",enabled:true,value:est.value,corrections:extent.map(x=>[x,est.value])}),
+      "已按"+label+"调平 "+est.value.toPrecision(4)+"（均值 "+est.mean.toPrecision(4)+"，异常交点 "+est.outliers+" 个）");
     showProcessingResults();
   });
 }
