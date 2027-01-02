@@ -55,8 +55,34 @@ const GWInversionDat=(()=>{
       tensorLabels.flatMap(k=>["target","predicted","residual"].map(v=>k+" "+v)),function*(){
         for(const [i,r] of s.rows.entries())yield [...location(r),...s.tensor.table[i].flatMap(([a,b])=>[a,b,a-b])];
       });
-    if(s.ftgPredictions)add("ftg-predicted",t("六分量梯度预测","Predicted gradients"),tensorLabels.slice(1),function*(){
-      for(const [i,r] of s.rows.entries())yield [...location(r),...tensorLabels.slice(1).map((_,j)=>s.ftgPredictions[j*s.rows.length+i])];
+    if(s.ftgPredictions||s.tensor){
+      const labels=tensorLabels.slice(1);
+      const parts=[["predicted",t("预测","Predicted")],["target",t("目标","Target")],["residual",t("残差","Residual")]];
+      for(const [type,label] of parts){
+        if(type!=="predicted"&&!s.tensor&&!s.ftgObserved)continue;
+        add("ftg-"+type,t("六分量梯度 / ","Gradients / ")+label,labels,function*(){
+          for(const [i,r] of s.rows.entries()){
+            yield [...location(r),...labels.map((_,j)=>{
+              const offset=j*s.rows.length+i;
+              const [a,b]=s.tensor?s.tensor.table[i][j+1]:[s.ftgObserved?.[offset],s.ftgPredictions[offset]];
+              return type==="predicted"?b:type==="target"?a:a-b;
+            })];
+          }
+        });
+      }
+    }
+    for(const [id,title,scalar,vector] of [
+      ["mc",t("MC 标准差","MC standard deviation"),s.uncertainty,s.vectorMcStd],
+      ["aleatoric",t("异方差模型标准差","Aleatoric standard deviation"),s.aleatoric,s.vectorAleatoricStd]
+    ]){
+      if(vector)cells("mag-vector-"+id,title+" / N E D",vector,["σN A/m","σE A/m","σD A/m"]);
+      if(scalar)for(const k of cfg.channels){
+        const unit=k==="grav"?"kg/m³":cfg.kind==="M"?"A/m":"SI";
+        cells(k+"-"+id,title+" / "+unit,[scalar[k]]);
+      }
+    }
+    if(s.interfaceStd)add("interface-std",t("界面及标准差","Interface and standard deviation"),["σ m"],function*(){
+      for(let i=0;i<nx*ny;i++)yield [...horizontal(i),s.interfaceElevation[i],s.interfaceStd[i]];
     });
     return entries;
   }
@@ -148,7 +174,9 @@ const GWInversionDat=(()=>{
           entries=[];
           $("invDatNote").textContent=(note||"")+t("无表头，制表符分隔。残差 = 目标 − 预测。体元取中心，跳过空气。","Headerless TSV. Residual = target − predicted. Cell centers exclude air.");
           entries=get();
-          field.replaceChildren(...entries.map((e,i)=>new Option(e.title,i)));
+          field.replaceChildren(...entries.map((e,i)=>{
+            const option=new Option(e.title,i);option.dataset.id=e.id;return option;
+          }));
         }
         const e=entries[+field.value],down=vertical.value==="down";
         check(e,t("当前结果缺少数据","No data in this result"));

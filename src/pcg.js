@@ -819,7 +819,15 @@ function imageDiagnostics(){
     note((cfg.noise?"已按观测 σ 对核矩阵各行加权。":"")+"灵敏度为核矩阵列范数除以全网格最大列范数，取值 0–1。它反映相对响应强度，不能直接用于判定分辨率或有效探深。");
   }else if(s.dl){
     for(const k of cfg.channels)note(seriesNames[k]+" RMSE "+s.errors[k].toPrecision(5)+" "+units[k]);
-    note("本地方案 "+s.dl.slot+(s.uncertainty?"　含随机失活标准差":""));
+    note("本地方案 "+s.dl.slot+(s.uncertainty||s.vectorMcStd?"　含随机失活标准差":"")+
+      (s.aleatoric||s.vectorAleatoricStd||s.interfaceStd?"　含异方差模型标准差":""));
+    if(s.ftgObserved&&s.ftgPredictions){
+      const n=s.rows.length;
+      note("重力梯度回代 RMSE（E）　"+tensorLabels.slice(1).map((label,j)=>{
+        const sum=s.rows.reduce((v,_,i)=>v+(s.ftgObserved[j*n+i]-s.ftgPredictions[j*n+i])**2,0);
+        return label.split("_")[0]+" "+Math.sqrt(sum/n).toPrecision(4);
+      }).join("　"));
+    }else if(s.ftgPredictions)note("快照未保存梯度观测，仅可导出六分量预测。");
   }else diagnosticPlot(body,"总目标函数",s.history.map((v,i)=>[i,log(v)]),"迭代次数","log₁₀ 目标函数");
   const actions=$("actions");
   if(s.tensor){

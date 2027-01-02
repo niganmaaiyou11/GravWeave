@@ -179,7 +179,8 @@ async function learningRequest({type,plan,slot,task,ticket,expected,expectedJob,
     }
     const tail=tensor?await tensorSnapshot(cfg,tensor.stations,tensor.observed):null;
     check(p===source,"工区已变更，请重新运行");
-    learningPending={source,job,batch};
+    // Keep the six observed blocks without retaining the sensitivity matrix.
+    learningPending={source,job,batch,ftgObserved:tail?Array.from(tail.subarray(0,6*n)):null};
     try{
       const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
       const fingerprint=await digest(new TextEncoder().encode(JSON.stringify([await digest(new Float64Array(data)),tail?await digest(tail):"",cfg,channels,fixedCells,field,job.units,job.crs,...(split?[job.plan.lineSplit]:[])])));
@@ -215,15 +216,20 @@ function learningResult(meta,data){
   }else values=read(m);
   const predictions=read(n);
   let uncertainty=null,aleatoric=null;
+  const extra={};
+  const vectorStd=()=>Array.from({length:3},()=>{const values=slice(index,m);index+=m;return values;});
   if(!i){
     // Optional result blocks occur once before the first extra profile.
     if(meta.uncertainty){
-      if(vector)index+=3*m;
+      if(vector)extra.vectorMcStd=vectorStd();
       else uncertainty=read(m);
     }
     if(meta.aleatoricOffset!=null){
-      if(surface)index+=cfg.nx*cfg.ny;
-      else if(vector)index+=3*m;
+      if(surface){
+        extra.interfaceStd=slice(index,cfg.nx*cfg.ny);
+        index+=cfg.nx*cfg.ny;
+      }
+      else if(vector)extra.vectorAleatoricStd=vectorStd();
       else aleatoric=read(m);
     }
     if(meta.interfaceOffset!=null)index+=cfg.nx*cfg.ny;
@@ -237,7 +243,11 @@ function learningResult(meta,data){
     if(meta.modelMeta?.lineMetrics?.[i])result.dl.lineMetric=meta.modelMeta.lineMetrics[i];
     if(components)result.components=components;
     if(!i&&surface)result.interfaceElevation=slice(meta.interfaceOffset,cfg.nx*cfg.ny);
-    if(!i&&meta.ftgOffset!=null)result.ftgPredictions=slice(meta.ftgOffset,6*n);
+    if(!i&&meta.ftgOffset!=null){
+      result.ftgPredictions=slice(meta.ftgOffset,6*n);
+      result.ftgObserved=input.ftgObserved;
+    }
+    Object.assign(result,extra);
     item.result=result;
   }
   learningSnapshots.set(slot,{source,batch,ticket:meta.ticket,seismic:cfg.seismicFingerprint});

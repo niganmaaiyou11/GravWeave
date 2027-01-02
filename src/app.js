@@ -327,6 +327,21 @@ function validate(data) {
         (scan.retry?[...scan.candidates,scan.retry]:scan.candidates).every(r=>Number.isFinite(r.alpha)&&typeof r.ok==="boolean"&&validFields(r.fields)&&
           (r.ok?[r.grav,r.mag,r.chi].every(Number.isFinite):[r.grav,r.mag,r.chi].every(v=>v===null||Number.isFinite(v)))),"联合选参记录损坏");
     }
+    if(cfg.solver==="dl"){
+      const s=data.imaging,cells=cfg.nx*cfg.ny*cfg.nz,columns=cfg.nx*cfg.ny;
+      const numbers=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(Number.isFinite);
+      const std=(a,n)=>numbers(a,n)&&a.every(v=>v>=0);
+      for(const group of [s.uncertainty,s.aleatoric])if(group!=null)
+        check(cfg.channels.every(k=>std(group[k],cells)),"物性标准差数量或数值无效");
+      for(const group of [s.vectorMcStd,s.vectorAleatoricStd])if(group!=null)
+        check(cfg.mvi&&Array.isArray(group)&&group.length===3&&group.every(a=>std(a,cells)),"磁化矢量标准差无效");
+      if(s.interfaceElevation!=null||s.interfaceStd!=null)
+        check(numbers(s.interfaceElevation,columns)&&(s.interfaceStd==null||std(s.interfaceStd,columns)),"界面坐标或标准差无效");
+      if(s.ftgPredictions!=null||s.ftgObserved!=null){
+        const count=6*s.rows.length;
+        check(count>0&&numbers(s.ftgPredictions,count)&&(s.ftgObserved==null||numbers(s.ftgObserved,count)),"六分量梯度与测站数不符或数值无效");
+      }
+    }
     if(cfg.solver==="ftg"||data.imaging.tensor){
       const t=data.imaging.tensor;
       check(cfg.solver==="ftg"&&cfg.channels.join(",")==="grav"&&t&&Array.isArray(t.table)&&t.table.length===data.imaging.rows.length&&
