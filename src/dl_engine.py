@@ -5,6 +5,8 @@ import hashlib
 import json
 import math
 import os
+import shutil
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -935,6 +937,39 @@ def file_sha256(path):
     return h.hexdigest()
 
 
+def training_start(root, action, recovering, replay):
+    """Pin the exact input before save_progress replaces either working checkpoint."""
+    cache = Path(os.environ.get("GW_TRAINING_STARTS") or root / "Starts")
+    if replay is not None:
+        digest = replay.get("sha256")
+        kind = replay.get("kind")
+        if (not isinstance(digest, str) or len(digest) != 64 or
+                any(c not in "0123456789abcdef" for c in digest) or
+                kind not in ("interrupted", "weights") or (kind == "interrupted" and action != "resume")):
+            raise ValueError("起始检查点记录无效")
+        archived = cache / (digest + ".pt")
+        if not archived.is_file():
+            raise ValueError("本机缺少原始起始检查点，请恢复 Learning/Starts 中对应的文件")
+    else:
+        kind = "interrupted" if recovering else "weights"
+        source = root / (kind + ".pt")
+        digest = file_sha256(source)
+        if not digest:
+            raise ValueError("没有可用的起始检查点，请先训练")
+        cache.mkdir(parents=True, exist_ok=True)
+        archived = cache / (digest + ".pt")
+        if not archived.exists():
+            with tempfile.TemporaryDirectory(dir=cache) as staging:
+                temp = Path(staging) / "start.pt"
+                shutil.copyfile(source, temp)
+                if file_sha256(temp) != digest:
+                    raise ValueError("起始检查点在复制时发生变化，请重试")
+                temp.replace(archived)
+    if file_sha256(archived) != digest:
+        raise ValueError("起始检查点摘要不符，已停止加载")
+    return archived, dict(kind=kind, sha256=digest)
+
+
 def survey_bbox(cfg, datum_shift=(0.0, 0.0, 0.0)):
     dn, de, dz_s = [float(x) for x in datum_shift]
     nx, ny, nz = int(cfg["nx"]), int(cfg.get("ny", 1)), int(cfg["nz"])
@@ -1762,8 +1797,15 @@ def run(job,root,dll):
             resume_config.update(dataLoss=plan["dataLoss"], lossScale=plan.get("lossScale", 1))
         state={}
         epoch=0
+        origin=None
         if job["action"] in ("resume","infer","tune","export"):
-            state=torch.load(recovery if recovering else checkpoint,weights_only=True,map_location="cpu")
+            start_path=checkpoint
+            if job["action"] in ("resume","tune"):
+                start_path,origin=training_start(root,job["action"],recovering,job.get("replayStart"))
+                recovering=origin["kind"]=="interrupted"
+            state=torch.load(start_path,weights_only=True,map_location="cpu")
+            if origin:
+                origin["epoch"]=state["epoch"]
             if job["action"]=="tune" and state["meta"].get("lineSplit"):
                 raise ValueError("跨线模型不支持单线微调，请保留训练划分并续训")
             if job["action"]!="tune" and state["meta"]!=meta:
@@ -2182,6 +2224,7 @@ def run(job,root,dll):
         onnxStale=False if job["action"]=="export" else (bool(root_model.is_file()) if is_weight_update else prev_stale),
     )
     if is_weight_update:
+        model_meta["startCheckpoint"]=origin
         model_meta["trainingRuntime"] = dict(
             python=sys.version.split()[0], numpy=np.__version__, torch=str(torch.__version__),
             device=str(device), gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,

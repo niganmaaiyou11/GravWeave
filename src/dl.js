@@ -1107,7 +1107,8 @@ function run(task,replay=null){
     if(task==="onnx"&&current.result?.kind==="pytorch"&&current.signature===modelSig(plan)){current.ptResult=current.result;current.ptGrid=current.grid;}
     if(!["infer","resume","export","batch","onnx"].includes(task)){current.history=[];current.ptResult=null;}busy=true;
     status("正在检查当前工区…");render();monitor();
-    post("run",{slot,task,expected:current.expected,expectedJob:replay?.grid.jobSha256,plan:structuredClone(plan)});
+    post("run",{slot,task,expected:current.expected,expectedJob:replay?.grid.jobSha256,
+      replayStart:replay?.startCheckpoint,plan:structuredClone(plan)});
   }catch(e){finishLearningRun("error",e.message);busy=false;finishScan();status(e.message);workNotice("无法启动任务",e.message);}
 }
 const save=name=>post("save",{slot:current.slot,name,plan:{plan,slot:current.slot,grid:current.grid}});

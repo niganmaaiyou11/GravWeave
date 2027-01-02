@@ -479,6 +479,7 @@ partial class Desktop {
         var info=new ProcessStartInfo(python,"-I -u -X utf8 dl_engine.py . \""+Path.Combine(dir,"field.dll")+"\" \""+Path.Combine(Application.StartupPath,"python-packages")+"\""){
             WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
         info.EnvironmentVariables.Remove("GW_DL_GRANTS");
+        info.EnvironmentVariables["GW_TRAINING_STARTS"]=Path.Combine(learningRoot,"Starts");
         if(checkingPlugin!=null)throw new IOException("请先等待插件验证结束");
         if(!SafeMode&&pluginPython==python&&pluginSession.Count>0)info.EnvironmentVariables["GW_DL_GRANTS"]=json.Serialize(pluginSession);
         using(var proc=new Process{StartInfo=info}){

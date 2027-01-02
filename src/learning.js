@@ -19,7 +19,7 @@ function tensorSnapshot(cfg,stations,observed){
     worker.postMessage({training:true,cfg,stations,observed});
   });
 }
-async function learningRequest({type,plan,slot,task,ticket,expected,expectedJob}){
+async function learningRequest({type,plan,slot,task,ticket,expected,expectedJob,replayStart}){
   try{
     if(type==="cancelSnapshot"){cancelTensorSnapshot?.();return;}
     if(type==="runContext"){
@@ -190,6 +190,10 @@ async function learningRequest({type,plan,slot,task,ticket,expected,expectedJob}
       check(source===p,"测线已变更，请重新运行");
       if(expected&&expected!==fingerprint)throw Error("当前观测指纹与原记录不同，已中止。请在方案菜单选择「绑定当前资料」后再运行。");
       if(expectedJob&&expectedJob!==jobSha256)throw Error("训练任务摘要与原记录不同，已停止复训。请核对网络、参数和附加输入。");
+      if(expectedJob&&["resume","tune"].includes(task)){
+        check(replayStart?.sha256,"复训缺少起始检查点摘要");
+        job.replayStart={kind:replayStart.kind,sha256:replayStart.sha256};
+      }
       await learningFeedback({event:"grid",workspace:p.name,lineId:p.id,lineName:p.lineName,fingerprint,jobSha256,origin:[x0,y0,top],n,m,channels,limits:cfg.limits,units:job.units,crs:job.crs,field,grid:[dx,dy,dz]});
       await transferArchive("dlRun",{size:data.length*8+(tail?.byteLength||0),write(buf){const dest=new Float64Array(buf);dest.set(data);if(tail)dest.set(tail,data.length);}},JSON.stringify(job));
     }finally{learningPending=null;}

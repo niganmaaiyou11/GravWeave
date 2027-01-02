@@ -107,7 +107,7 @@ function finishLearningRun(state,reason=""){
     plan:structuredClone(plan),grid:pending.input,epoch:meta?.epoch,bestEpoch:meta?.bestEpoch,lastEpoch:meta?.lastEpoch,loadedEpoch:meta?.loadedEpoch,errors:meta?.errors,
     defaults:{dataLoss:plan.dataLoss||"mse",optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none",lossScale:plan.lossScale??1},
     lineMetrics:meta?.modelMeta?.lineMetrics,groupMetrics:meta?.modelMeta?.groupMetrics,
-    trainingRuntime:meta?.modelMeta?.trainingRuntime,trainingSeed:meta?.trainingSeed,
+    trainingRuntime:meta?.modelMeta?.trainingRuntime,trainingSeed:meta?.trainingSeed,startCheckpoint:meta?.modelMeta?.startCheckpoint,
     replay:reference&&ok?compareTraining(reference,meta):undefined,
     solver:meta?.modelMeta?.trainingRuntime?.torch??envInfo?.packages?.torch?.version,device:meta?.device,weights:meta?.modelMeta?.weightsSha256,
     resultSha256:meta?.resultSha256,iou:meta?.iou,output:ok?"Learning/"+record.slot+(fault?"/fault.npz":"/result.bin"):null});
@@ -170,7 +170,9 @@ function missingInputs(r){
 async function replayTraining(r){
   if(busy||tabs.length>=12){$("runWarnings").textContent=busy?"请等待当前任务结束":"请先关闭一个方案";return;}
   const steps=r.task==="trial"?5:r.plan.epochs;
-  if(!await workNotice("复训并核对","将新建独立方案，使用当前工区核对观测和任务摘要，从头运行 "+steps+
+  const start=r.startCheckpoint;
+  const origin=start?"从第 "+start.epoch+" 步的"+(start.kind==="interrupted"?"中断":"已保存")+"检查点继续运行 ":"从头运行 ";
+  if(!await workNotice("复训并核对","将新建独立方案，使用当前工区核对观测和任务摘要，"+origin+steps+
     " 步（可能早停）。原权重保留。请确认来源可信，设备和计算库差异可能影响输出。","开始复训"))return;
   if(busy||tabs.length>=12)return;
   try{
@@ -218,9 +220,12 @@ function openRunList(refresh=true){
         status(missing.length?missing.join("　"):"已恢复参数，下次运行时核对输入指纹");
       }catch(e){$("runWarnings").textContent=e.message}
     });
-    if(r.state==="success"&&["train","trial"].includes(r.task)){
+    if(r.state==="success"&&["train","trial","resume","tune"].includes(r.task)){
       const valid=v=>typeof v==="string"&&/^[0-9a-f]{64}$/i.test(v);
-      if([r.grid?.fingerprint,r.grid?.jobSha256,r.resultSha256].every(valid))
+      const needsStart=["resume","tune"].includes(r.task);
+      if(needsStart&&valid(r.startCheckpoint?.sha256))
+        el(row,"small","起始检查点　"+(r.startCheckpoint.kind==="interrupted"?"中断":"已保存")+"　第 "+r.startCheckpoint.epoch+" 步　"+r.startCheckpoint.sha256.slice(0,12));
+      if([r.grid?.fingerprint,r.grid?.jobSha256,r.resultSha256].every(valid)&&(!needsStart||valid(r.startCheckpoint?.sha256)))
         button(row,"复训并核对",()=>replayTraining(r));
       else el(row,"small","缺少完整摘要，可恢复参数后重新训练。");
     }

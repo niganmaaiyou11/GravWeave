@@ -28,13 +28,15 @@ def training_input(folder):
     return matrix
 
 
-def train(folder, matrix, amp=True, stop=None, action="train", epochs=8, seed=2718):
+def train(folder, matrix, amp=True, stop=None, action="train", epochs=8, seed=2718, replay=None):
     nodes = [dict(kind=k, id=str(i), inputs=[str(i-1)] if i else [])
              for i, k in enumerate(["input", "features", "unet", "dropout", "head", "loss", "train"])]
     plan = dict(seed=seed, nodes=nodes, target="both", epochs=epochs, samples=12, lr=.001, noise=.02, physics=.1,
                 smooth=.01, cross=.1, mc=1, norm="zscore", scheduler="cosine", amp=amp)
     cfg = dict(nx=16, ny=8, nz=8, channels=["grav", "mag"], limits=dict(grav=[-800, 800], mag=[-.2, .2]))
     job = dict(plan=plan, cfg=cfg, n=128, field=[50, -2, 52000, 0], units=["mGal", "nT"], crs="local", action=action)
+    if replay is not None:
+        job["replayStart"] = replay
     events = []
     flag = folder / "cancel.flag"
     flag.unlink(missing_ok=True)
@@ -117,6 +119,12 @@ def main():
             raise AssertionError("Changed seed accepted on resume")
         resumed = train(folder, matrix, action="resume", epochs=5)
         np.testing.assert_allclose(mixed, resumed, rtol=1e-5, atol=1e-6)
+        start = json.loads((folder / "model_meta.json").read_text(encoding="utf8"))["startCheckpoint"]
+        if start["kind"] != "interrupted" or start["epoch"] != 3:
+            raise AssertionError("Resume did not record the interrupted checkpoint")
+        replayed = train(folder, matrix, action="resume", epochs=5, replay=start)
+        np.testing.assert_allclose(resumed, replayed, rtol=1e-5, atol=1e-6)
+        print("PASS interrupted checkpoint replay after working weights advanced", flush=True)
         relative = np.linalg.norm(fp32-mixed, axis=1)/np.maximum(np.linalg.norm(fp32, axis=1), 1e-12)
         print("relative L2 per channel", relative, "resume max abs", abs(resumed-mixed).max())
         if np.any(relative > .05):
