@@ -24,13 +24,20 @@ partial class Desktop {
         string name=msg["name"] as string, data=msg["data"] as string;
         if(String.IsNullOrEmpty(name)||name.Length>180||!Regex.IsMatch(name,@"\AGW_[\p{L}\p{N}._-]+\.(dat|txt|csv|json)\z")||
            String.IsNullOrEmpty(data)||data.Length>16000000)throw new IOException("批量输出文件名或数据无效");
+        string overwrite=msg.ContainsKey("overwrite")&&msg["overwrite"]!=null?msg["overwrite"] as string:"ask";
+        if(String.IsNullOrEmpty(overwrite))overwrite="ask";
+        if(overwrite!="ask"&&overwrite!="overwrite"&&overwrite!="skip")
+            throw new IOException("批量覆盖策略无效");
         if(String.IsNullOrEmpty(exportFolder)||!Directory.Exists(exportFolder))
             throw new IOException("输出目录已失效或被移除，请重新选择目录");
         string path=Path.Combine(exportFolder,name);
         if(File.Exists(path)){
-            var answer=MessageBox.Show(this,(uiEnglish?"Replace this result?":"是否覆盖这个结果文件？")+"\n"+path,
-                "GravWeave",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2);
-            if(answer!=DialogResult.Yes)return new {status=answer==DialogResult.Cancel?"cancelled":"skipped"};
+            if(overwrite=="skip")return new {status="skipped"};
+            if(overwrite=="ask"){
+                var answer=MessageBox.Show(this,(uiEnglish?"Replace this result?":"是否覆盖这个结果文件？")+"\n"+path,
+                    "GravWeave",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2);
+                if(answer!=DialogResult.Yes)return new {status=answer==DialogResult.Cancel?"cancelled":"skipped"};
+            }
         }
         var bytes=Encoding.UTF8.GetBytes(data);
         try{

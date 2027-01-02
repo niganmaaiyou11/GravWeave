@@ -68,7 +68,7 @@ const GWSurveyBatch=(()=>{
         rows.push({id,key,op,name,options,title:line.lineName||id,status:"queued"});
       }
     }
-    return {cfg,rows,epoch:epoch(),session,created:new Date().toLocaleTimeString(),elapsedMs:0,haltedReason:""};
+    return {cfg,rows,epoch:epoch(),session,created:new Date().toLocaleTimeString(),elapsedMs:0,haltedReason:"",overwrite:"ask"};
   }
   const active=run=>run===current&&run.epoch===epoch()&&run.session===session&&p;
   const lookup=r=>allLines().find(l=>l.id===r.id);
@@ -143,7 +143,7 @@ const GWSurveyBatch=(()=>{
           if(work){await work;compute()}
           if(!active(run)||cancel.signal.aborted){r.status="cancelled";break}
           if(!lookup(r)||stamp(lookup(r),r)!==r.stamp){r.status="stale";delete r.stamp;paint();if(performance.now()-lastYield>=16){await yieldUi();lastYield=performance.now()}continue}
-          const reply=await send("batchSave",{ticket,name:r.name,data:output.body});
+          const reply=await send("batchSave",{ticket,name:r.name,data:output.body,overwrite:run.overwrite||"ask"});
           output=null;
           check(["saved","skipped","cancelled"].includes(reply?.status),t("写入没有确认","Write not confirmed"));
           Object.assign(r,reply,{progress:reply.status==="saved"?100:0});
@@ -260,6 +260,15 @@ const GWSurveyBatch=(()=>{
       if(complete)controls.append(mkButton(t("打开输出目录","Open output folder"),()=>send("batchLocate",{}).catch(reportFailure)));
       if(run.rows.length>ready+complete)controls.append(mkButton(t("仅重试未完成项","Retry unfinished"),()=>prepare(run,true)));
       if(ready){
+        const policy=document.createElement("select");
+        policy.id="batchOverwrite";
+        policy.setAttribute("aria-label",t("同名文件策略","Existing file policy"));
+        policy.style.cssText="width:auto;min-width:112px;height:30px";
+        for(const [v,label] of [["ask",t("覆盖时询问","Ask on conflict")],["overwrite",t("全部覆盖","Overwrite all")],["skip",t("全部跳过","Skip existing")]])
+          policy.add(new Option(label,v));
+        policy.value=run.overwrite||"ask";
+        policy.onchange=()=>{run.overwrite=policy.value};
+        controls.append(policy);
         const writeBtn=mkButton(t("仅导出通过的 ","Export ready files: ")+ready+t(" 项",""),()=>write(run));
         writeBtn.id="batchWrite";writeBtn.className="primary";controls.append(writeBtn);
       }
