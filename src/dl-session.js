@@ -88,17 +88,28 @@ function beginLearningRun(task){
   current.task=task;
   return slot;
 }
+function compareTraining(reference,meta){
+  const runtime=meta.modelMeta?.trainingRuntime;
+  const changed=runtime&&reference.trainingRuntime
+    ?Object.keys(runtime).filter(k=>runtime[k]!==reference.trainingRuntime[k]):null;
+  const errors=meta.errors.map((value,i)=>Number.isFinite(reference.errors?.[i])?value-reference.errors[i]:null);
+  return {sourceId:reference.id,sourceResultSha256:reference.resultSha256,
+    identical:meta.resultSha256===reference.resultSha256,changedRuntime:changed,
+    sourceLoadedEpoch:reference.loadedEpoch??null,deltaRmse:errors};
+}
 function finishLearningRun(state,reason=""){
   const pending=current?.pending;
   if(!pending)return;
-  const {before,...record}=pending;
+  const {before,reference,...record}=pending;
   delete current.pending;
   const ok=state==="success",fault=record.task==="fault",meta=ok?(fault?current.fault:current.result?.meta):null;
   sessionRuns.unshift({...record,state,reason,version:"0.3.0-beta",finished:new Date().toISOString(),
     plan:structuredClone(plan),grid:pending.input,epoch:meta?.epoch,bestEpoch:meta?.bestEpoch,lastEpoch:meta?.lastEpoch,loadedEpoch:meta?.loadedEpoch,errors:meta?.errors,
     defaults:{dataLoss:plan.dataLoss||"mse",optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none",lossScale:plan.lossScale??1},
     lineMetrics:meta?.modelMeta?.lineMetrics,groupMetrics:meta?.modelMeta?.groupMetrics,
-    solver:envInfo?.packages?.torch?.version,device:meta?.device,weights:meta?.modelMeta?.weightsSha256,
+    trainingRuntime:meta?.modelMeta?.trainingRuntime,trainingSeed:meta?.trainingSeed,
+    replay:reference&&ok?compareTraining(reference,meta):undefined,
+    solver:meta?.modelMeta?.trainingRuntime?.torch??envInfo?.packages?.torch?.version,device:meta?.device,weights:meta?.modelMeta?.weightsSha256,
     resultSha256:meta?.resultSha256,iou:meta?.iou,output:ok?"Learning/"+record.slot+(fault?"/fault.npz":"/result.bin"):null});
   post("recordRun",{record:sessionRuns[0]});
   if(sessionRuns.length>60)runResults.delete(sessionRuns.pop().id);
@@ -156,6 +167,30 @@ function missingInputs(r){
   if(p.customLoss&&!verifiedPlugins.has(p.customLoss))reasons.push("需授权带权损失");
   return reasons;
 }
+async function replayTraining(r){
+  if(busy||tabs.length>=12){$("runWarnings").textContent=busy?"请等待当前任务结束":"请先关闭一个方案";return;}
+  const steps=r.task==="trial"?5:r.plan.epochs;
+  if(!await workNotice("复训并核对","将新建独立方案，使用当前工区核对观测和任务摘要，从头运行 "+steps+
+    " 步（可能早停）。原权重保留。请确认来源可信，设备和计算库差异可能影响输出。","开始复训"))return;
+  if(busy||tabs.length>=12)return;
+  try{
+    addTab(structuredClone(r.plan));
+    current.parent=r.id;current.expected=r.grid.fingerprint;
+    $("runsDialog").close();
+    run(r.task,r);
+  }catch(e){$("runWarnings").textContent=e.message;}
+}
+function showTrainingCheck(row,r){
+  const c=r.replay;
+  const verdict=el(row,"small",c.identical?"复训输出逐字节一致":"复训输出存在差异");
+  if(!c.identical)verdict.className="warn";
+  const diffs=c.deltaRmse.map((v,i)=>(r.grid.channels[i]==="grav"?"重力 ":"磁力 ")+
+    (Number.isFinite(v)?v.toExponential(3):"—")+(r.grid.channels[i]==="grav"?" mGal":" nT"));
+  el(row,"small","回代 RMSE 变化（本次减原记录）　"+diffs.join("　")+
+    "　采用权重步 "+(c.sourceLoadedEpoch??"—")+" → "+(r.loadedEpoch??"—"));
+  el(row,"small",!c.changedRuntime?"运行环境记录不全":c.changedRuntime.length?
+    "环境差异　"+c.changedRuntime.join("、"):"已记录的运行环境一致");
+}
 function openRunList(refresh=true){
   if(refresh)post("runContext");
   const list=$("runList");list.replaceChildren();
@@ -166,12 +201,15 @@ function openRunList(refresh=true){
     el(row,"small",[r.started,r.grid?.lineName,r.device,r.epoch?"第 "+r.epoch+" 轮":"",r.reason].filter(Boolean).join("　"));
     const missing=missingInputs(r);
     if(missing.length)el(row,"small",missing.join("　")).className="warn";
+    if(Array.isArray(r.replay?.deltaRmse)&&Array.isArray(r.grid?.channels)&&
+      (!r.replay.changedRuntime||Array.isArray(r.replay.changedRuntime)))showTrainingCheck(row,r);
     const details=el(row,"details");el(details,"summary","检查输入与参数");
     el(details,"pre",JSON.stringify(r,null,2));
     button(details,"导出此记录",async()=>{
       if(await workNotice("导出运行记录","记录包含测线名、坐标、参数、运行标识和摘要。请核对后再共享。","导出记录"))post("saveRun",{record:r});
     });
     button(row,"恢复参数为新方案",()=>{
+      if(busy)return status("请等待当前任务结束");
       if(tabs.length>=12){status("请先关闭一个方案");return;}
       try{
         addTab(structuredClone(r.plan));current.parent=r.id;current.expected=r.grid?.fingerprint||null;
@@ -180,6 +218,12 @@ function openRunList(refresh=true){
         status(missing.length?missing.join("　"):"已恢复参数，下次运行时核对输入指纹");
       }catch(e){$("runWarnings").textContent=e.message}
     });
+    if(r.state==="success"&&["train","trial"].includes(r.task)){
+      const valid=v=>typeof v==="string"&&/^[0-9a-f]{64}$/i.test(v);
+      if([r.grid?.fingerprint,r.grid?.jobSha256,r.resultSha256].every(valid))
+        button(row,"复训并核对",()=>replayTraining(r));
+      else el(row,"small","缺少完整摘要，可恢复参数后重新训练。");
+    }
   }
   if(!$("runsDialog").open)$("runsDialog").showModal();
 }

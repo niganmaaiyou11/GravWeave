@@ -19,7 +19,7 @@ function tensorSnapshot(cfg,stations,observed){
     worker.postMessage({training:true,cfg,stations,observed});
   });
 }
-async function learningRequest({type,plan,slot,task,ticket,expected}){
+async function learningRequest({type,plan,slot,task,ticket,expected,expectedJob}){
   try{
     if(type==="cancelSnapshot"){cancelTensorSnapshot?.();return;}
     if(type==="runContext"){
@@ -183,9 +183,14 @@ async function learningRequest({type,plan,slot,task,ticket,expected}){
     try{
       const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
       const fingerprint=await digest(new TextEncoder().encode(JSON.stringify([await digest(new Float64Array(data)),tail?await digest(tail):"",cfg,channels,fixedCells,field,job.units,job.crs,...(split?[job.plan.lineSplit]:[])])));
+      // A replay gets its own storage slot. Object key order can change on a JSON round-trip.
+      const canonical=(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)
+        ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v;
+      const jobSha256=await digest(new TextEncoder().encode(JSON.stringify({...job,slot:undefined},canonical)));
       check(source===p,"测线已变更，请重新运行");
       if(expected&&expected!==fingerprint)throw Error("当前观测指纹与原记录不同，已中止。请在方案菜单选择「绑定当前资料」后再运行。");
-      await learningFeedback({event:"grid",workspace:p.name,lineId:p.id,lineName:p.lineName,fingerprint,origin:[x0,y0,top],n,m,channels,limits:cfg.limits,units:job.units,crs:job.crs,field,grid:[dx,dy,dz]});
+      if(expectedJob&&expectedJob!==jobSha256)throw Error("训练任务摘要与原记录不同，已停止复训。请核对网络、参数和附加输入。");
+      await learningFeedback({event:"grid",workspace:p.name,lineId:p.id,lineName:p.lineName,fingerprint,jobSha256,origin:[x0,y0,top],n,m,channels,limits:cfg.limits,units:job.units,crs:job.crs,field,grid:[dx,dy,dz]});
       await transferArchive("dlRun",{size:data.length*8+(tail?.byteLength||0),write(buf){const dest=new Float64Array(buf);dest.set(data);if(tail)dest.set(tail,data.length);}},JSON.stringify(job));
     }finally{learningPending=null;}
   }catch(e){await learningFeedback({event:"error",message:e.message});}

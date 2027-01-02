@@ -1076,7 +1076,7 @@ function lineDialog(lines){
   };
   $("lineDialog").showModal();
 }
-function run(task){
+function run(task,replay=null){
   if(busy)return;
   if(current.trial)return status("请先采用或放弃试跑权重");
   try{
@@ -1103,10 +1103,11 @@ function run(task){
     if(plan.amp&&envInfo?.ok&&!envInfo.packages?.torch?.cudaAvailable&&["train","trial","resume","tune"].includes(task))
       throw Error("当前解释器无法使用 CUDA。请在环境中选择 GPU 版 PyTorch，或关闭混合精度。");
     const slot=beginLearningRun(task);
+    if(replay)current.pending.reference=replay;
     if(task==="onnx"&&current.result?.kind==="pytorch"&&current.signature===modelSig(plan)){current.ptResult=current.result;current.ptGrid=current.grid;}
     if(!["infer","resume","export","batch","onnx"].includes(task)){current.history=[];current.ptResult=null;}busy=true;
     status("正在检查当前工区…");render();monitor();
-    post("run",{slot,task,expected:current.expected,plan:structuredClone(plan)});
+    post("run",{slot,task,expected:current.expected,expectedJob:replay?.grid.jobSha256,plan:structuredClone(plan)});
   }catch(e){finishLearningRun("error",e.message);busy=false;finishScan();status(e.message);workNotice("无法启动任务",e.message);}
 }
 const save=name=>post("save",{slot:current.slot,name,plan:{plan,slot:current.slot,grid:current.grid}});
@@ -1198,6 +1199,7 @@ host.addEventListener("sharedbufferreceived",e=>{
   try{
     current.result={meta:e.additionalData.dlOutput,values:new Float64Array(buf).slice(),config:structuredClone(plan),kind:current.task==="onnx"?"onnx":"pytorch"};
     current.grid=current.pending?.input??current.grid;
+    const replay=current.pending?.reference;
     current.signature=modelSig(plan);busy=false;finishLearningRun("success");
     if(inSearch)searchResults.push({scheme:current,name:plan.name,lr:plan.lr,physics:plan.physics,smooth:plan.smooth,optimizer:plan.optimizer||"adamw",scheduler:plan.scheduler||"none",seed:current.result.meta.trainingSeed,errors:current.result.meta.errors,grid:current.grid,seconds:current.result.meta.seconds});
     render();monitor();
@@ -1206,6 +1208,7 @@ host.addEventListener("sharedbufferreceived",e=>{
     if(queue.length)return nextScan();
     if(inSearch){finishScan();status("扫描完成，请在结果分析中选择方案");return;}
     if(current.task==="export")save("network.onnx");
+    if(replay)openRunList();
   }finally{host.releaseBuffer(buf);}
 });
 const scenePatterns=[[46,38,29,38,46],[25,35,47,35,25],[40,20,40,20,40],[19,24,31,40,48],[16,16,16,16,16],

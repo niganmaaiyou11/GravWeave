@@ -2181,6 +2181,15 @@ def run(job,root,dll):
         onnxSha256=file_sha256(root_model) if job["action"] in ("export","onnx") else None,
         onnxStale=False if job["action"]=="export" else (bool(root_model.is_file()) if is_weight_update else prev_stale),
     )
+    if is_weight_update:
+        model_meta["trainingRuntime"] = dict(
+            python=sys.version.split()[0], numpy=np.__version__, torch=str(torch.__version__),
+            device=str(device), gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+            cuda=torch.version.cuda, cudnn=torch.backends.cudnn.version() if device.type == "cuda" else None,
+            threads=torch.get_num_threads(), amp=use_amp, matrixFree=use_mf,
+            deterministic=torch.are_deterministic_algorithms_enabled(),
+            engineSha256=file_sha256(__file__), fieldSha256=file_sha256(dll),
+        )
     if multi:
         model_meta["lineMetrics"] = [dict(row, rmse=rmse) for row, rmse in zip(audit, [error.tolist(), *with_batch])]
         group_metrics = []
